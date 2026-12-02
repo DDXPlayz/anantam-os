@@ -127,6 +127,18 @@ class TestSmallTalk(unittest.TestCase):
         self.assertTrue(any(f"approve:{r.id}" in [b.id for b in m.buttons] for m in org.outbox.messages))
         self.assertNotIn("Here they are", say(org, "yes") or "")            # answered once only
 
+    def test_brief_offer_never_steals_a_report_confirmation(self):
+        from datetime import datetime, timezone
+
+        from app.gate.outbound import OutboundAction
+        org, _ = build(keys=False)
+        org.desk.submit(OutboundAction("post", "instagram", tier=1), "Old post", "ai:test")
+        org.morning_brief(datetime(2026, 12, 3, 2, 47, tzinfo=timezone.utc))
+        say(org, "session done, 20 kids")
+        reply = say(org, "yes")
+        self.assertNotIn("Here they are", reply)
+        self.assertTrue(any(f.kind == "participant_count" and f.status.value == "verified" for f in org.facts.all()))
+
     def test_address_setting(self):
         from app.pa.persona import address, parse_addresses
         self.assertEqual(address("meera", parse_addresses("meera=ma'am")), "ma'am")

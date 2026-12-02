@@ -225,7 +225,10 @@ def attach_growth(org, env: dict[str, str]) -> None:
     from app.pa.persona import address, parse_addresses
     org.addresses = parse_addresses(env.get("PA_ADDRESS"))
     # How A.R.T.H.U.R. addresses people: PA_ADDRESS, else "sir" for founders (founder's wish), else first name.
-    org.address = lambda p: address(p, {**{f: "sir" for f in org.founders()}, **org.addresses})
+    founder_roles = {p.strip().lower() for p, _, role in
+                     (i.partition("=") for i in (env.get("TEAM_ROLES") or "").split(",")) if role.strip() == "founder"}
+    # Only the real founder(s) by role, not an acting founder holding founder access for a while.
+    org.address = lambda p: address(p, {**{f: "sir" for f in founder_roles}, **org.addresses})
     from app.wiring_brain import attach_brain
     attach_brain(org)
     from app.wiring_team import attach_team

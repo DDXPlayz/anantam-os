@@ -283,8 +283,12 @@ def render(s: Snapshot, org: str, pa_name: str, csrf: str = "") -> str:
               if s.kill_switches else "")
     issues = len(s.health or [])
     live = sum(1 for r in s.routes if r["available"])
-    status = (f'<span class="pill hud attn"><i></i>Attention · {issues}</span>' if issues or s.kill_switches
-              else '<span class="pill hud"><i></i>System status · optimal</span>')
+    if issues or s.kill_switches:
+        status = f'<span class="pill hud attn"><i></i>Attention · {issues or "paused"}</span>'
+    elif not live:
+        status = '<span class="pill hud attn"><i></i>Basic mode · no AI keys</span>'
+    else:
+        status = '<span class="pill hud"><i></i>System status · optimal</span>'
     core = [("Approvals", len(mine), bool(mine)), ("Your jobs", len(s.jobs), bool(s.jobs)),
             ("Leads", sum(s.leads.values()), False),
             ("AI models live", f"{live}/{len(s.routes)}" if s.routes else "0", False),

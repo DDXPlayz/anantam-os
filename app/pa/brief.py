@@ -33,7 +33,7 @@ def compose(d: BriefData, *, model_available: bool, opening: str | None = None) 
     section("Moving", d.moved, "a quiet day")
     if d.decisions:
         n = len(d.decisions)
-        lines += ["", "Shall I bring it up?" if n == 1 else f"Shall I bring up the first of the {n}?"]
+        lines += ["", "Shall I bring it up?" if n == 1 else f"Shall I bring all {n} up?"]
     if d.recommendation:
         lines += ["", f"Recommendation: {d.recommendation}"]
     if d.worry:
