@@ -15,6 +15,11 @@ class WakeWord(unittest.TestCase):
                      "ok arthur - status", "ARTHUR! status", "A R T H U R status"):
             self.assertEqual(split_wake(text, NAME), (True, "status"), text)
 
+    def test_misheard_by_voice(self):
+        for text in ("Hathor, status", "artur status", "आर्थर status", "Hey Arther, status"):
+            self.assertEqual(split_wake(text, NAME), (True, "status"), text)
+        self.assertFalse(split_wake("author of the post called", NAME)[0])
+
     def test_not_the_name(self):
         for text in ("Arthurs bakery called", "status", "tell arthur later", ""):
             self.assertFalse(split_wake(text, NAME)[0], text)
@@ -37,7 +42,7 @@ class Dispatching(unittest.TestCase):
 
     def test_just_the_name_greets(self):
         reply = self.say("Arthur")
-        self.assertIn("Arthur here", reply)
+        self.assertIn(", sir.", reply)
 
     def test_group_needs_the_name(self):
         self.assertIsNone(self.say("help", group=True))

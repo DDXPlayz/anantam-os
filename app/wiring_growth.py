@@ -222,6 +222,10 @@ def attach_growth(org, env: dict[str, str]) -> None:
     attach_analyst(org, env)
     from app.wiring_dev import attach_dev
     attach_dev(org, lambda: org_context(org))
+    from app.pa.persona import address, parse_addresses
+    org.addresses = parse_addresses(env.get("PA_ADDRESS"))
+    # How A.R.T.H.U.R. addresses people: PA_ADDRESS, else "sir" for founders (founder's wish), else first name.
+    org.address = lambda p: address(p, {**{f: "sir" for f in org.founders()}, **org.addresses})
     from app.wiring_brain import attach_brain
     attach_brain(org)
     from app.wiring_team import attach_team

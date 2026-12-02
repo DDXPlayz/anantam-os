@@ -154,7 +154,10 @@ class Org:
 
     def morning_brief(self, now: datetime) -> None:
         for person in self.founders():
-            self.message(person, compose(self.brief_data(person, now), model_available=False))
+            from app.pa.persona import brief_opening
+            who = self.address(person) if hasattr(self, "address") else person
+            self.message(person, compose(self.brief_data(person, now), model_available=False,
+                                         opening=brief_opening(who, now)))
         self.deliver()
 
     def send_reminders(self, now: datetime) -> None:

@@ -103,10 +103,24 @@ class TestStatusCommand(unittest.TestCase):
 class TestSmallTalk(unittest.TestCase):
     def test_greeting_gibberish_and_general_list(self):
         org, _ = build(keys=False)
-        self.assertIn("Hi! Arthur here", say(org, "hi"))
-        self.assertIn("Hi! Arthur here", say(org, "Good morning!"))
-        self.assertIn("not sure what you mean", say(org, "asdfgh"))
+        self.assertIn(", sir.", say(org, "hi"))                          # the founder is "sir" by default
+        self.assertIn("nothing needs you", say(org, "Good morning!").lower())
+        self.assertIn("'help'", say(org, "asdfgh"))                       # no AI route: the voiced fallback
         self.assertIn("general to-do list", say(org, "send a thank you note to the principal"))
+
+    def test_open_conversation_uses_the_voice(self):
+        org, seen = build(answer_fn=None)
+        reply = say(org, "asdfgh")
+        system = seen[-1]["messages"][0]["content"]
+        self.assertIn("Jarvis", system)
+        self.assertIn('"sir"', system)
+        self.assertIn("STATUS:", seen[-1]["messages"][1]["content"])
+        self.assertTrue(reply)
+
+    def test_address_setting(self):
+        from app.pa.persona import address, parse_addresses
+        self.assertEqual(address("meera", parse_addresses("meera=ma'am")), "ma'am")
+        self.assertEqual(address("asha_k", {}), "Asha")
 
     def test_status_uses_india_date(self):
         from datetime import datetime, timedelta, timezone

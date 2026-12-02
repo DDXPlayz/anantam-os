@@ -27,7 +27,7 @@ class TestBriefDeadlines(unittest.TestCase):
         org.handoffs.create(Handoff("Reply to Priya", "x", ["a"], "leads.handle", "lead:1",
                                     due=(now + timedelta(days=1)).date()))
         text = compose(org.brief_data("dhruva", now), model_available=False)
-        deadlines = text.split("Deadlines and your jobs")[1].split("\n\n")[0]
+        deadlines = text.split("deadlines and your jobs")[1].split("\n\n")[0]
         self.assertIn("Science Fair: closes", deadlines)
         self.assertNotIn("Far Award", deadlines)
         self.assertIn("Opportunity: Far Award (other)", text)          # still in decisions, one line each

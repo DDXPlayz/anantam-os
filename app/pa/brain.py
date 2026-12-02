@@ -7,6 +7,7 @@ search. Instructions and ideas are filed to the right department's list so nothi
 from __future__ import annotations
 
 from app.core.facts import Sensitivity
+from app.pa.persona import VOICE
 from app.router.policy import CallResult, Priority, Router
 
 HELP = """I'm A.R.T.H.U.R., Anantam's assistant. Just talk to me normally ("Arthur, ..." works too; in a team
@@ -75,11 +76,17 @@ def _ask(router: Router | None, capability: str, sensitivity: Sensitivity, syste
     return None
 
 
-def answer(router: Router | None, org_name: str, status: str, question: str) -> str:
-    out = _ask(router, "converse", Sensitivity.INTERNAL, ANSWER_PROMPT.format(org=org_name),
-               f"STATUS:\n{status}\n\nQUESTION: {question}")
-    return out or ("I can't think it through right now (no AI route free), but here's the current status:\n"
+def answer(router: Router | None, org_name: str, status: str, question: str, who: str = "") -> str:
+    system = VOICE.format(org=org_name, address=who or "the founder") + "\n\n" + ANSWER_PROMPT.format(org=org_name)
+    out = _ask(router, "converse", Sensitivity.INTERNAL, system, f"STATUS:\n{status}\n\nQUESTION: {question}")
+    return out or ("I can't think it through right now (no AI route is free), but here's the current status:\n"
                    + status[:1200])
+
+
+def converse(router: Router | None, org_name: str, who: str, status: str, text: str) -> str | None:
+    """Open conversation in A.R.T.H.U.R.'s voice, grounded in the real status. None when no AI route is free."""
+    return _ask(router, "converse", Sensitivity.INTERNAL, VOICE.format(org=org_name, address=who),
+                f"STATUS:\n{status}\n\nMESSAGE: {text}", 300)
 
 
 def research(router: Router | None, request: str) -> str:

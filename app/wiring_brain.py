@@ -6,9 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 from app.core.facts import Status
 from app.departments.notes import BacklogItem
-from app.pa import brain
+from app.pa import brain, persona
 from app.pa.speech_acts import Act
-from app.pa.wake import spoken_name
 
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -60,7 +59,8 @@ def org_status(org, person: str) -> str:
 def attach_brain(org) -> None:
     def responder(person: str, act: Act, text: str) -> str | None:
         if act is Act.QUESTION:
-            return brain.answer(org.router, org.settings.org_name, org_status(org, person), text)
+            return brain.answer(org.router, org.settings.org_name, org_status(org, person), text,
+                                who=org.address(person))
         if act is Act.EXPLORATION:
             out = brain.research(org.router, text)
             if out.startswith("No AI route"):
@@ -80,13 +80,13 @@ def attach_brain(org) -> None:
             org.backlog[item.id] = item
             return "Noted as an idea, nothing decided. The strategist will weigh it in the next weekly round."
         if act is Act.BRAINSTORM:
+            who = org.address(person)
             if GREETING.match(text):
                 pending = len([r for r in org.desk.pending() if org.access.can(person, r.needs)])
                 jobs = len(org.handoffs.for_person(person)) if org.handoffs is not None else 0
-                extra = (f" {pending} approval(s) and {jobs} job(s) are waiting for you." if pending or jobs
-                         else " Nothing is waiting for you right now.")
-                return f"Hi! {spoken_name(org.settings.pa_name)} here." + extra + " Send 'help' to see what I can do."
-            return "I'm not sure what you mean. Tell me in a sentence, or send 'help' to see what I can do."
+                return persona.greeting(who, pending, jobs)
+            talk = brain.converse(org.router, org.settings.org_name, who, org_status(org, person), text)
+            return talk or persona.not_understood(who, text)
         return None
 
     org.dispatcher.responder = responder

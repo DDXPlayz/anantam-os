@@ -91,7 +91,7 @@ class TestDayInTheLife(unittest.TestCase):
         org = self.org
         # 07:00 IST the PA is quiet; at 08:17 the morning brief arrives.
         org.scheduler.tick(datetime(2026, 12, 3, 2, 50, tzinfo=timezone.utc))
-        self.assertTrue(any(t.startswith("Brief for Thu 03 Dec") for _, t, _ in self.tg.sent))
+        self.assertTrue(any("Brief for Thu 03 Dec" in t for _, t, _ in self.tg.sent))
 
         # The founder notes an upcoming session; the PA reads it back.
         self.tg_send(100, "We have a workshop at the Sector 15 NGO school on 3/12")

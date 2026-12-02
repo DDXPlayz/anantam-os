@@ -108,7 +108,7 @@ class TestJobs(unittest.TestCase):
         self.say("session done, 20 students", now)
         self.say("yes", now)
         self.org.morning_brief(now + timedelta(hours=1))
-        brief = [t for to, t, _ in self.tg.sent if t.startswith("Brief for")]
+        brief = [t for to, t, _ in self.tg.sent if "Brief for" in t]
         self.assertEqual(len(brief), 1)
         self.assertIn("post for instagram", brief[0])
         self.assertIn("confirmed participant count: 20", brief[0])

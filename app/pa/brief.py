@@ -19,18 +19,21 @@ class BriefData:
     queued_jobs: int = 0
 
 
-def compose(d: BriefData, *, model_available: bool) -> str:
-    lines = [f"Brief for {d.day:%a %d %b}"]
+def compose(d: BriefData, *, model_available: bool, opening: str | None = None) -> str:
+    lines = ([opening] if opening else []) + [f"Brief for {d.day:%a %d %b}"]
 
     def section(title: str, items: list[str], empty: str) -> None:
         lines.append("")
         lines.append(title)
         lines.extend(f"- {i}" for i in items) if items else lines.append(f"- {empty}")
 
-    section("Decisions for you", d.decisions, "none today")
-    section("Deadlines and your jobs", d.deadlines, "none in the next 72 hours")
-    section("Published", d.published, "nothing new")
-    section("What moved", d.moved, "quiet day")
+    section("Needs you", d.decisions, "nothing today")
+    section("Coming up: deadlines and your jobs", d.deadlines, "none in the next 72 hours")
+    section("Done", d.published, "nothing new went out")
+    section("Moving", d.moved, "a quiet day")
+    if d.decisions:
+        n = len(d.decisions)
+        lines += ["", "Shall I bring it up?" if n == 1 else f"Shall I bring up the first of the {n}?"]
     if d.recommendation:
         lines += ["", f"Recommendation: {d.recommendation}"]
     if d.worry:
