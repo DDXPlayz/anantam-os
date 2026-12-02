@@ -27,6 +27,10 @@ Follows `2026-12-02-next-session.md`. Read that for the founder's target script 
 - Allow internal data in the pool? (`ALLOW_INTERNAL_POOL`, default off.) Recommendation: leave off until the
   pool's providers' data terms are read.
 - Keep hands-free, knowing Chrome sends its audio to Google?
-- Development keys: the founder filled the local `.env` with the FreeLLMAPI pool only. It answered one harmless
-  test request (2 Dec; `X-Routed-Via: ovh/Qwen3.5-9B`). No Groq, Gemini or Cloudflare key yet, so only public-data
-  AI works locally; conversation and voice need Groq. OVH's data terms have not been read.
+
+## Real keys (2 Dec, local `.env`)
+
+- Groq chat and transcription and Cloudflare answered. Gemini returned 503 twice after the model-name fix. The
+  pool answered once (`X-Routed-Via: ovh/Qwen3.5-9B`, terms unread), then timed out and returned 502.
+- `python -m app.demo --ai` runs the demo on real free models with sample data; conversation worked on Groq.
+- Task D must put lead counts into the status the PA reads: asked about sponsorship, it said it had none.

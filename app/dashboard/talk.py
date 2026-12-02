@@ -92,7 +92,8 @@ class Talk:
         org = state.org
         if GOOD_MORNING.fullmatch(cmd) and org is not None:
             from app.pa.brief import compose
-            replies.append(compose(org.brief_data(person, datetime.now(timezone.utc)), model_available=False))
+            data = org.brief_data(person, datetime.now(timezone.utc))
+            replies.append(compose(data, model_available=data.system_mode == "Full"))
         name = next((n for n, pattern in PANELS if pattern.search(cmd)), None)
         return self._answer(state, person, replies, buttons, self._panel(state, person, name))
 

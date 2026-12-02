@@ -81,7 +81,7 @@ PROVIDERS = {
 
 DEFAULT_MODEL_IDS = {
     "groq-large": "openai/gpt-oss-120b",
-    "gemini-flash": "gemini-2.5-flash",
+    "gemini-flash": "gemini-flash-latest",        # an alias: 2.5 was closed to new accounts
     "cf-small": "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
     "openrouter-free": "openrouter/free",
     "cerebras-large": "gpt-oss-120b",
@@ -185,7 +185,7 @@ def _transcribe(http: httpx.Client, provider: Provider, base: str, key: str, mod
                       headers={"Authorization": f"Bearer {key}"})
     except httpx.HTTPError as exc:
         raise ProviderError(f"{provider.name}: {type(exc).__name__}") from exc
-    observe(provider.name, r)
+    observe(provider.name + "-audio", r)           # audio has its own limits: never mix them with chat
     if r.status_code != 200:
         raise _error(provider.name, r)
     try:

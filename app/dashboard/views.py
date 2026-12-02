@@ -89,7 +89,8 @@ def snapshot(state, person: str) -> Snapshot:
         for r in router.routes.values():
             if r.paid:
                 continue
-            seen = OBSERVED_LIMITS.get(r.provider, {})
+            audio_only = r.capabilities == {"transcribe"}
+            seen = OBSERVED_LIMITS.get(r.provider + ("-audio" if audio_only else ""), {})
             left = router.quotas.remaining(r, now)
             if "requests_left" in seen:
                 left = seen["requests_left"]                     # measured beats configured

@@ -15,6 +15,13 @@ These are **published** numbers, to be replaced by measured ones once real keys 
 Training use of free-tier data was not stated on any of these pages. ADR-0002 records the earlier reading for Groq and
 Cloudflare.
 
+## Measured (2 Dec 2026, the founder's development keys, response headers)
+
+- Groq `openai/gpt-oss-120b`: 1,000 requests a day and 8,000 tokens a minute, matching the published figures.
+- Groq `whisper-large-v3-turbo`: 2,000 requests a day, matching.
+- Gemini: `gemini-2.5-flash` is closed to new accounts; the route now uses the `gemini-flash-latest` alias.
+- Cloudflare Llama 3.1 8B answered. Cloudflare Whisper is not wired (different API).
+
 ## Conclusion
 
 Anantam's daily work is mostly internal or confidential data. Only Groq, Cloudflare and Anantam's own machines may

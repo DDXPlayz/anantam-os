@@ -157,7 +157,8 @@ class Org:
             from app.pa.persona import brief_opening
             who = self.address(person) if hasattr(self, "address") else person
             data = self.brief_data(person, now)
-            self.message(person, compose(data, model_available=False, opening=brief_opening(who, now)))
+            self.message(person, compose(data, model_available=data.system_mode == "Full",
+                                       opening=brief_opening(who, now)))
             if data.decisions:
                 self.dispatcher.expect(person, "show_waiting")      # "Shall I bring them up?" -> "yes"
         self.deliver()

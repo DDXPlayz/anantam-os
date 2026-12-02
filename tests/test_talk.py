@@ -1,13 +1,15 @@
 """Talking on the dashboard: sender comes from the session, CSRF and rate limits hold, and the voice review
 only acts on whole commands about the item it just read."""
+import os
 import re
+import tempfile
 import unittest
 from unittest import mock
 
 from fastapi.testclient import TestClient
 
 from app.dashboard.talk import TEXT_PER_MINUTE, Talk
-from app.demo import build_demo
+from app.demo import ai_keys, build_demo
 from app.gate.outbound import OutboundAction
 from app.workflows.approvals import ApprovalStatus
 from tests.test_dashboard import make
@@ -104,6 +106,16 @@ class TestTalk(TalkBase):
     def test_recording_without_ai_says_so(self):
         r = self.c.post("/dashboard/talk/voice", content=b"abc", headers={"X-CSRF": self.csrf})
         self.assertEqual(r.status_code, 503)
+
+
+class TestDemoAi(unittest.TestCase):
+    def test_only_ai_settings_leave_the_secret_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, ".env")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("GROQ_API_KEY=a\nTELEGRAM_BOT_TOKEN=b\nOUTREACH_APP_PASSWORD=c\nGEMINI_API_KEY=\n")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(ai_keys(path), {"GROQ_API_KEY": "a"})
 
 
 class TestBigApprovals(TalkBase):

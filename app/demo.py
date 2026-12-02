@@ -4,10 +4,14 @@
 
 A chat page stands in for Telegram (you are the founder); sample data shows every part of the dashboard.
 Nothing is sent anywhere: no AI keys are used, posts become guided jobs, email is off. Only on 127.0.0.1.
+
+    .venv\\Scripts\\python -m app.demo --ai   use the AI keys from .env: what you type or say goes to those
+                                           providers. Messaging, email and publishing stay off.
 """
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 
@@ -115,7 +119,20 @@ def seed(org) -> None:
     org.outbox.messages.clear()
 
 
-def build_demo():
+AI_SETTINGS = ("GROQ_API_KEY", "GEMINI_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
+               "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "MISTRAL_API_KEY", "FREELLMAPI_URL", "FREELLMAPI_KEY",
+               "FREELLMAPI_PROVIDERS", "CORE_CPU_URL", "WORKER_URL")
+
+
+def ai_keys(path: str | None = None) -> dict[str, str]:
+    """Only the AI settings from the secret file: never bots, mailboxes or publishing tokens."""
+    from app.envfile import load_env_file
+    found: dict[str, str] = {}
+    load_env_file(path, found)
+    return {k: v for k, v in found.items() if k in AI_SETTINGS and v}
+
+
+def build_demo(ai: dict[str, str] | None = None):
     from app.api.main import AppState, Secrets, create_app
     from app.config import Settings
     from app.dashboard.auth import DashboardAuth
@@ -123,10 +140,15 @@ def build_demo():
     data = tempfile.mkdtemp(prefix="anantam-demo-")
     env = {"TEAM_IDS": f"{DEMO_CHAT}=founder", "TEAM_ROLES": "founder=founder", "AOS_NO_ROUTER": "1",
            "AOS_DB_PATH": os.path.join(data, "demo.db"), "BRAND_COVERS": "1"}
-    org = build_org(Settings(), env=env, senders={})
+    router = None
+    if ai:                                       # real free models; everything else stays off
+        from app.router.adapters import build_router
+        router = build_router(Settings(), env=ai, claude_lane_active=False)
+    org = build_org(Settings(), env=env, router=router, senders={})
     seed(org)
     auth = DashboardAuth("demo-only-secret")
     state = AppState(Secrets(None, None, None), org.dispatcher, outbox=org.outbox, org=org, auth=auth,
+                     router=org.router,
                      base_url="http://127.0.0.1:8000")
     app = create_app(state)
     add_demo_routes(app, state, org)
@@ -176,8 +198,10 @@ def add_demo_routes(app, state, org) -> None:
 
 def main() -> None:
     import uvicorn
-    app, _, _ = build_demo()
-    print("Demo running: open http://127.0.0.1:8000/demo  (Ctrl+C to stop; nothing is sent anywhere)")
+    ai = ai_keys() if "--ai" in sys.argv else None
+    app, _, _ = build_demo(ai)
+    sends = "what you type or say goes to your AI providers" if ai else "nothing is sent anywhere"
+    print(f"Demo running: open http://127.0.0.1:8000/demo/dashboard  (Ctrl+C to stop; {sends})")
     uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("AOS_PORT", "8000")))
 
 
