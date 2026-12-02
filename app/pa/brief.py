@@ -40,7 +40,7 @@ def compose(d: BriefData, *, model_available: bool, opening: str | None = None) 
         lines += ["", f"One worry: {d.worry}"]
     mode = f"System: {d.system_mode}"
     if d.queued_jobs:
-        mode += f" ({d.queued_jobs} AI jobs queued for tonight)"
+        mode += f" ({d.queued_jobs} AI jobs used a fallback in the last day)"
     lines += ["", mode]
     if not model_available:
         lines.append("(Template brief: no AI route was free this morning.)")

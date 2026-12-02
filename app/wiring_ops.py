@@ -35,8 +35,13 @@ def health_issues(org, now: datetime) -> dict[str, str]:
         if configured and not live:
             issues["ai"] = ("Every free AI route is resting or failing right now; replies use templates until "
                             "they recover.")
+        from app.router.adapters import OBSERVED_LIMITS
+        stray = OBSERVED_LIMITS.get("freellmapi", {}).get("violation")
+        if stray:
+            issues["pool"] = (f"The FreeLLMAPI pool used {stray}, which is not on the allowed list. "
+                              "I've rested the pool; remove that key from it.")
         if len(router.queue) >= 25:
-            issues["queue"] = f"{len(router.queue)} AI jobs are queued waiting for a free model."
+            issues["queue"] = f"{len(router.queue)} AI jobs found no free model in the last day and used fallbacks."
     org._ops_seen = {"scheduler": len(org.scheduler.errors), "delivery": len(org.delivery_errors),
                      "outreach": len(out.errors) if out is not None else 0, "media": len(media_errors)}
     return issues

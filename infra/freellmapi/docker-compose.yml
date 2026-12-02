@@ -1,0 +1,22 @@
+# Self-hosted FreeLLMAPI pool, next to Anantam OS on the same server (ADR-0006).
+# Pinned version: upgrade on purpose, after reading the release notes. No auto-updater, no Docker socket.
+# Listens on the server itself only. Caddy must never proxy port 3001.
+services:
+  freellmapi:
+    image: ghcr.io/tashfeenahmed/freellmapi:v0.16.57
+    restart: unless-stopped
+    env_file: /etc/anantam/freellmapi.env
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      FREELLMAPI_UPDATE_CHECK: "off"
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - freellmapi-data:/app/server/data
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  freellmapi-data:

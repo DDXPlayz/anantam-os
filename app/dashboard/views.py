@@ -92,8 +92,10 @@ def snapshot(state, person: str) -> Snapshot:
             left = router.quotas.remaining(r, now)
             if "requests_left" in seen:
                 left = seen["requests_left"]                     # measured beats configured
+            calls, tokens = router.quotas.used_today(r, now)
             routes.append({"name": r.name, "available": r.available and router.health.ok(r.name, now),
-                           "left_today": left,
+                           "left_today": left, "measured": "requests_left" in seen,
+                           "used": calls, "tokens_used": tokens, "token_cap": r.daily_tokens,
                            "tokens_left": seen.get("tokens_left")})
         queue = len(router.queue)
     events = [{"type": e.type, "at": e.occurred_at.strftime("%d %b %H:%M")} for e in d.events.all()[-12:]][::-1]
@@ -274,8 +276,13 @@ def render(s: Snapshot, org: str, pa_name: str, csrf: str = "") -> str:
     opps = [f'<span class="tag">{escape(o["status"].replace("_", " "))}</span>{escape(o["name"])} '
             f'<span class="muted">· {escape(o["kind"])} · {escape(o["deadline"])}</span>' for o in s.opportunities]
     routes = [f'{"●" if r["available"] else "○"} {escape(r["name"])}'
-              + (f' <span class="muted">· {r["left_today"]} left today</span>' if r["left_today"] is not None else "")
-              + (f' <span class="muted">· {r["tokens_left"]:,} tokens left</span>' if r.get("tokens_left") else "")
+              + f' <span class="muted">· {r["used"]} calls today</span>'
+              + (f' <span class="muted">· about {r["tokens_used"]:,} of {r["token_cap"]:,} tokens a day (published)'
+                 "</span>" if r.get("token_cap") else "")
+              + (f' <span class="muted">· {r["left_today"]} requests left ('
+                 f'{"measured" if r["measured"] else "published"})</span>' if r["left_today"] is not None else "")
+              + (f' <span class="muted">· {r["tokens_left"]:,} tokens left this minute (measured)</span>'
+                 if r.get("tokens_left") is not None else "")
               for r in s.routes]
     events = [f'<span class="muted">{escape(e["at"])}</span> {escape(e["type"].replace(".", " ").replace("_", " "))}'
               for e in s.recent_events]
@@ -338,7 +345,7 @@ center</small></h1></div>{status}
  + "</div></div>"}
 {"" if s.health is None else '<div><h2>Health</h2><div class="card health">'
  + _list([escape(h) for h in s.health], "All good.") + "</div></div>"}
-<div><h2>AI models <span class="n">{s.queue} queued</span></h2>
+<div><h2>AI models <span class="n">{s.queue} fell back in 24h</span></h2>
 <div class="card">{_list(routes, "No models.")}</div></div>
 <div><h2>Recent activity</h2><div class="card">{_list(events, "Nothing yet.")}</div></div>
 </div></main>

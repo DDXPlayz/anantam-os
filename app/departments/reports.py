@@ -69,7 +69,7 @@ def weekly_digest(org, now: datetime) -> tuple[str, str]:
         used = Counter(e["route"] for e in org.router.log if e["at"] >= since.isoformat())
         lines += ["", "AI used this week (all free)",
                   "- " + (", ".join(f"{k} {v}" for k, v in used.most_common()) or "none"),
-                  f"- {len(org.router.queue)} job(s) waiting for a free model"]
+                  f"- {len(org.router.queue)} job(s) in the last day found no free model and used a fallback"]
     lane = getattr(org, "lane", None)
     if lane is not None:
         waiting = len(lane.queued())

@@ -99,7 +99,7 @@ class BriefTests(unittest.TestCase):
                        model_available=False)
         self.assertIn("Approve 3 posts", text)
         self.assertIn("Template brief", text)
-        self.assertIn("4 AI jobs queued", text)
+        self.assertIn("4 AI jobs used a fallback", text)
 
 
 class TestTwoSessionsOneDay(unittest.TestCase):

@@ -113,8 +113,11 @@ def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
             raise ProviderError(f"{provider.key_env} not set")
         if "{account}" in provider.base_url and not env.get("CLOUDFLARE_ACCOUNT_ID"):
             raise ProviderError("CLOUDFLARE_ACCOUNT_ID not set")
-        if "{freellmapi}" in provider.base_url and not env.get("FREELLMAPI_URL"):
-            raise ProviderError("FREELLMAPI_URL not set")
+        if "{freellmapi}" in provider.base_url:
+            if not env.get("FREELLMAPI_URL"):
+                raise ProviderError("FREELLMAPI_URL not set")
+            if not is_private_url(env["FREELLMAPI_URL"]):
+                raise ProviderError("freellmapi: the pool must be self-hosted on a private address")
         base = provider.base_url.format(account=env.get("CLOUDFLARE_ACCOUNT_ID", ""),
                                         freellmapi=env.get("FREELLMAPI_URL", "").rstrip("/"))
         if "audio" in payload:
@@ -131,12 +134,31 @@ def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
         if r.status_code != 200:
             # 429 = quota or rate limit: the router rests the route for Retry-After and falls back.
             raise _error(provider.name, r)
+        if provider.name == "freellmapi":
+            _check_upstream(r, env)
         try:
             return r.json()["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, ValueError) as exc:
             raise ProviderError(f"{provider.name}: unexpected response") from exc
 
     return call
+
+
+def pool_allowlist(env: dict[str, str]) -> set[str]:
+    return {p.strip().lower() for p in env.get("FREELLMAPI_PROVIDERS", "").split(",") if p.strip()}
+
+
+def _check_upstream(response: httpx.Response, env: dict[str, str]) -> None:
+    """ADR-0006: when a provider list is set, an answer from outside it is thrown away and reported.
+    This is a tripwire (the text has already been sent); the guarantee is which keys the pool holds."""
+    allowed = pool_allowlist(env)
+    if not allowed:
+        return
+    via = response.headers.get("x-routed-via", "")
+    if via.split("/")[0].strip().lower() in allowed:
+        return
+    OBSERVED_LIMITS.setdefault("freellmapi", {})["violation"] = via[:80] or "an unnamed provider"
+    raise ProviderError("freellmapi: answered by a provider outside FREELLMAPI_PROVIDERS", retry_after=86400.0)
 
 
 def _transcribe(http: httpx.Client, provider: Provider, base: str, key: str, model: str,
@@ -171,18 +193,20 @@ def build_adapters(*, client: httpx.Client | None = None,
     return adapters
 
 
-def extra_routes() -> list[Route]:
-    """Routes beyond the launch registry. Public data only (ADR-0002)."""
+def extra_routes(*, pool_internal: bool = False) -> list[Route]:
+    """Routes beyond the launch registry. Public data only (ADR-0002); the self-hosted pool may also get
+    internal data when the founder switches it on (ADR-0006). Never confidential or children's data."""
     from app.core.facts import Sensitivity
     P = {Sensitivity.PUBLIC}
+    pool = P | ({Sensitivity.INTERNAL} if pool_internal else set())
     light = {"classify", "extract", "summarise", "draft", "converse"}
     return [
         Route("cerebras-large", "cerebras", "gpt-oss-120b", "gpt-oss", light | {"reason"}, P,
               daily_requests=None, quality={"reason": 0.7, "draft": 0.7}),
         Route("mistral-small", "mistral", "mistral-small", "mistral", light, P,
               daily_requests=None, quality={"draft": 0.65}),
-        Route("freellmapi-pool", "freellmapi", "auto (pooled free tiers)", "pool-mixed", light, P,
-              daily_requests=None, quality={"classify": 0.6, "draft": 0.6}),
+        Route("freellmapi-pool", "freellmapi", "auto (pooled free tiers)", "pool-mixed", light, pool,
+              daily_requests=None, quality={"classify": 0.6, "draft": 0.45, "converse": 0.35}),
     ]
 
 
@@ -266,5 +290,7 @@ def build_router(settings, *, env: dict[str, str] | None = None, client: httpx.C
     routes = default_routes(allow_confidential_groq=settings.allow_confidential_on_groq,
                             allow_confidential_cloudflare=settings.allow_confidential_on_cloudflare,
                             worker_online=worker_online, claude_lane_active=claude_lane_active)
-    routes = with_availability(routes + extra_routes(), env)
+    # Internal data to the pool needs the founder's switch AND a named provider list to check answers against.
+    pool_internal = settings.allow_internal_on_pool and bool(pool_allowlist(env))
+    routes = with_availability(routes + extra_routes(pool_internal=pool_internal), env)
     return Router(routes, build_adapters(client=client, env=env))

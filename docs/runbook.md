@@ -27,7 +27,9 @@ face blurring. Drafts use templates until AI keys are added.
 
 Add any of `GROQ_API_KEY`, `GEMINI_API_KEY`, `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`,
 `OPENROUTER_API_KEY`, `CEREBRAS_API_KEY`, `MISTRAL_API_KEY`. Restart. The dashboard's "AI models" list shows
-which are live. Groq alone unlocks voice notes, captions, answers and meeting notes.
+which are live. Cerebras and Mistral no longer have a lasting free API tier
+(docs/research/2026-12-02-free-tier-limits.md). The optional self-hosted pool is installed on the server with
+`sudo bash infra/setup-freellmapi.sh` (ADR-0006). Groq alone unlocks voice notes, captions, answers and meeting notes.
 
 ## Stage 3: Claude lane on your PC (10 minutes)
 

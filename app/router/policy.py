@@ -39,6 +39,7 @@ class Route:
     paid: bool = False
     available: bool = True                 # e.g. worker offline, lane paused
     quality: dict[str, float] = field(default_factory=dict)
+    daily_tokens: int | None = None        # published daily token cap, when the provider has one
 
 
 @dataclass
@@ -48,6 +49,7 @@ class QueueTicket:
     priority: Priority
     reason: str
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -61,12 +63,22 @@ TZ_OFFSETS = {"UTC": timedelta(0), "America/Los_Angeles": timedelta(hours=-8),
               "Asia/Kolkata": timedelta(hours=5, minutes=30)}
 
 
-class QuotaBook:
-    """Counts requests per route per provider-day. A reserve is kept for interactive work."""
+def estimate_tokens(payload: Any, output: Any) -> int:
+    """A rough count (4 characters a token) for budgeting. Audio is metered in seconds, not tokens."""
+    if not isinstance(payload, dict) or "audio" in payload:
+        return 0
+    sent = sum(len(str(m.get("content", ""))) for m in payload.get("messages", []))
+    return (sent + len(str(output or ""))) // 4
 
-    def __init__(self, reserve_fraction: float = 0.1) -> None:
+
+class QuotaBook:
+    """Counts requests and tokens per route per provider-day. A reserve is kept for interactive work."""
+
+    def __init__(self, reserve_fraction: float = 0.1, token_reserve_fraction: float = 0.25) -> None:
         self.used: dict[tuple[str, date], int] = {}
+        self.tokens: dict[tuple[str, date], int] = {}
         self.reserve_fraction = reserve_fraction
+        self.token_reserve_fraction = token_reserve_fraction   # conversation must survive a busy batch day
 
     @staticmethod
     def provider_day(route: Route, now: datetime) -> date:
@@ -78,16 +90,25 @@ class QuotaBook:
         used = self.used.get((route.name, self.provider_day(route, now)), 0)
         return route.daily_requests - used
 
-    def has_room(self, route: Route, now: datetime, priority: Priority) -> bool:
-        rem = self.remaining(route, now)
-        if rem is None:
-            return True
-        reserve = int(route.daily_requests * self.reserve_fraction) if priority != Priority.INTERACTIVE else 0
-        return rem > reserve
+    def used_today(self, route: Route, now: datetime) -> tuple[int, int]:
+        key = (route.name, self.provider_day(route, now))
+        return self.used.get(key, 0), self.tokens.get(key, 0)
 
-    def consume(self, route: Route, now: datetime) -> None:
+    def has_room(self, route: Route, now: datetime, priority: Priority) -> bool:
+        batch = priority != Priority.INTERACTIVE
+        rem = self.remaining(route, now)
+        if rem is not None and rem <= (int(route.daily_requests * self.reserve_fraction) if batch else 0):
+            return False
+        if route.daily_tokens is not None:
+            left = route.daily_tokens - self.used_today(route, now)[1]
+            if left <= (int(route.daily_tokens * self.token_reserve_fraction) if batch else 0):
+                return False
+        return True
+
+    def consume(self, route: Route, now: datetime, tokens: int = 0) -> None:
         key = (route.name, self.provider_day(route, now))
         self.used[key] = self.used.get(key, 0) + 1
+        self.tokens[key] = self.tokens.get(key, 0) + tokens
 
 
 class Health:
@@ -131,8 +152,16 @@ class Router:
         self.quotas = quotas or QuotaBook()
         self.health = health or Health()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
-        self.queue: list[QueueTicket] = []
+        self._missed: list[QueueTicket] = []
         self.log: list[dict[str, Any]] = []
+
+    @property
+    def queue(self) -> list[QueueTicket]:
+        """Calls no route could take in the last 24 hours. Nothing replays them: the caller used its
+        fallback (a template, or "I'll try later")."""
+        cutoff = self.clock() - timedelta(hours=24)
+        self._missed = [t for t in self._missed if t.at > cutoff]
+        return self._missed
 
     # -- policy -------------------------------------------------------
     @staticmethod
@@ -178,13 +207,13 @@ class Router:
                     self.health.failure(route.name, now)
                 tried.append(f"{route.name}: {type(exc).__name__}")
                 continue
-            self.quotas.consume(route, now)
+            self.quotas.consume(route, now, estimate_tokens(payload, out))
             self.health.success(route.name)
             self.log.append({"route": route.name, "model": route.model, "capability": capability,
                              "sensitivity": sensitivity.value, "at": now.isoformat()})
             return CallResult(route.name, route.model, out)
         reason = "no permitted route available" + (f" ({'; '.join(tried)})" if tried else "")
-        ticket = QueueTicket(capability, sensitivity, priority, reason)
+        ticket = QueueTicket(capability, sensitivity, priority, reason, at=self.clock())
         self.queue.append(ticket)
         return ticket
 
@@ -192,7 +221,8 @@ class Router:
 def default_routes(*, allow_confidential_groq: bool = False,
                    allow_confidential_cloudflare: bool = False,
                    worker_online: bool = False, claude_lane_active: bool = True) -> list[Route]:
-    """The launch registry. Limits are placeholders to be replaced by measured values in week 1."""
+    """The launch registry. Limits are published ones (docs/research/2026-12-02-free-tier-limits.md),
+    to be replaced by measured values once real keys run."""
     P, INT, C, X = (Sensitivity.PUBLIC, Sensitivity.INTERNAL, Sensitivity.CONFIDENTIAL,
                   Sensitivity.PARTICIPANT)
     groq_classes = {P, INT} | ({C} if allow_confidential_groq else set())
@@ -203,12 +233,13 @@ def default_routes(*, allow_confidential_groq: bool = False,
               text | {"reason", "research", "transcribe"}, {P}, daily_requests=None,
               quota_tz="America/Los_Angeles", quality={"research": 0.8, "draft": 0.75}),
         Route("groq-large", "groq", "gpt-oss-120b", "gpt-oss", text | {"reason"}, groq_classes,
-              daily_requests=1000, quality={"reason": 0.75, "extract": 0.8}),
+              daily_requests=1000, daily_tokens=200_000, quality={"reason": 0.75, "extract": 0.8}),
         Route("groq-whisper", "groq", "whisper-large-v3-turbo", "whisper", {"transcribe"}, groq_classes,
               daily_requests=2000, quality={"transcribe": 0.85}),
         Route("cf-small", "cloudflare", "llama-3.1-8b-instruct-fp8-fast", "llama",
-              {"classify", "extract", "summarise", "embed"}, cf_classes, daily_requests=None,
-              quality={"classify": 0.65}),
+              {"classify", "extract", "summarise", "embed", "draft", "converse"}, cf_classes,
+              daily_requests=None,          # also the backstop for talking when Groq is resting
+              quality={"classify": 0.65, "draft": 0.4, "converse": 0.4}),
         Route("cf-whisper", "cloudflare", "whisper-large-v3-turbo", "whisper", {"transcribe"},
               cf_classes, quality={"transcribe": 0.8}),
         Route("openrouter-free", "openrouter", "(free model)", "openrouter-mixed",
