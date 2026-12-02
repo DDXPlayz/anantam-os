@@ -29,9 +29,12 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Red
 from app.channels import telegram, whatsapp
 from app.channels.model import Outbox
 from app.config import settings
+from app.core.facts import Sensitivity
 from app.dashboard import views
 from app.dashboard.auth import COOKIE, SESSION_TTL, DashboardAuth, csrf_token
+from app.dashboard.talk import MAX_AUDIO, TEXT_PER_MINUTE, VOICE_PER_MINUTE, Talk
 from app.pa.dispatcher import Dispatcher
+from app.router.policy import CallResult, Priority
 
 
 def parse_team(raw: str | None) -> dict[str, str]:
@@ -288,6 +291,61 @@ def create_app(state: AppState | None = None) -> FastAPI:
             state.deliver()
         await state.run(act)
         return back()
+
+    # -- talking on the dashboard (app/dashboard/talk.py) -------------------
+    talk = Talk()
+
+    def talker(request: Request, kind: str, limit: int) -> str:
+        person = signed_in(request)
+        expected = csrf_token(state.auth, request.cookies.get(COOKIE))
+        if not expected or not hmac.compare_digest(request.headers.get("x-csrf", "").encode(), expected.encode()):
+            raise HTTPException(status_code=403, detail="This page has expired. Reload the dashboard.")
+        if not talk.allow(person, kind, limit):
+            raise HTTPException(status_code=429, detail="Too many messages at once. Give me a minute.")
+        return person
+
+    async def read_limited(request: Request, limit: int) -> bytes:
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > limit:
+                raise HTTPException(status_code=413, detail="That is too long. Keep it under a minute.")
+        return bytes(data)
+
+    @app.post("/dashboard/talk")
+    async def talk_text(request: Request) -> dict:
+        person = talker(request, "text", TEXT_PER_MINUTE)
+        try:
+            body = json.loads(await read_limited(request, 16000))
+            text, button = str(body.get("text") or "")[:2000].strip(), str(body.get("button") or "")[:100]
+        except (ValueError, AttributeError):
+            raise HTTPException(status_code=400) from None
+        if button:
+            return await state.run(talk.button, state, person, button)
+        if not text:
+            raise HTTPException(status_code=400, detail="Say something first.")
+        return await state.run(talk.handle, state, person, text)
+
+    @app.post("/dashboard/talk/voice")
+    async def talk_voice(request: Request) -> dict:
+        person = talker(request, "voice", VOICE_PER_MINUTE)
+        audio = await read_limited(request, MAX_AUDIO)
+        if state.router is None:
+            raise HTTPException(status_code=503, detail="I can't listen to recordings until an AI key is set up.")
+        kind = request.headers.get("content-type", "")
+        ext = "mp4" if "mp4" in kind else "ogg" if "ogg" in kind else "webm"
+
+        def hear() -> dict:
+            res = state.router.call("transcribe", Sensitivity.CONFIDENTIAL,
+                                    {"audio": audio, "filename": f"voice.{ext}"}, priority=Priority.INTERACTIVE)
+            said = res.output.strip() if isinstance(res, CallResult) and isinstance(res.output, str) else ""
+            if not said:
+                return {"messages": ["I couldn't make that out. Could you say it again or type it?"],
+                        "buttons": [], "panel": None, "review": person in talk.reviews}
+            return {**talk.handle(state, person, said[:2000]), "heard": said[:2000]}
+        if not audio:
+            raise HTTPException(status_code=400, detail="The recording was empty.")
+        return await state.run(hear)
 
     @app.get("/dashboard/media/{asset_id}")
     def dashboard_media(asset_id: str, request: Request) -> FileResponse:

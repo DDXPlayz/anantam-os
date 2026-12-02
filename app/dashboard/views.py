@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from html import escape
 
 from app.core.facts import PROTECTED_KINDS, Status
+from app.dashboard.talk_ui import TALK_CSS, TALK_SCRIPT, talk_section
 
 
 @dataclass
@@ -307,7 +308,7 @@ def render(s: Snapshot, org: str, pa_name: str, csrf: str = "") -> str:
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#050506">
 <title>{escape(pa_name)} · {escape(org)}</title>
-<style>{CSS}</style></head><body>
+<style>{CSS}{TALK_CSS}</style></head><body>
 <header><div class="brand"><span class="dot"><i></i></span><h1>{escape(pa_name)}<small>{escape(org)} command
 center</small></h1></div>{status}
 <div><div class="clock" id="clock">--:--</div>
@@ -319,6 +320,7 @@ center</small></h1></div>{status}
 <span class="r3"></span><span class="r4"></span><b>{escape(pa_name)}</b></div></div>
 <div><h2>Live feed</h2><div class="card">{_list(events[:8], "Nothing yet.")}</div></div>
 </section>
+{talk_section(pa_name, csrf) if csrf else ""}
 <h2>Your jobs <span class="n">{len(s.jobs)}</span></h2>{jobs}
 <h2>Waiting for approval <span class="n">{len(mine)}</span></h2>{approvals}
 <h2>Numbers to confirm <span class="n">{len(s.unconfirmed)}</span></h2>
@@ -350,5 +352,5 @@ center</small></h1></div>{status}
 <div><h2>Recent activity</h2><div class="card">{_list(events, "Nothing yet.")}</div></div>
 </div></main>
 <div class="dock"><div><span class="hud muted">Anantam OS · {escape(s.person)}</span>
-<span class="talk hud">Talk to {escape(pa_name)}: message me in Telegram</span></div></div>
-<script>{SCRIPT}</script></body></html>"""
+<span class="talk hud">Talk to {escape(pa_name)} here, or in Telegram</span></div></div>
+<script>{SCRIPT}{TALK_SCRIPT}</script></body></html>"""

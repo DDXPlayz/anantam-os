@@ -1,0 +1,209 @@
+"""Talking to the PA on the dashboard, by voice or text (handoff tasks A to C; ADR-0007).
+
+The signed-in person is the sender: their own chat identity is used, never a field from the page. Every message
+goes through the same dispatcher as Telegram, on the same worker thread. The review loop only ever acts on the
+one item it has just read out, and only on a whole command ("approved"), never on a word inside a sentence.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from app.channels.model import InboundMessage
+from app.pa.wake import split_wake
+
+TEXT_PER_MINUTE = 30
+VOICE_PER_MINUTE = 10
+MAX_AUDIO = 5 * 1024 * 1024
+REVIEW_IDLE = timedelta(minutes=15)
+
+START = re.compile(r"(?:(?:what(?:'s| is| are)?|whats|show me|start|let'?s do)\s+)?(?:my |the )?(?:reviews?|approvals)"
+                   r"(?: please)?|what(?:'s| is|s) waiting(?: for me)?")
+APPROVE = re.compile(r"(?:yes[, ]+)?approved?(?: it| this| that)?")
+REJECT = re.compile(r"reject(?:ed)?(?: it| this| that)?")
+SKIP = re.compile(r"skip(?: it| this| that)?(?: one)?|next(?: one)?|later")
+STOP = re.compile(r"stop(?: the)?(?: review)?|that'?s all|exit(?: the)? review|enough")
+READ = re.compile(r"read(?: me)?(?: it| this| that)?(?: all| out| in full)?|read the whole (?:thing|one)")
+REWORK = re.compile(r"(?:get (?:this|it|that) reworked|(?:rework|redo|change)(?: it| this| that)?)(?![a-z])"
+                    r"[\s,:;.\-]*(.*)", re.I | re.S)
+GOOD_MORNING = re.compile(r"good morning\b.{0,20}")
+
+PANELS = (("pipeline", re.compile(r"\b(leads?|sponsor\w*|pipeline|funnel)\b")),
+          ("mailbox", re.compile(r"\b(mail\w*|inbox|replies)\b")),
+          ("todo", re.compile(r"\b(to.?dos?|my jobs|tasks)\b")))
+
+
+def command(text: str) -> str:
+    """Lower case, no end punctuation: the form commands are matched against, whole."""
+    return re.sub(r"\s+", " ", text.lower().replace("’", "'")).strip(" .,!?")
+
+
+@dataclass
+class Review:
+    current: str | None = None
+    skipped: set[str] = field(default_factory=set)
+    awaiting_note: bool = False
+    seen_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+@dataclass
+class Talk:
+    reviews: dict[str, Review] = field(default_factory=dict)
+    hits: dict[tuple[str, str], list[datetime]] = field(default_factory=dict)
+
+    def allow(self, person: str, kind: str, limit: int, now: datetime | None = None) -> bool:
+        now = now or datetime.now(timezone.utc)
+        recent = [t for t in self.hits.get((person, kind), []) if now - t < timedelta(minutes=1)]
+        ok = len(recent) < limit
+        if ok:
+            recent.append(now)
+        self.hits[(person, kind)] = recent
+        return ok
+
+    # Everything below runs on the organisation's worker thread.
+    def handle(self, state, person: str, text: str) -> dict:
+        chat = next((k for k, v in state.dispatcher.team.items() if v == person), None)
+        if chat is None:
+            return self._answer(state, person, ["I don't have you on the team list."])
+        _, said = split_wake(text, state.dispatcher.pa_name)
+        said = said or "hi"
+        cmd = command(said)
+        review = self.reviews.get(person)
+        if review is not None and datetime.now(timezone.utc) - review.seen_at > REVIEW_IDLE:
+            self._end(state, person)
+            review = None
+        if review is not None:
+            review.seen_at = datetime.now(timezone.utc)
+            out = self._review_step(state, person, chat, review, said, cmd)
+            if out is not None:
+                return out
+        if START.fullmatch(cmd) and state.dispatcher.desk is not None:
+            self._end(state, person)
+            self.reviews[person] = Review()
+            return self._next(state, person, [])
+        replies, buttons = self._dispatch(state, chat, text=text)
+        org = state.org
+        if GOOD_MORNING.fullmatch(cmd) and org is not None:
+            from app.pa.brief import compose
+            replies.append(compose(org.brief_data(person, datetime.now(timezone.utc)), model_available=False))
+        name = next((n for n, pattern in PANELS if pattern.search(cmd)), None)
+        return self._answer(state, person, replies, buttons, self._panel(state, person, name))
+
+    def button(self, state, person: str, button: str) -> dict:
+        chat = next((k for k, v in state.dispatcher.team.items() if v == person), None)
+        if chat is None:
+            return self._answer(state, person, ["I don't have you on the team list."])
+        replies, buttons = self._dispatch(state, chat, button=button)
+        review = self.reviews.get(person)
+        if review is not None and button.partition(":")[2] == review.current:
+            if button.startswith("changes:"):
+                review.awaiting_note = True
+            else:
+                return self._next(state, person, replies)
+        return self._answer(state, person, replies, buttons)
+
+    def _dispatch(self, state, chat: str, text: str = "", button: str | None = None):
+        channel, sender = chat.split(":", 1)
+        msg = InboundMessage(channel, sender, text=text, button_reply=button)
+        before = {id(m) for m in state.outbox.messages}
+        reply = state.dispatcher.handle(msg)
+        mine = [m for m in state.outbox.messages
+                if id(m) not in before and (m.channel, m.to) == (channel, sender)]
+        state.outbox.messages = [m for m in state.outbox.messages if m not in mine]
+        state.deliver()                                   # everything meant for other people goes out
+        replies = ([reply] if reply else []) + [m.text for m in mine]
+        return replies, [[b.id, b.title] for m in mine for b in m.buttons]
+
+    # -- review loop ------------------------------------------------------------
+    def _waiting(self, state, person: str, review: Review) -> list:
+        desk = state.dispatcher.desk
+        return sorted((r for r in desk.pending()
+                       if desk.access.can(person, r.needs) and r.id not in review.skipped),
+                      key=lambda r: r.created_at)
+
+    def _end(self, state, person: str) -> None:
+        review = self.reviews.pop(person, None)
+        desk = state.dispatcher.desk
+        if review is not None and review.awaiting_note:
+            desk.awaiting_note.pop(person, None)
+            state.dispatcher.last_question.pop(person, None)
+
+    def _next(self, state, person: str, replies: list[str]) -> dict:
+        review = self.reviews[person]
+        waiting = self._waiting(state, person, review)
+        review.awaiting_note = False
+        if not waiting:
+            left = len(review.skipped)
+            self._end(state, person)
+            done = f"That's the review. {left} skipped, still waiting." if left else "Nothing else is waiting."
+            return self._answer(state, person, replies + [done], panel={"title": "Review", "items": []})
+        r = waiting[0]
+        review.current = r.id
+        text = " ".join(str(r.draft).split())
+        brief = text if len(text) <= 280 else text[:280].rsplit(" ", 1)[0] + "… The rest is beside us."
+        line = (f"{len(waiting)} waiting. {r.action.kind.replace('_', ' ').capitalize()} for {r.action.channel}: "
+                f"{brief}\nApproved, rework, or skip?")
+        return self._answer(state, person, replies + [line], panel=self._review_panel(waiting))
+
+    def _review_step(self, state, person: str, chat: str, review: Review, said: str, cmd: str) -> dict | None:
+        """One command about the item just read. None = not a review command: treat it as conversation."""
+        desk = state.dispatcher.desk
+        rid = review.current
+        if STOP.fullmatch(cmd) or (review.awaiting_note and cmd == "cancel"):
+            self._end(state, person)
+            return self._answer(state, person, ["Review closed."], panel={"title": "Review", "items": []})
+        if review.awaiting_note:
+            replies, _ = self._dispatch(state, chat, text=said)
+            return self._next(state, person, replies)
+        if rid is None:
+            return None
+        item = desk.requests.get(rid)
+        if SKIP.fullmatch(cmd):
+            review.skipped.add(rid)
+            return self._next(state, person, [])
+        if READ.fullmatch(cmd) and item is not None:
+            return self._answer(state, person, [str(item.draft)[:3000]])
+        for pattern, verb in ((APPROVE, "approve"), (REJECT, "reject")):
+            if pattern.fullmatch(cmd):
+                replies, _ = self._dispatch(state, chat, button=f"{verb}:{rid}")
+                return self._next(state, person, replies)
+        rework = REWORK.fullmatch(said.strip())
+        if rework:
+            replies, _ = self._dispatch(state, chat, button=f"changes:{rid}")
+            if desk.awaiting_note.get(person) != rid:
+                return self._next(state, person, replies)
+            note = rework.group(1).strip()
+            if len(note) > 2:
+                more, _ = self._dispatch(state, chat, text=note)
+                return self._next(state, person, more)
+            review.awaiting_note = True
+            return self._answer(state, person, replies)
+        return None
+
+    # -- what the page shows ------------------------------------------------------
+    @staticmethod
+    def _review_panel(waiting: list) -> dict:
+        return {"title": "Review", "items": [
+            {"title": f"{r.action.kind.replace('_', ' ')} · {r.action.channel}", "current": i == 0,
+             "body": str(r.draft)[:6000] if i == 0 else str(r.draft)[:120]} for i, r in enumerate(waiting[:20])]}
+
+    @staticmethod
+    def _panel(state, person: str, name: str | None) -> dict | None:
+        if name is None:
+            return None
+        from app.dashboard.views import snapshot
+        s = snapshot(state, person)                       # the same permission checks as the page itself
+        if name == "pipeline":
+            items = [{"title": k.replace("_", " "), "body": str(v)} for k, v in s.leads.items()]
+            items += [{"title": row, "body": ""} for row in (s.lead_rows or [])]
+            return {"title": "Pipeline", "items": items}
+        if name == "mailbox":
+            return {"title": "Mailbox", "items": [{"title": f"{t} ({len(rows)})", "body": "\n".join(rows[:8])}
+                                                  for t, _, rows in (s.mailbox or [])]}
+        return {"title": "To do", "items": [{"title": j["title"], "body": j["why"]} for j in s.jobs]}
+
+    def _answer(self, state, person: str, replies: list[str], buttons: list | None = None,
+                panel: dict | None = None) -> dict:
+        return {"messages": [r for r in replies if r], "buttons": buttons or [], "panel": panel,
+                "review": person in self.reviews}
