@@ -202,7 +202,10 @@ def main() -> None:
     app, _, _ = build_demo(ai)
     sends = "what you type or say goes to your AI providers" if ai else "nothing is sent anywhere"
     print(f"Demo running: open http://127.0.0.1:8000/demo/dashboard  (Ctrl+C to stop; {sends})")
-    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("AOS_PORT", "8000")))
+    # --tailnet: reached through `tailscale serve` on this PC. The server still listens on 127.0.0.1 only; the
+    # forwarded address is ignored so the demo pages accept it. Anyone allowed on the tailnet can then use them.
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("AOS_PORT", "8000")),
+                proxy_headers="--tailnet" not in sys.argv)
 
 
 if __name__ == "__main__":
