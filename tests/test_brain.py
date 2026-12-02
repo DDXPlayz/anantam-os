@@ -117,6 +117,16 @@ class TestSmallTalk(unittest.TestCase):
         self.assertIn("STATUS:", seen[-1]["messages"][1]["content"])
         self.assertTrue(reply)
 
+    def test_yes_brings_up_what_is_waiting(self):
+        from app.gate.outbound import OutboundAction
+        org, _ = build(keys=False)
+        r = org.desk.submit(OutboundAction("post", "instagram", tier=1), "A post", "ai:test").request
+        self.assertIn("Shall I bring them up", say(org, "hi"))
+        org.outbox.messages.clear()
+        self.assertIn("Here they are, sir", say(org, "yes please"))
+        self.assertTrue(any(f"approve:{r.id}" in [b.id for b in m.buttons] for m in org.outbox.messages))
+        self.assertNotIn("Here they are", say(org, "yes") or "")            # answered once only
+
     def test_address_setting(self):
         from app.pa.persona import address, parse_addresses
         self.assertEqual(address("meera", parse_addresses("meera=ma'am")), "ma'am")

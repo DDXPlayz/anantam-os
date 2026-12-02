@@ -121,39 +121,87 @@ def snapshot(state, person: str) -> Snapshot:
 
 
 CSS = """
-:root{--bg:#f6f5f1;--panel:#fff;--line:#e4e1d8;--text:#1f1e1b;--muted:#6b685f;--accent:#0f6e56;--accent-bg:#e1f5ee;
---warn:#854f0b;--warn-bg:#faeeda}
-@media (prefers-color-scheme:dark){:root{--bg:#141412;--panel:#1d1c1a;--line:#2e2d29;--text:#ecebe6;--muted:#9c9a92;
---accent:#5dcaa5;--accent-bg:#0b2b22;--warn:#efb04a;--warn-bg:#2d2008}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
-font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-header{max-width:860px;margin:0 auto;padding:24px 16px 8px;display:flex;justify-content:space-between;
-align-items:baseline;gap:12px;flex-wrap:wrap}h1{margin:0;font-size:20px;font-weight:600}
-.muted{color:var(--muted);font-size:14px}main{max-width:860px;margin:0 auto;padding:8px 16px 48px}
-h2{font-size:15px;font-weight:600;margin:28px 0 10px}h2 .n{color:var(--muted);font-weight:400}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 12px}
-.job{border-color:var(--accent)}.job h3{margin:0 0 4px;font-size:17px}.due{color:var(--warn);font-size:14px}
+:root{color-scheme:dark;--bg:#050506;--panel:#0c0b0d;--panel2:#121013;--line:#2a1316;--line2:#3d1a1f;
+--text:#ece8e8;--muted:#8d8487;--accent:#ff2d42;--accent2:#c8102e;--glow:rgba(255,45,66,.35);
+--warn:#f5a524;--warn-bg:#241a06;--ok:#3ddc97;--mono:ui-monospace,"Cascadia Mono","SF Mono",Consolas,monospace}
+*{box-sizing:border-box}html{background:var(--bg)}
+body{margin:0;color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+background:radial-gradient(1200px 600px at 50% -10%,rgba(200,16,46,.16),transparent 60%),
+linear-gradient(rgba(255,45,66,.035) 1px,transparent 1px) 0 0/100% 32px,var(--bg)}
+.hud{font-family:var(--mono);text-transform:uppercase;letter-spacing:.16em;font-size:11px}
+header{max-width:1240px;margin:0 auto;padding:16px;display:flex;justify-content:space-between;align-items:center;
+gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px}.brand .dot{width:34px;height:34px;border-radius:50%;
+border:2px solid var(--accent);box-shadow:0 0 18px var(--glow),inset 0 0 10px var(--glow);
+display:grid;place-items:center}.brand .dot i{width:10px;height:10px;border-radius:50%;background:var(--accent);
+box-shadow:0 0 12px var(--accent)}
+h1{margin:0;font:600 18px/1.1 var(--mono);letter-spacing:.3em;color:#fff}h1 small{display:block;font-size:10px;
+letter-spacing:.32em;color:var(--accent);margin-top:4px}
+.pill{border:1px solid var(--line2);border-radius:99px;padding:6px 12px;display:inline-flex;gap:8px;align-items:center}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.pill.attn i{background:var(--warn);box-shadow:0 0 8px var(--warn)}.pill.attn{color:var(--warn)}
+.clock{font:600 22px var(--mono);color:#fff;letter-spacing:.06em;text-align:right}
+.muted{color:var(--muted);font-size:13px}main{max-width:1240px;margin:0 auto;padding:16px 16px 96px}
+.hero{display:grid;grid-template-columns:1fr 1.3fr 1fr;gap:14px;margin-bottom:6px}
+.core{position:relative;display:grid;place-items:center;min-height:300px;overflow:hidden}
+.orb{position:relative;width:230px;height:230px;display:grid;place-items:center}
+.orb span{position:absolute;inset:0;border-radius:50%;border:1px solid var(--line2)}
+.orb .r1{border:2px solid transparent;border-top-color:var(--accent);border-left-color:var(--accent);
+animation:spin 9s linear infinite;box-shadow:0 0 30px var(--glow)}
+.orb .r2{inset:22px;border-style:dashed;border-color:rgba(255,45,66,.45);animation:spin 22s linear infinite reverse}
+.orb .r3{inset:48px;border:1px solid rgba(255,45,66,.5);box-shadow:inset 0 0 40px var(--glow)}
+.orb .r4{inset:84px;background:radial-gradient(circle,#fff 0,var(--accent) 38%,var(--accent2) 60%,transparent 72%);
+border:0;box-shadow:0 0 60px var(--accent);animation:pulse 3.2s ease-in-out infinite}
+.orb b{position:relative;font:700 15px var(--mono);letter-spacing:.32em;color:#fff;text-shadow:0 0 12px var(--accent);
+top:92px}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes pulse{50%{opacity:.72;transform:scale(.94)}}
+@media (prefers-reduced-motion:reduce){.orb span{animation:none!important}}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}.stat{border:1px solid var(--line);border-radius:8px;
+padding:10px 12px;background:var(--panel2)}.stat b{display:block;font:600 22px var(--mono);color:#fff}
+.stat.hot b{color:var(--accent);text-shadow:0 0 10px var(--glow)}
+h2{font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.18em;color:var(--accent);
+margin:22px 0 10px;display:flex;gap:10px;align-items:center}
+h2::before{content:"";width:6px;height:6px;background:var(--accent);box-shadow:0 0 8px var(--accent)}
+h2 .n{color:var(--muted);font-weight:400;letter-spacing:.1em;text-transform:none;font-family:inherit}
+.card{position:relative;background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+border-radius:10px;padding:16px;margin:0 0 12px}
+.card::before,.card::after{content:"";position:absolute;width:14px;height:14px;border:2px solid var(--accent);
+opacity:.75;pointer-events:none}
+.card::before{top:-1px;left:-1px;border-right:0;border-bottom:0;border-radius:10px 0 0 0}
+.card::after{bottom:-1px;right:-1px;border-left:0;border-top:0;border-radius:0 0 10px 0}
+.job{border-color:var(--line2)}.job h3{margin:0 0 4px;font-size:17px;color:#fff}.due{color:var(--warn);font-size:14px}
 ol{padding-left:0;list-style:none;margin:12px 0}ol li{display:flex;gap:10px;align-items:flex-start;padding:6px 0}
 ol input{width:20px;height:20px;margin-top:2px;accent-color:var(--accent)}
-.copy{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}
-.copy b{font-size:13px;color:var(--muted);font-weight:500}.copy pre{white-space:pre-wrap;margin:6px 0 0;
-font:14px/1.5 inherit}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-button,.btn{font:inherit;font-size:15px;padding:10px 16px;border-radius:8px;border:1px solid var(--line);
-background:var(--panel);color:var(--text);cursor:pointer;text-decoration:none;min-height:44px}
-.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.small{font-size:13px;padding:4px 10px;min-height:0}input[type=text]{font:inherit;padding:9px 10px;
-border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);flex:1;min-width:200px}
-.draft{white-space:pre-wrap;margin:8px 0 0}.tag{font-size:12px;color:var(--muted);border:1px solid var(--line);
-border-radius:99px;padding:1px 8px;margin-right:6px}ul{list-style:none;padding:0;margin:0}
-ul li{padding:7px 0;border-top:1px solid var(--line)}ul li:first-child{border-top:0}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.copy{background:#08070a;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}
+.copy b{font-size:12px;color:var(--muted);font-weight:500}.copy pre{white-space:pre-wrap;margin:6px 0 0;
+font:14px/1.5 inherit}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+button,.btn{font:inherit;font-size:14px;padding:10px 16px;border-radius:8px;border:1px solid var(--line2);
+background:#140d10;color:var(--text);cursor:pointer;text-decoration:none;min-height:44px}
+button:hover,.btn:hover{border-color:var(--accent)}
+.primary{background:linear-gradient(180deg,var(--accent),var(--accent2));border-color:var(--accent);color:#fff;
+box-shadow:0 0 16px var(--glow)}
+.small{font-size:12px;padding:4px 10px;min-height:0}input[type=text]{font:inherit;padding:9px 10px;
+border:1px solid var(--line2);border-radius:8px;background:#08070a;color:var(--text);flex:1;min-width:200px}
+.draft{white-space:pre-wrap;margin:8px 0 0}.tag{font:11px var(--mono);color:var(--accent);border:1px solid var(--line2);
+border-radius:99px;padding:1px 8px;margin-right:6px;letter-spacing:.06em}ul{list-style:none;padding:0;margin:0}
+ul li{padding:8px 0;border-top:1px solid var(--line)}ul li:first-child{border-top:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
 .empty{color:var(--muted)}.banner{background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}
-.stat{display:inline-block;margin:0 14px 6px 0}.stat b{font-size:20px;display:block}
+.health li{color:var(--warn)}details summary{cursor:pointer;padding:6px 0}
 .thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px;margin:10px 0}
-.thumbs img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
+.thumbs img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;border:1px solid var(--line2)}
+.dock{position:fixed;left:0;right:0;bottom:0;background:rgba(5,5,6,.92);border-top:1px solid var(--line2);
+backdrop-filter:blur(6px);padding:10px 16px}.dock div{max-width:1240px;margin:0 auto;display:flex;
+justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.talk{border:1px solid var(--accent);border-radius:99px;padding:8px 18px;color:#fff;box-shadow:0 0 18px var(--glow)}
+.leads .stat{display:inline-block;margin:0 8px 8px 0;min-width:96px}
+@media (max-width:880px){.hero{grid-template-columns:1fr}.core{min-height:250px;order:-1}.orb{transform:scale(.85)}
+.clock{font-size:18px}}
 """
 
 SCRIPT = """
+const clk=document.getElementById('clock');function tick(){if(clk)clk.textContent=new Date().toLocaleTimeString(
+ 'en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit'})}tick();setInterval(tick,1000);
 document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{
  const t=document.getElementById(b.dataset.copy).innerText;navigator.clipboard.writeText(t).then(()=>{
  b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)})}));
@@ -229,21 +277,44 @@ def render(s: Snapshot, org: str, pa_name: str, csrf: str = "") -> str:
               + (f' <span class="muted">· {r["left_today"]} left today</span>' if r["left_today"] is not None else "")
               + (f' <span class="muted">· {r["tokens_left"]:,} tokens left</span>' if r.get("tokens_left") else "")
               for r in s.routes]
-    events = [f'<span class="muted">{escape(e["at"])}</span> {escape(e["type"])}' for e in s.recent_events]
+    events = [f'<span class="muted">{escape(e["at"])}</span> {escape(e["type"].replace(".", " ").replace("_", " "))}'
+              for e in s.recent_events]
     banner = (f'<div class="card banner">Paused: {escape(", ".join(s.kill_switches))}</div>'
               if s.kill_switches else "")
+    issues = len(s.health or [])
+    live = sum(1 for r in s.routes if r["available"])
+    status = (f'<span class="pill hud attn"><i></i>Attention · {issues}</span>' if issues or s.kill_switches
+              else '<span class="pill hud"><i></i>System status · optimal</span>')
+    core = [("Approvals", len(mine), bool(mine)), ("Your jobs", len(s.jobs), bool(s.jobs)),
+            ("Leads", sum(s.leads.values()), False),
+            ("AI models live", f"{live}/{len(s.routes)}" if s.routes else "0", False),
+            ("Health issues", issues, bool(issues))]
+    if s.autonomy is not None:                                      # founder only
+        core.insert(3, ("On my own", len(s.autonomy), False))
+    stats = "".join(f'<div class="stat{" hot" if hot else ""}"><b>{escape(str(v))}</b>'
+                    f'<span class="hud muted">{escape(k)}</span></div>' for k, v, hot in core)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(org)} OS</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#050506">
+<title>{escape(pa_name)} · {escape(org)}</title>
 <style>{CSS}</style></head><body>
-<header><h1>{escape(org)}</h1><div class="muted">{escape(pa_name)} · {escape(s.person)} · {escape(s.generated_at)}</div>
+<header><div class="brand"><span class="dot"><i></i></span><h1>{escape(pa_name)}<small>{escape(org)} command
+center</small></h1></div>{status}
+<div><div class="clock" id="clock">--:--</div>
+<div class="muted">{escape(pa_name)} · {escape(s.person)} · {escape(s.generated_at)}</div></div>
 </header><main>{banner}
+<section class="hero">
+<div><h2>Core overview</h2><div class="card stats">{stats}</div></div>
+<div class="card core" aria-hidden="true"><div class="orb"><span class="r1"></span><span class="r2"></span>
+<span class="r3"></span><span class="r4"></span><b>{escape(pa_name)}</b></div></div>
+<div><h2>Live feed</h2><div class="card">{_list(events[:8], "Nothing yet.")}</div></div>
+</section>
 <h2>Your jobs <span class="n">{len(s.jobs)}</span></h2>{jobs}
 <h2>Waiting for approval <span class="n">{len(mine)}</span></h2>{approvals}
 <h2>Numbers to confirm <span class="n">{len(s.unconfirmed)}</span></h2>
 <div class="card">{_list(unconfirmed, "Everything recorded has been confirmed.")}</div>
 <div class="grid">
 <div><h2>Leads <a class="n" href="/dashboard/export/leads.csv">download</a></h2>
-<div class="card">{leads or '<p class="empty">No leads yet.</p>'}
+<div class="card leads">{leads or '<p class="empty">No leads yet.</p>'}
 {_list([escape(r) for r in (s.lead_rows or [])], "") if s.lead_rows else ""}</div></div>
 {"" if not s.mailbox else '<div><h2>Mailbox</h2><div class="card">' + "".join(
     f'<details><summary>{escape(t)} <span class="n">{len(rows)}</span></summary><p class="muted">{escape(h)}</p>'
@@ -261,11 +332,12 @@ def render(s: Snapshot, org: str, pa_name: str, csrf: str = "") -> str:
 {"" if s.autonomy is None else '<div><h2>On my own <span class="n">say manual to take back</span></h2>'
  + '<div class="card">' + _list([escape(a) for a in s.autonomy], "Nothing yet: everything comes to you first.")
  + "</div></div>"}
-{"" if s.health is None else '<div><h2>Health</h2><div class="card">'
+{"" if s.health is None else '<div><h2>Health</h2><div class="card health">'
  + _list([escape(h) for h in s.health], "All good.") + "</div></div>"}
-</div>
-<div class="grid">
 <div><h2>AI models <span class="n">{s.queue} queued</span></h2>
 <div class="card">{_list(routes, "No models.")}</div></div>
 <div><h2>Recent activity</h2><div class="card">{_list(events, "Nothing yet.")}</div></div>
-</div></main><script>{SCRIPT}</script></body></html>"""
+</div></main>
+<div class="dock"><div><span class="hud muted">Anantam OS · {escape(s.person)}</span>
+<span class="talk hud">Talk to {escape(pa_name)}: message me in Telegram</span></div></div>
+<script>{SCRIPT}</script></body></html>"""

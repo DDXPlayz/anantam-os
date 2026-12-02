@@ -156,8 +156,10 @@ class Org:
         for person in self.founders():
             from app.pa.persona import brief_opening
             who = self.address(person) if hasattr(self, "address") else person
-            self.message(person, compose(self.brief_data(person, now), model_available=False,
-                                         opening=brief_opening(who, now)))
+            data = self.brief_data(person, now)
+            self.message(person, compose(data, model_available=False, opening=brief_opening(who, now)))
+            if data.decisions:
+                self.dispatcher.expect(person, "show_waiting")      # "Shall I bring them up?" -> "yes"
         self.deliver()
 
     def send_reminders(self, now: datetime) -> None:

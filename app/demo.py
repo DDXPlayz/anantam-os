@@ -19,28 +19,45 @@ DEMO_CHAT = "telegram:demo-founder"
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>A.R.T.H.U.R. demo</title>
 <style>
-:root{--bg:#f6f5f1;--panel:#fff;--line:#e4e1d8;--text:#1f1e1b;--muted:#6b685f;--accent:#0f6e56}
-@media (prefers-color-scheme:dark){:root{--bg:#141412;--panel:#1d1c1a;--line:#2e2d29;--text:#ecebe6;
---muted:#9c9a92;--accent:#5dcaa5}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
-font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+:root{color-scheme:dark;--bg:#050506;--panel:#0f0c0e;--line:#3d1a1f;--text:#ece8e8;--muted:#8d8487;
+--accent:#ff2d42;--accent2:#c8102e;--glow:rgba(255,45,66,.35);--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}html{background:var(--bg)}body{margin:0;color:var(--text);
+font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+background:radial-gradient(900px 500px at 50% -10%,rgba(200,16,46,.18),transparent 60%),var(--bg)}
 main{max-width:720px;margin:0 auto;padding:16px;display:flex;flex-direction:column;min-height:100vh}
-header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
-h1{font-size:18px;margin:8px 0}a{color:var(--accent)}.muted{color:var(--muted);font-size:14px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;
+border-bottom:1px solid var(--line);padding-bottom:12px}
+h1{font:600 16px var(--mono);letter-spacing:.3em;margin:8px 0;color:#fff}a{color:var(--accent)}
+.muted{color:var(--muted);font-size:13px;font-family:var(--mono);letter-spacing:.06em}
+.core{display:grid;place-items:center;padding:18px 0 6px}.orb{position:relative;width:120px;height:120px}
+.orb span{position:absolute;inset:0;border-radius:50%}.orb .r1{border:2px solid transparent;
+border-top-color:var(--accent);border-left-color:var(--accent);animation:spin 8s linear infinite;
+box-shadow:0 0 24px var(--glow)}.orb .r2{inset:16px;border:1px dashed rgba(255,45,66,.5);
+animation:spin 18s linear infinite reverse}.orb .r3{inset:38px;background:radial-gradient(circle,#fff 0,
+var(--accent) 40%,var(--accent2) 62%,transparent 74%);box-shadow:0 0 40px var(--accent);
+animation:pulse 3s ease-in-out infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes pulse{50%{opacity:.7;transform:scale(.93)}}
+@media (prefers-reduced-motion:reduce){.orb span{animation:none}}
+.state{font:11px var(--mono);letter-spacing:.24em;color:var(--accent);margin-top:10px}
 #log{flex:1;display:flex;flex-direction:column;gap:8px;padding:12px 0}
-.msg{max-width:85%;padding:10px 12px;border-radius:12px;white-space:pre-wrap;border:1px solid var(--line)}
-.me{align-self:flex-end;background:var(--accent);color:#fff;border-color:var(--accent)}
-.pa{align-self:flex-start;background:var(--panel)}
+.msg{max-width:85%;padding:10px 12px;border-radius:10px;white-space:pre-wrap;border:1px solid var(--line)}
+.me{align-self:flex-end;background:linear-gradient(180deg,var(--accent),var(--accent2));color:#fff;
+border-color:var(--accent)}
+.pa{align-self:flex-start;background:var(--panel);border-left:2px solid var(--accent)}
 .btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
-button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);
-color:var(--text);cursor:pointer;min-height:40px}
+button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:#140d10;
+color:var(--text);cursor:pointer;min-height:40px}button:hover{border-color:var(--accent)}
 form{display:flex;gap:8px;position:sticky;bottom:0;background:var(--bg);padding:8px 0}
-input{flex:1;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);
-color:var(--text)}
-.hint{display:flex;gap:6px;flex-wrap:wrap}.hint button{font-size:14px;min-height:32px;padding:4px 10px}
+input{flex:1;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:#08070a;
+color:var(--text)}input:focus{outline:1px solid var(--accent)}
+form button[type=submit]{border-color:var(--accent);box-shadow:0 0 14px var(--glow);color:#fff}
+.hint{display:flex;gap:6px;flex-wrap:wrap}.hint button{font-size:13px;min-height:32px;padding:4px 10px;
+font-family:var(--mono)}
 </style></head><body><main>
 <header><h1>A.R.T.H.U.R. (demo)</h1><span class="muted">You are the founder ·
 <a href="/demo/dashboard">open the dashboard</a></span></header>
+<div class="core" aria-hidden="true"><div class="orb"><span class="r1"></span><span class="r2"></span>
+<span class="r3"></span></div><div class="state">Standing by</div></div>
 <div class="hint" id="hints"></div>
 <div id="log"></div>
 <form id="f"><input id="t" autocomplete="off" placeholder="Talk to Arthur" aria-label="Message">

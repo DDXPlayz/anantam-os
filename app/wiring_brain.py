@@ -13,6 +13,8 @@ from app.pa.speech_acts import Act
 IST = timezone(timedelta(hours=5, minutes=30))
 GREETING = re.compile(r"^\s*(hi+|hello+|hey+|hii+|namaste|namaskar|good (morning|afternoon|evening)|yo|sup)"
                       r"[\s!.,]*\w{0,10}[\s!.]*$", re.I)
+SHOW = re.compile(r"^\s*(yes|y|yeah|yep|sure|ok|okay|haan|ha|han|go ahead|bring (them|it) up|show( me)?( them)?)"
+                  r"[\s,]*(please|pls|sir)?[\s!.]*$", re.I)
 
 
 def org_status(org, person: str) -> str:
@@ -84,6 +86,8 @@ def attach_brain(org) -> None:
             if GREETING.match(text):
                 pending = len([r for r in org.desk.pending() if org.access.can(person, r.needs)])
                 jobs = len(org.handoffs.for_person(person)) if org.handoffs is not None else 0
+                if pending or jobs:
+                    org.dispatcher.expect(person, "show_waiting")         # "yes" brings them up
                 return persona.greeting(who, pending, jobs)
             talk = brain.converse(org.router, org.settings.org_name, who, org_status(org, person), text)
             return talk or persona.not_understood(who, text)
@@ -97,6 +101,22 @@ def attach_brain(org) -> None:
             return brain.HELP
         if word in ("status", "update", "what's up", "whats up"):
             return org_status(org, person)
+        if org.dispatcher.expecting(person, "show_waiting") and SHOW.match(text):
+            org.dispatcher.last_question.pop(person, None)
+            return show_waiting(person)
         return None
 
+    def show_waiting(person: str) -> str:
+        """The answer to "Shall I bring them up?": the approval cards and jobs again, in chat."""
+        mine = [r for r in org.desk.pending() if org.access.can(person, r.needs)]
+        jobs = org.handoffs.for_person(person) if org.handoffs is not None else []
+        for r in mine:
+            org.notify_card(r, [person])
+        for h in jobs:
+            org.notify_handoff(h, [person])
+        if not mine and not jobs:
+            return f"All clear now, {org.address(person)}: nothing is waiting."
+        return f"Here they are, {org.address(person)}: {len(mine)} approval(s) and {len(jobs)} job(s), oldest first."
+
+    org.show_waiting = show_waiting
     org.dispatcher.handlers.insert(0, help_handler)
