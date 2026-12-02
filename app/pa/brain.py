@@ -36,6 +36,11 @@ Consent: "consent: last session | social" once every student's guardian form is 
   until then); "consent withdrawn: last session" to undo; "delete photos: last session" if a parent or
   school asks (originals with faces are deleted automatically after 90 days anyway).
 Your jobs: "jobs". Dashboard: "dashboard". Pipelines: "new pipeline: name | department | goal", "pipelines".
+Accounts: "new account: Name | role" (I give you an invite code to send them), "give Name: handle leads",
+  "take from Name: approve routine posts", "access Name", "new role: event lead = view posts, handle leads",
+  "roles", "permissions".
+Mailbox: "mailbox" or "mailbox sponsorship" (possible leads, follow-ups, replied, ignored, bounced);
+  "email batch" shows tomorrow's emails for approval.
 Team: "team", "team add: Name | telegram:123 | role", "team remove: Name",
   "acting founder: Name until 15/12".
 Safety: "pause posting", "pause outreach", "pause everything", "resume".

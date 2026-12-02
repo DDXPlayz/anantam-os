@@ -67,6 +67,7 @@ class Dispatcher:
     last_question: dict[str, tuple[str, datetime]] = field(default_factory=dict)   # person -> (tag, asked at)
     recent_session: dict[str, tuple[str, datetime]] = field(default_factory=dict)  # chat key -> confirmed activity
     media_acks: dict[str, str] = field(default_factory=dict)       # chat key -> activity already acknowledged
+    on_unknown: Callable | None = None     # (chat key, msg) -> reply | None: invite codes from new members
 
     # A yes/no or follow-up answers only the most recent question asked, and only for 12 hours.
     def expect(self, person: str, tag: str) -> None:
@@ -100,6 +101,10 @@ class Dispatcher:
             return (f"Setup: your id is {k}. Put it in TEAM_IDS in the secret file "
                     f"(e.g. TEAM_IDS={k}=founder and TEAM_ROLES=founder=founder), then restart.")
         if person is None:
+            if self.on_unknown is not None and not msg.group:
+                joined = self.on_unknown(k, msg)          # "join <invite code>" from a new team member
+                if joined is not None:
+                    return joined
             self.audit.record(actor=k, action="inbound.unknown_sender", target=msg.channel,
                               result="ignored")
             day = msg.received_at.date().isoformat()

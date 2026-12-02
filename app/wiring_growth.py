@@ -226,6 +226,8 @@ def attach_growth(org, env: dict[str, str]) -> None:
     attach_brain(org)
     from app.wiring_team import attach_team
     attach_team(org)
+    from app.wiring_accounts import attach_accounts
+    attach_accounts(org)
     from app.wiring_ops import attach_ops
     attach_ops(org)
     from app.wiring_wins import attach_wins
