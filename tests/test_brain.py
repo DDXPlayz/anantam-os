@@ -1,0 +1,119 @@
+"""The PA answers from real status, researches honestly, files instructions and ideas, and explains itself."""
+import json
+import os
+import tempfile
+import unittest
+
+import httpx
+
+from app.channels.model import InboundMessage
+from app.config import Settings
+from app.router.adapters import build_router
+from app.wiring import build_org
+from app.wiring_brain import org_status
+from tests.test_e2e_loop import ENV, FakeSender
+
+
+def build(answer_fn=None, keys=True):
+    seen = []
+
+    def ai(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        system = body["messages"][0]["content"]
+        if "Which department" in system:
+            out = "Outreach."
+        elif "personal assistant" in system:
+            out = answer_fn(body["messages"][1]["content"]) if answer_fn else "You have 1 session confirmed."
+        elif "research request" in system:
+            out = "- Atal Tinkering Labs fund school makerspaces."
+        else:
+            out = "ok"
+        return httpx.Response(200, json={"choices": [{"message": {"content": out}}]})
+    env = dict(ENV, AOS_DB_PATH=os.path.join(tempfile.mkdtemp(), "a.db"))
+    if not keys:
+        env["GROQ_API_KEY"] = ""
+    router = build_router(Settings(), env=env, client=httpx.Client(transport=httpx.MockTransport(ai)),
+                          claude_lane_active=False)
+    org = build_org(Settings(), env=env, router=router, senders={"telegram": FakeSender()})
+    return org, seen
+
+
+def say(org, text, chat="100"):
+    return org.dispatcher.handle(InboundMessage("telegram", chat, text=text))
+
+
+class TestBrain(unittest.TestCase):
+    def test_question_answered_from_status(self):
+        org, seen = build(lambda status: "Students reached: " + status.split("students reached (sum of confirmed "
+                                                                             "counts): ")[1].split("\n")[0])
+        say(org, "session done, 33 students")
+        say(org, "yes")
+        self.assertEqual(say(org, "how many students have we reached so far?"), "Students reached: 33")
+        status = seen[-1]["messages"][1]["content"]
+        self.assertIn("Approvals waiting: 1", status)
+
+    def test_question_without_ai_gives_status(self):
+        org, _ = build(keys=False)
+        org.router.routes["gemini-flash"].available = False
+        r = say(org, "what's pending for me?")
+        self.assertIn("here's the current status", r)
+        self.assertIn("Approvals waiting", r)
+
+    def test_research_is_labelled(self):
+        org, _ = build()
+        r = say(org, "research government schemes for school makerspaces")
+        self.assertIn("Atal Tinkering Labs", r)
+        self.assertIn("not a live web search", r)
+
+    def test_instruction_filed_to_department(self):
+        org, _ = build()
+        r = say(org, "send a thank-you note to the Acme CSR team")
+        self.assertIn("Added to the outreach list", r)
+        self.assertEqual(org.open_backlog("outreach")[0].text, "send a thank-you note to the Acme CSR team")
+
+    def test_idea_kept_for_strategist(self):
+        org, _ = build()
+        r = say(org, "maybe we could do a robotics fair with three schools next year")
+        self.assertIn("nothing decided", r)
+        self.assertTrue(org.open_backlog("strategy")[0].text.startswith("Idea:"))
+
+    def test_help(self):
+        org, _ = build()
+        r = say(org, "/start")
+        self.assertIn("I never plan or schedule your sessions", r)
+        self.assertIn("opportunity: https://", r)
+
+    def test_status_is_per_person(self):
+        org, _ = build()
+        say(org, "session done, 20 students")
+        say(org, "yes")
+        self.assertIn("(1 for this person)", org_status(org, "dhruva"))
+        self.assertIn("(0 for this person)", org_status(org, "ravi"))
+
+
+class TestStatusCommand(unittest.TestCase):
+    def test_status_without_ai(self):
+        org, _ = build(keys=False)
+        r = say(org, "status")
+        self.assertIn("Sessions confirmed: 0", r)
+        self.assertIn("Approvals waiting", r)
+
+
+class TestSmallTalk(unittest.TestCase):
+    def test_greeting_gibberish_and_general_list(self):
+        org, _ = build(keys=False)
+        self.assertIn("Hi! Arthur here", say(org, "hi"))
+        self.assertIn("Hi! Arthur here", say(org, "Good morning!"))
+        self.assertIn("not sure what you mean", say(org, "asdfgh"))
+        self.assertIn("general to-do list", say(org, "send a thank you note to the principal"))
+
+    def test_status_uses_india_date(self):
+        from datetime import datetime, timedelta, timezone
+        org, _ = build(keys=False)
+        today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+        self.assertIn(f"Today: {today_ist:%a %d %b %Y}", say(org, "status"))
+
+
+if __name__ == "__main__":
+    unittest.main()

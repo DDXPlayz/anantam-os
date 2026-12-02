@@ -1,0 +1,73 @@
+<!-- SAMPLE DATA ONLY -->
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Anantam OS</title>
+<style>
+:root{--bg:#f6f5f1;--panel:#fff;--line:#e4e1d8;--text:#1f1e1b;--muted:#6b685f;--accent:#0f6e56;--accent-bg:#e1f5ee;
+--warn:#854f0b;--warn-bg:#faeeda}
+@media (prefers-color-scheme:dark){:root{--bg:#141412;--panel:#1d1c1a;--line:#2e2d29;--text:#ecebe6;--muted:#9c9a92;
+--accent:#5dcaa5;--accent-bg:#0b2b22;--warn:#efb04a;--warn-bg:#2d2008}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
+font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{max-width:860px;margin:0 auto;padding:24px 16px 8px;display:flex;justify-content:space-between;
+align-items:baseline;gap:12px;flex-wrap:wrap}h1{margin:0;font-size:20px;font-weight:600}
+.muted{color:var(--muted);font-size:14px}main{max-width:860px;margin:0 auto;padding:8px 16px 48px}
+h2{font-size:15px;font-weight:600;margin:28px 0 10px}h2 .n{color:var(--muted);font-weight:400}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 12px}
+.job{border-color:var(--accent)}.job h3{margin:0 0 4px;font-size:17px}.due{color:var(--warn);font-size:14px}
+ol{padding-left:0;list-style:none;margin:12px 0}ol li{display:flex;gap:10px;align-items:flex-start;padding:6px 0}
+ol input{width:20px;height:20px;margin-top:2px;accent-color:var(--accent)}
+.copy{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}
+.copy b{font-size:13px;color:var(--muted);font-weight:500}.copy pre{white-space:pre-wrap;margin:6px 0 0;
+font:14px/1.5 inherit}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+button,.btn{font:inherit;font-size:15px;padding:10px 16px;border-radius:8px;border:1px solid var(--line);
+background:var(--panel);color:var(--text);cursor:pointer;text-decoration:none;min-height:44px}
+.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.small{font-size:13px;padding:4px 10px;min-height:0}input[type=text]{font:inherit;padding:9px 10px;
+border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);flex:1;min-width:200px}
+.draft{white-space:pre-wrap;margin:8px 0 0}.tag{font-size:12px;color:var(--muted);border:1px solid var(--line);
+border-radius:99px;padding:1px 8px;margin-right:6px}ul{list-style:none;padding:0;margin:0}
+ul li{padding:7px 0;border-top:1px solid var(--line)}ul li:first-child{border-top:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.empty{color:var(--muted)}.banner{background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}
+.stat{display:inline-block;margin:0 14px 6px 0}.stat b{font-size:20px;display:block}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px;margin:10px 0}
+.thumbs img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
+</style></head><body>
+<header><h1>Anantam</h1><div class="muted">PA · dhruva · 02 Dec 2026 16:20 UTC</div>
+</header><main>
+<h2>Your jobs <span class="n">2</span></h2><div class="card job"><h3>Reply to Priya Sharma at Acme Foundation</h3><div class="muted">They replied to our outreach. This is a warm lead: you take it from here.</div><div class="due">By Fri 04 Dec</div><ol><li><input type="checkbox" aria-label="step 1"><span>Open the outreach Gmail and find their email (search for the organisation name).</span></li><li><input type="checkbox" aria-label="step 2"><span>Read their message (copied below).</span></li><li><input type="checkbox" aria-label="step 3"><span>Copy the draft reply, fill in anything in [brackets], and send it from Gmail.</span></li><li><input type="checkbox" aria-label="step 4"><span>Tap Done. Tell me in chat if they agree to something, and I&#x27;ll record it.</span></li></ol><div class="copy"><b>Their message</b> <button class="small" data-copy="c-a1b2-0" type="button">Copy</button><pre id="c-a1b2-0">Sounds interesting. Could you share what a kit costs per school, and can we talk on Friday?</pre></div><div class="copy"><b>Draft reply</b> <button class="small" data-copy="c-a1b2-1" type="button">Copy</button><pre id="c-a1b2-1">Hi Priya,
+
+Thank you for getting back to us! Each kit costs about [add cost] per school. Friday works: would [add time] suit you?
+
+Warm regards,
+Team Anantam</pre></div><div class="row"><a class="btn" href="https://mail.google.com/" target="_blank" rel="noopener noreferrer">Open the link</a><form method="post" action="/dashboard/jobs/a1b2/done" style="display:inline"><input type="hidden" name="csrf" value="sample"><button class="primary" type="submit">Done</button></form></div><form class="row" method="post" action="/dashboard/jobs/a1b2/cant" data-cant><input type="hidden" name="csrf" value="sample"><input type="text" name="note" maxlength="300" placeholder="Stuck? Say what is in the way"><button type="submit">Can't do it</button></form></div><div class="card job"><h3>Post this reel with a trending sound</h3><div class="muted">Approved by asha. Songs from Instagram&#x27;s library can only be added in the app.</div><ol><li><input type="checkbox" aria-label="step 1"><span>Save the reel video sent with this card.</span></li><li><input type="checkbox" aria-label="step 2"><span>In Instagram, tap + and choose Reel, then pick the saved video.</span></li><li><input type="checkbox" aria-label="step 3"><span>Tap the music icon, open Trending, and pick an upbeat song that fits (preview a few).</span></li><li><input type="checkbox" aria-label="step 4"><span>Tap Next, paste the caption below, and share.</span></li><li><input type="checkbox" aria-label="step 5"><span>Tap Done here.</span></li></ol><div class="copy"><b>Caption</b> <button class="small" data-copy="c-c3d4-0" type="button">Copy</button><pre id="c-c3d4-0">26 students tested their racers in a wind tunnel today. Sketch, build, test, improve.
+#STEMForAll #Anantam</pre></div><div class="row"><form method="post" action="/dashboard/jobs/c3d4/claim" style="display:inline"><input type="hidden" name="csrf" value="sample"><button class="" type="submit">I&#x27;ll do it</button></form><form method="post" action="/dashboard/jobs/c3d4/done" style="display:inline"><input type="hidden" name="csrf" value="sample"><button class="primary" type="submit">Done</button></form></div><form class="row" method="post" action="/dashboard/jobs/c3d4/cant" data-cant><input type="hidden" name="csrf" value="sample"><input type="text" name="note" maxlength="300" placeholder="Stuck? Say what is in the way"><button type="submit">Can't do it</button></form></div>
+<h2>Waiting for approval <span class="n">1</span></h2><div class="card"><span class="tag">post · linkedin</span><div class="draft">Today 26 students from a partner school built and tested racing cars with Anantam. If your organisation backs hands-on STEM in Delhi NCR, let&#x27;s connect.
+#STEMEducation #CSR #Anantam</div><div class="row"><form method="post" action="/dashboard/approvals/r1/approve" style="display:inline"><input type="hidden" name="csrf" value="sample"><button class="primary" type="submit">Approve</button></form><form method="post" action="/dashboard/approvals/r1/reject" style="display:inline"><input type="hidden" name="csrf" value="sample"><button class="" type="submit">Reject</button></form><span class="muted">To ask for changes, use the Change button in chat.</span></div></div>
+<h2>Numbers to confirm <span class="n">0</span></h2>
+<div class="card"><p class="empty">Everything recorded has been confirmed.</p></div>
+<div class="grid">
+<div><h2>Leads <a class="n" href="/dashboard/export/leads.csv">download</a></h2>
+<div class="card"><span class="stat"><b>12</b><span class="muted">queued</span></span><span class="stat"><b>9</b><span class="muted">contacted</span></span><span class="stat"><b>2</b><span class="muted">replied</span></span><span class="stat"><b>1</b><span class="muted">with human</span></span><span class="stat"><b>1</b><span class="muted">won</span></span>
+<ul><li>Acme Foundation · replied · next 04 Dec</li><li>Beta Trust · contacted · next 06 Dec</li><li>Gamma CSR · queued</li></ul></div></div>
+<div><h2>Opportunities <a class="n" href="/dashboard/export/opportunities.csv">download</a></h2>
+<div class="card"><ul><li><span class="tag">suggested</span>INSPIRE-MANAK 2026-27 <span class="muted">· competition · 15 Jan</span></li><li><span class="tag">submitted</span>Young Changemakers Award <span class="muted">· award · 20 Jan</span></li></ul></div></div>
+</div>
+<div class="grid">
+<div><h2>Upcoming sessions <span class="n">you told me</span></h2>
+<div class="card"><ul><li>Thu 10 Dec: workshop at the community centre</li></ul></div></div>
+<div><h2>Department lists</h2><div class="card"><ul><li>[social] Make the grid more cohesive: one colour per month</li><li>[outreach] Pitch Arduino kits to two CSR teams</li><li>[strategy] Idea: a robotics fair with three schools</li></ul></div></div>
+<div><h2>Pipelines</h2><div class="card"><ul><li>LinkedIn page (social): built</li></ul></div></div>
+</div>
+<div class="grid">
+<div><h2>AI models <span class="n">1 queued</span></h2>
+<div class="card"><ul><li>● groq-large <span class="muted">· 912 left today</span> <span class="muted">· 181,000 tokens left</span></li><li>● gemini-flash</li><li>● claude-lane</li><li>○ core-cpu</li></ul></div></div>
+<div><h2>Recent activity</h2><div class="card"><ul><li><span class="muted">02 Dec 16:12</span> lead.won</li><li><span class="muted">02 Dec 11:40</span> approval.approved</li><li><span class="muted">02 Dec 10:39</span> activity.confirmed</li></ul></div></div>
+</div></main><script>
+document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{
+ const t=document.getElementById(b.dataset.copy).innerText;navigator.clipboard.writeText(t).then(()=>{
+ b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)})}));
+document.querySelectorAll('form[data-cant]').forEach(f=>f.addEventListener('submit',e=>{
+ const i=f.querySelector('input[name=note]');if(!i.value.trim()){e.preventDefault();i.focus();
+ i.placeholder='Say in one line what is in the way'}}));
+</script></body></html>

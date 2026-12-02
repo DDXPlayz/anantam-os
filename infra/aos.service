@@ -1,0 +1,25 @@
+[Unit]
+Description=Anantam OS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=aos
+Group=aos
+WorkingDirectory=/opt/anantam
+EnvironmentFile=/etc/anantam/aos.env
+Environment=AOS_HOST=127.0.0.1
+Environment=AOS_PORT=8000
+ExecStart=/opt/anantam/.venv/bin/python -m app.run
+Restart=always
+RestartSec=5
+# Hardening: the service can only write its own data directory.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/anantam
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

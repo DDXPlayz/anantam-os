@@ -1,0 +1,270 @@
+"""Provider adapters for the router. All four free providers speak the OpenAI chat format.
+
+Keys come from the environment only. Model ids are defaults to re-check in week 0
+(providers rename models); override any of them with MODEL_<ROUTE> env vars, e.g.
+MODEL_GROQ_LARGE=openai/gpt-oss-120b.
+
+The paid Anthropic API has no adapter on purpose: the router can never reach it.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Any
+from collections.abc import Callable
+
+import httpx
+
+from app.router.policy import Route
+
+
+class ProviderError(Exception):
+    """Any non-success from a provider. The router counts it as a failure and falls back."""
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after          # set on 429: the router rests the route this long
+
+
+# What providers tell us about their limits, measured from response headers (Issue 24).
+# provider -> {"requests_left", "tokens_left", "requests_limit", "tokens_limit", "seen_at"}
+OBSERVED_LIMITS: dict[str, dict] = {}
+
+_HEADER_MAP = {"x-ratelimit-remaining-requests": "requests_left", "x-ratelimit-remaining-tokens": "tokens_left",
+               "x-ratelimit-limit-requests": "requests_limit", "x-ratelimit-limit-tokens": "tokens_limit"}
+
+
+def observe(provider: str, response: httpx.Response) -> None:
+    seen = {}
+    for header, key in _HEADER_MAP.items():
+        v = response.headers.get(header)
+        if v is not None and v.replace(".", "", 1).isdigit():
+            seen[key] = int(float(v))
+    if seen:
+        from datetime import datetime, timezone
+        seen["seen_at"] = datetime.now(timezone.utc).isoformat()
+        OBSERVED_LIMITS[provider] = {**OBSERVED_LIMITS.get(provider, {}), **seen}
+
+
+def _error(provider: str, response: httpx.Response) -> ProviderError:
+    retry = None
+    if response.status_code == 429:
+        try:
+            retry = float(response.headers.get("retry-after", "60"))
+        except ValueError:
+            retry = 60.0
+    return ProviderError(f"{provider}: HTTP {response.status_code}", retry_after=retry)
+
+
+@dataclass
+class Provider:
+    name: str
+    base_url: str
+    key_env: str
+
+
+PROVIDERS = {
+    "groq": Provider("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    "openrouter": Provider("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+    "gemini": Provider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
+                       "GEMINI_API_KEY"),
+    # {account} is filled from CLOUDFLARE_ACCOUNT_ID
+    "cloudflare": Provider("cloudflare", "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1",
+                           "CLOUDFLARE_API_TOKEN"),
+    # Extra free tiers (ADR-0002): public data only until their data terms are checked.
+    "cerebras": Provider("cerebras", "https://api.cerebras.ai/v1", "CEREBRAS_API_KEY"),
+    "mistral": Provider("mistral", "https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
+    # Optional self-hosted FreeLLMAPI pool (ADR-0002). {freellmapi} is filled from FREELLMAPI_URL.
+    # It can't promise which upstream sees a request, so it only ever gets public data.
+    "freellmapi": Provider("freellmapi", "{freellmapi}", "FREELLMAPI_KEY"),
+}
+
+DEFAULT_MODEL_IDS = {
+    "groq-large": "openai/gpt-oss-120b",
+    "gemini-flash": "gemini-2.5-flash",
+    "cf-small": "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+    "openrouter-free": "openrouter/free",
+    "cerebras-large": "gpt-oss-120b",
+    "mistral-small": "mistral-small-latest",
+    "freellmapi-pool": "auto",
+    "groq-whisper": "whisper-large-v3-turbo",
+}
+
+PAID_PROVIDERS = {"anthropic_api"}
+
+
+def model_id(route: Route, env: dict[str, str]) -> str:
+    override = env.get("MODEL_" + route.name.upper().replace("-", "_"))
+    return override or DEFAULT_MODEL_IDS.get(route.name, route.model)
+
+
+def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
+                      env: dict[str, str] | None = None, timeout: float = 60.0
+                      ) -> Callable[[Route, Any], str]:
+    """Return an adapter(route, payload) -> text. payload: {"messages": [...], "max_tokens"?: int}."""
+    env = dict(os.environ) if env is None else env
+    http = client or httpx.Client(timeout=timeout)
+
+    def call(route: Route, payload: dict[str, Any]) -> str:
+        if route.paid or route.provider in PAID_PROVIDERS:
+            raise ProviderError("paid routes are never called")     # second line of defence
+        key = env.get(provider.key_env)
+        if not key:
+            raise ProviderError(f"{provider.key_env} not set")
+        if "{account}" in provider.base_url and not env.get("CLOUDFLARE_ACCOUNT_ID"):
+            raise ProviderError("CLOUDFLARE_ACCOUNT_ID not set")
+        if "{freellmapi}" in provider.base_url and not env.get("FREELLMAPI_URL"):
+            raise ProviderError("FREELLMAPI_URL not set")
+        base = provider.base_url.format(account=env.get("CLOUDFLARE_ACCOUNT_ID", ""),
+                                        freellmapi=env.get("FREELLMAPI_URL", "").rstrip("/"))
+        if "audio" in payload:
+            return _transcribe(http, provider, base, key, model_id(route, env), payload)
+        body = {"model": model_id(route, env), "messages": payload["messages"]}
+        if "max_tokens" in payload:
+            body["max_tokens"] = payload["max_tokens"]
+        try:
+            r = http.post(f"{base}/chat/completions", json=body,
+                          headers={"Authorization": f"Bearer {key}"})
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"{provider.name}: {type(exc).__name__}") from exc
+        observe(provider.name, r)
+        if r.status_code != 200:
+            # 429 = quota or rate limit: the router rests the route for Retry-After and falls back.
+            raise _error(provider.name, r)
+        try:
+            return r.json()["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ProviderError(f"{provider.name}: unexpected response") from exc
+
+    return call
+
+
+def _transcribe(http: httpx.Client, provider: Provider, base: str, key: str, model: str,
+                payload: dict[str, Any]) -> str:
+    """OpenAI-style speech to text (Groq Whisper). payload: {"audio": bytes, "filename"?, "language"?}."""
+    if provider.name == "cloudflare":
+        raise ProviderError("cloudflare: transcription uses a different API; not wired yet")
+    data = {"model": model, "response_format": "json", "temperature": "0"}
+    if payload.get("language"):
+        data["language"] = payload["language"]
+    files = {"file": (payload.get("filename", "voice.ogg"), payload["audio"], "audio/ogg")}
+    try:
+        r = http.post(f"{base}/audio/transcriptions", data=data, files=files,
+                      headers={"Authorization": f"Bearer {key}"})
+    except httpx.HTTPError as exc:
+        raise ProviderError(f"{provider.name}: {type(exc).__name__}") from exc
+    observe(provider.name, r)
+    if r.status_code != 200:
+        raise _error(provider.name, r)
+    try:
+        return str(r.json().get("text", "")).strip()
+    except ValueError as exc:
+        raise ProviderError(f"{provider.name}: unexpected response") from exc
+
+
+def build_adapters(*, client: httpx.Client | None = None,
+                   env: dict[str, str] | None = None) -> dict[str, Callable[[Route, Any], str]]:
+    shared = client or httpx.Client(timeout=60.0)            # one connection pool for all providers
+    adapters = {name: openai_compatible(p, client=shared, env=env) for name, p in PROVIDERS.items()}
+    for provider in LOCAL_URLS:                               # Anantam's own machines (children's data allowed)
+        adapters[provider] = local_ollama(provider, client=client, env=env)
+    return adapters
+
+
+def extra_routes() -> list[Route]:
+    """Routes beyond the launch registry. Public data only (ADR-0002)."""
+    from app.core.facts import Sensitivity
+    P = {Sensitivity.PUBLIC}
+    light = {"classify", "extract", "summarise", "draft", "converse"}
+    return [
+        Route("cerebras-large", "cerebras", "gpt-oss-120b", "gpt-oss", light | {"reason"}, P,
+              daily_requests=None, quality={"reason": 0.7, "draft": 0.7}),
+        Route("mistral-small", "mistral", "mistral-small", "mistral", light, P,
+              daily_requests=None, quality={"draft": 0.65}),
+        Route("freellmapi-pool", "freellmapi", "auto (pooled free tiers)", "pool-mixed", light, P,
+              daily_requests=None, quality={"classify": 0.6, "draft": 0.6}),
+    ]
+
+
+# Anantam's own machines: Ollama on the server (core_cpu) and on the founder's PC over Tailscale (worker).
+# These are the only routes allowed to see children's data, so their address must be private.
+LOCAL_URLS = {"core_cpu": "CORE_CPU_URL", "worker": "WORKER_URL"}
+LOCAL_DEFAULT_MODELS = {"core-cpu": "qwen2.5:3b", "pc-worker": "qwen2.5:7b"}
+
+
+def is_private_url(url: str) -> bool:
+    """Loopback, private networks, or Tailscale (100.64.0.0/10, *.ts.net). Never the public internet."""
+    import ipaddress
+    from urllib.parse import urlparse
+    host = (urlparse(url).hostname or "").lower()
+    if host == "localhost" or host.endswith(".ts.net"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private or ip in ipaddress.ip_network("100.64.0.0/10")
+
+
+def local_ollama(provider: str, *, client: httpx.Client | None = None,
+                 env: dict[str, str] | None = None) -> Callable[[Route, Any], str]:
+    """Ollama's OpenAI-compatible endpoint on Anantam's own machines. No key; private addresses only."""
+    env = dict(os.environ) if env is None else env
+    http = client or httpx.Client(timeout=180.0)          # CPU models are slow; be patient
+
+    def call(route: Route, payload: dict[str, Any]) -> str:
+        url = (env.get(LOCAL_URLS[provider]) or "").rstrip("/")
+        if not url:
+            raise ProviderError(f"{LOCAL_URLS[provider]} not set")
+        if not is_private_url(url):
+            raise ProviderError(f"{provider}: refusing a public address for local data")
+        if "audio" in payload:
+            raise ProviderError(f"{provider}: no local transcription model")
+        model = env.get("MODEL_" + route.name.upper().replace("-", "_")) or LOCAL_DEFAULT_MODELS.get(
+            route.name, "qwen2.5:3b")
+        body = {"model": model, "messages": payload["messages"], "stream": False}
+        if "max_tokens" in payload:
+            body["max_tokens"] = payload["max_tokens"]
+        try:
+            r = http.post(f"{url}/chat/completions", json=body)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"{provider}: {type(exc).__name__}") from exc
+        if r.status_code != 200:
+            raise _error(provider, r)
+        try:
+            return r.json()["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ProviderError(f"{provider}: unexpected response") from exc
+
+    return call
+
+
+def with_availability(routes: list[Route], env: dict[str, str]) -> list[Route]:
+    """Switch off cloud routes whose key (or URL) isn't on the server yet, so the router skips them."""
+    for r in routes:
+        if r.provider in LOCAL_URLS:
+            url = env.get(LOCAL_URLS[r.provider]) or ""
+            r.available = bool(url) and is_private_url(url) and (r.available or r.provider == "worker")
+            continue
+        p = PROVIDERS.get(r.provider)
+        if p is None:
+            continue                      # Claude-lane routes manage their own availability
+        ok = bool(env.get(p.key_env))
+        if "{account}" in p.base_url:
+            ok = ok and bool(env.get("CLOUDFLARE_ACCOUNT_ID"))
+        if "{freellmapi}" in p.base_url:
+            ok = ok and bool(env.get("FREELLMAPI_URL"))
+        r.available = r.available and ok
+    return routes
+
+
+def build_router(settings, *, env: dict[str, str] | None = None, client: httpx.Client | None = None,
+                 worker_online: bool = False, claude_lane_active: bool = True):
+    """The production router: launch registry + extra free routes, keyed from the server's env."""
+    from app.router.policy import Router, default_routes
+    env = dict(os.environ) if env is None else env
+    routes = default_routes(allow_confidential_groq=settings.allow_confidential_on_groq,
+                            allow_confidential_cloudflare=settings.allow_confidential_on_cloudflare,
+                            worker_online=worker_online, claude_lane_active=claude_lane_active)
+    routes = with_availability(routes + extra_routes(), env)
+    return Router(routes, build_adapters(client=client, env=env))

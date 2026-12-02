@@ -1,0 +1,91 @@
+# Runbook: from accounts to a live PA
+
+For the setup session we do together. Each stage works on its own; stop after any stage and the system still
+runs with what exists. Secrets are typed into the secret file by the founder or account holder, never pasted
+into chat.
+
+## Stage 0: try it with no accounts (2 minutes)
+
+`.venv\Scripts\python -m app.demo`, then open http://127.0.0.1:8000/demo. Chat as the founder, tap approval
+buttons, open the dashboard. Sample data only; nothing is sent anywhere.
+
+## Stage 1: PA on your PC (10 minutes, needs only the bot token)
+
+1. Copy `.env.example` to `.env`. Fill `TELEGRAM_BOT_TOKEN`; keep `TELEGRAM_MODE=polling`.
+2. `.venv\Scripts\python -m app.run`
+3. Message the bot. It replies with your id. Put it in `TEAM_IDS` and `TEAM_ROLES` (e.g.
+   `TEAM_IDS=telegram:123456=dhruva`, `TEAM_ROLES=dhruva=founder`), restart, and send `help`.
+
+To use A.R.T.H.U.R. in a team group, add the bot to the group. In BotFather, turn Group Privacy off
+(/setprivacy → Disable), or reply to the bot instead. It answers only messages that start with "Arthur", and
+replies privately.
+
+Works now: reports, confirmations, reminders, decisions, notes, ideas, jobs, the morning brief, photos with
+face blurring. Drafts use templates until AI keys are added.
+
+## Stage 2: free AI keys (20 minutes)
+
+Add any of `GROQ_API_KEY`, `GEMINI_API_KEY`, `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`,
+`OPENROUTER_API_KEY`, `CEREBRAS_API_KEY`, `MISTRAL_API_KEY`. Restart. The dashboard's "AI models" list shows
+which are live. Groq alone unlocks voice notes, captions, answers and meeting notes.
+
+## Stage 3: Claude lane on your PC (10 minutes)
+
+1. Generate `LANE_TOKEN` (`python -c "import secrets; print(secrets.token_urlsafe(32))"`) into the secret file.
+2. `claude mcp add anantam-lane -e AOS_URL=<server url> -e LANE_TOKEN=<token> -- python <repo>\tools\claude_lane_mcp.py`
+3. Schedule `tools\run_lane.ps1` at 07:40 and 21:50 (commands at the top of the script).
+Unlocks: campaign emails, application packs, strategy, critic, building new pipelines.
+
+## Stage 4: Oracle server (45 minutes)
+
+1. Create the Always Free A1 instance (Ubuntu 24.04, Mumbai), add your SSH key.
+2. Copy the repository to the server, then `sudo bash infra/setup-server.sh os.anantamracing.com`
+   (or without a domain for now: polling keeps working).
+3. Edit `/etc/anantam/aos.env` (the same values as your `.env`, plus `DASHBOARD_SECRET`, `PUBLIC_BASE_URL`).
+4. `sudo systemctl restart aos && curl -s http://127.0.0.1:8000/health`
+5. With the domain: set `TELEGRAM_MODE=webhook` and `TELEGRAM_WEBHOOK_SECRET`, restart, then
+   `sudo -u aos /opt/anantam/.venv/bin/python -m tools.set_webhook`.
+6. Stop the PC copy so only one PA answers.
+
+## Stage 5: outreach domain and mailboxes (about 45 minutes)
+
+1. Buy a second domain only for outreach (e.g. anantam.in if the main one is anantam.org) and redirect it to
+   the main website. Cold email from it can never hurt the main domain's reputation.
+2. Create 2-3 mailboxes on it with Google Workspace or Zoho Mail (e.g. hello@, partnerships@, grants@).
+3. In the domain's DNS add the records the provider gives: SPF, DKIM, and a DMARC record (start with
+   `v=DMARC1; p=none; rua=mailto:<a mailbox>`). Check them with the provider's checker before sending.
+4. Secret file: `OUTREACH_EMAIL` + `OUTREACH_APP_PASSWORD` (first mailbox), `OUTREACH_MAILBOXES` (the others,
+   `address:app_password` comma-separated), the provider's servers in `OUTREACH_SMTP_HOST` / `OUTREACH_IMAP_HOST`
+   (Zoho India: smtp.zoho.in / imap.zoho.in; Google: the defaults), and `FOUNDER_EMAIL`.
+5. The growth engine proposes its first mandates as soon as the mailboxes exist. Each mailbox warms up from
+   20 emails a day, adding 10 a day up to 100. Nothing is sent until you approve a mandate and its first pitch.
+
+## Stage 6: Instagram, LinkedIn, X (after the branding talk)
+
+- Instagram (professional account + Meta app with Instagram Login): `IG_USER_ID`, `IG_ACCESS_TOKEN`.
+- Buffer (free plan) with the LinkedIn page and X connected: `BUFFER_API_KEY`, `SOCIAL_EXTRA_CHANNELS=linkedin,x`.
+Until then every approved post arrives as a 2-minute guided job for the social media lead.
+
+## Stage 7: WhatsApp (after the SIM)
+
+`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`; webhook URL
+`https://<domain>/webhooks/whatsapp`. Add your WhatsApp number to `TEAM_IDS` (e.g. `whatsapp:9199...=dhruva`).
+In WhatsApp Manager create a utility template, e.g. `anantam_updates`: "You have new updates from Anantam.
+Reply to see them." Put its name in `WHATSAPP_NUDGE_TEMPLATE`. WhatsApp only allows free-form messages within
+24 hours of your last message; outside that, the PA sends this template once a day and delivers everything
+queued when you reply. Telegram has no such limit, so the PA prefers it when both are set up.
+
+## Stage 8 (optional): local AI for children's data
+
+Text that includes children's details is only ever processed on Anantam's own machines. Without a local model
+those jobs simply wait. To run them:
+- Server: install Ollama on the Oracle machine, `ollama pull qwen2.5:3b`, set `CORE_CPU_URL=http://127.0.0.1:11434/v1`.
+- PC (faster): run Ollama on your PC, `ollama pull qwen2.5:7b`, and set `WORKER_URL` to your PC's Tailscale
+  address, e.g. `http://100.x.y.z:11434/v1` (Tailscale keeps it private). It's used only while your PC is on.
+Public addresses are refused by the code.
+
+## Every day it just runs
+
+Morning brief 08:17 · outreach 10:37 · reminders 18:43 · inbox every 20 min · photos every 2 min · reels every
+3 min · weekly: lead scout Tue, opportunity scout Wed, social report Mon, strategy and founder report Sun,
+critic first Saturday of the month. Backups nightly at 03:17 on the server.

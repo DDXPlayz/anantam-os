@@ -1,0 +1,90 @@
+"""The PA's answers to questions, research requests, instructions and ideas.
+
+Answers come only from the organisation's own status (counts, records, the programme description); if the
+answer isn't there, the PA says so. Research uses a free model's general knowledge and says it isn't live web
+search. Instructions and ideas are filed to the right department's list so nothing is lost.
+"""
+from __future__ import annotations
+
+from app.core.facts import Sensitivity
+from app.router.policy import CallResult, Priority, Router
+
+HELP = """I'm A.R.T.H.U.R., Anantam's assistant. Just talk to me normally ("Arthur, ..." works too; in a team
+group I only answer when you start with my name). These shortcuts also work:
+
+Reports: "session done, about 30 kids" (with photos or a voice note) → I record it, ask you to confirm, then
+  draft posts and a reel for approval.
+Upcoming: "workshop at X school on 5/12" → I note it and check in afterwards.
+Decisions: "decided: ..." → I read it back before recording.
+Programme: "programme: how it works now" → every department uses it.
+Meeting notes: "notes: ..." or send the meeting's transcript file (Google Meet, Tactiq: .txt, .vtt, .docx)
+  → decisions to confirm and items for each department.
+Leads: "lead: Org | email | kind | why they fit | name", "leads", "campaign: name | audience | goal",
+  then "won: Org | what they agreed", "lost: Org", "lead note: Org | note".
+Opportunities: "opportunity: https://..." → I read the page and suggest what fits; later
+  "result: name | won / shortlisted / not selected" (a win gets a celebration post for approval).
+Growth: I propose standing approvals ("Can I email 100 CSR teams a day for 30 days?") and run them end to end.
+  "growth" shows them with their numbers, "grow" asks for new proposals now, "pause mandate sponsorship",
+  "resume mandate sponsorship", "meeting: Org | Thu 4pm" when a lead agrees to meet.
+On my own: after 10 routine posts in a row approved without changes I ask to handle them myself; then each
+  comes as a heads-up with a Stop button. "autonomy" shows what I do alone, "manual" takes it all back.
+  Healthy mandates renew themselves after a heads-up ("Don't renew" stops it).
+Trends: "trends" → formats and reel sounds working this week, plus awareness days coming up.
+Quick look: "status". My own health: "health" (I also tell you myself when something breaks).
+Reminders for yourself: "remind me to call Priya tomorrow at 5pm", "reminders".
+Consent: "consent: last session | social" once every student's guardian form is signed (faces stay blurred
+  until then); "consent withdrawn: last session" to undo; "delete photos: last session" if a parent or
+  school asks (originals with faces are deleted automatically after 90 days anyway).
+Your jobs: "jobs". Dashboard: "dashboard". Pipelines: "new pipeline: name | department | goal", "pipelines".
+Team: "team", "team add: Name | telegram:123 | role", "team remove: Name",
+  "acting founder: Name until 15/12".
+Safety: "pause posting", "pause outreach", "pause everything", "resume".
+Ideas and questions: ask me anything about Anantam's status, or "research ...".
+I never plan or schedule your sessions: those are yours."""
+
+ANSWER_PROMPT = """You are the personal assistant of the founder of {org}. Answer the question using ONLY the
+STATUS below. If the status doesn't contain the answer, say plainly that you don't have it yet and what would
+let you answer. Be brief (under 80 words). Never invent numbers. Reply in the language of the question
+(English, Hindi or Hinglish)."""
+
+RESEARCH_PROMPT = """You help a student-led STEM-education nonprofit in Delhi, India. Answer the research request
+from general knowledge in under 200 words, as short bullets. Say where facts may be out of date and name the kind
+of source to check (e.g. the official website). Never invent statistics, names of people or deadlines.
+Reply in the language of the request (English, Hindi or Hinglish)."""
+
+ROUTE_PROMPT = """Which department should handle this instruction? Reply with one word only:
+social, outreach, opportunities, strategy, programme or other."""
+
+DEPARTMENTS = {"social", "outreach", "opportunities", "strategy", "programme", "other"}
+
+
+def _ask(router: Router | None, capability: str, sensitivity: Sensitivity, system: str, user: str,
+         max_tokens: int = 400) -> str | None:
+    if router is None:
+        return None
+    res = router.call(capability, sensitivity, {"messages": [{"role": "system", "content": system},
+                                                             {"role": "user", "content": user}],
+                                                "max_tokens": max_tokens}, priority=Priority.INTERACTIVE)
+    if isinstance(res, CallResult) and isinstance(res.output, str) and res.output.strip():
+        return res.output.strip()
+    return None
+
+
+def answer(router: Router | None, org_name: str, status: str, question: str) -> str:
+    out = _ask(router, "converse", Sensitivity.INTERNAL, ANSWER_PROMPT.format(org=org_name),
+               f"STATUS:\n{status}\n\nQUESTION: {question}")
+    return out or ("I can't think it through right now (no AI route free), but here's the current status:\n"
+                   + status[:1200])
+
+
+def research(router: Router | None, request: str) -> str:
+    out = _ask(router, "reason", Sensitivity.INTERNAL, RESEARCH_PROMPT, request, 500)
+    if out is None:
+        return "No AI route is free right now, so I've saved this to research later."
+    return out + "\n\n(General knowledge, not a live web search: check the official source before acting.)"
+
+
+def department_for(router: Router | None, instruction: str) -> str:
+    out = _ask(router, "classify", Sensitivity.INTERNAL, ROUTE_PROMPT, instruction, 5)
+    word = (out or "other").strip().lower().strip(".")
+    return word if word in DEPARTMENTS else "other"
