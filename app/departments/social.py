@@ -92,6 +92,7 @@ class SocialDepartment:
         self.log: list[dict] = []
         self.media_for: Callable[[str], list] | None = None     # activity subject -> postable MediaAssets
         self.after_dump: Callable[[str, list, Draft], None] | None = None   # e.g. queue a reel draft
+        self.also_on: Callable[[], list[str]] | None = None   # other platforms an approved dump also goes to
         self.extra_channels: list[str] = []          # e.g. ["linkedin"] once that pipeline is live
         self.lane = None                             # ClaudeLane: when set, Claude writes the posts
         self.context_extra: Callable[[], str] | None = None
@@ -243,6 +244,7 @@ class SocialDepartment:
             text = (f"Photo dump: {len(photos)} photo{'s' if len(photos) != 1 else ''}"
                     + (f" ({blurred} with faces blurred until consent forms are in)" if blurred else "")
                     + (f" ({len(shown)} showing faces: class consent recorded)" if shown else "")
+                    + (", also to " + " and ".join(also) if (also := self.also_on() if self.also_on else []) else "")
                     + "\n\n" + d.text)
         outcome = self.desk.submit(action, text, f"ai:social ({d.source})", media=[p.id for p in photos])
         if photos and self.after_dump is not None and outcome.request is not None:

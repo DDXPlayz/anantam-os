@@ -312,7 +312,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
         if (asset is None or not asset.postable_path or not approved
                 or not check_media_sig(getattr(org, "media_link_secret", ""), asset_id, e, s)):
             raise HTTPException(status_code=404)
-        return FileResponse(asset.postable_path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        kind = "video/mp4" if str(asset.postable_path).endswith(".mp4") else "image/jpeg"
+        return FileResponse(asset.postable_path, media_type=kind, headers={"Cache-Control": "no-store"})
 
     @app.get("/dashboard/export/{what}.csv")
     def export_csv(what: str, request: Request) -> PlainTextResponse:

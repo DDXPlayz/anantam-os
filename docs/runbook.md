@@ -60,9 +60,17 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
 5. The growth engine proposes its first mandates as soon as the mailboxes exist. Each mailbox warms up from
    20 emails a day, adding 10 a day up to 100. Nothing is sent until you approve a mandate and its first pitch.
 
-## Stage 6: Instagram, LinkedIn, X (after the branding talk)
+## Stage 6: Instagram, Facebook, YouTube, LinkedIn, X (after the branding talk)
 
-- Instagram (professional account + Meta app with Instagram Login): `IG_USER_ID`, `IG_ACCESS_TOKEN`.
+- Instagram (professional account connected to the Facebook Page, and a Meta app with **Facebook Login**:
+  `instagram_basic`, `instagram_content_publish`, `pages_manage_posts`, `pages_read_engagement`): `IG_USER_ID`,
+  `IG_ACCESS_TOKEN`, `IG_LOGIN=facebook`. Facebook Login is what lets reels go out with a trending sound
+  attached automatically (Instagram Audio API, June 2026).
+- Facebook Page, from the same Meta app: `FB_PAGE_ID`, `FB_PAGE_TOKEN` (a long-lived Page token).
+- YouTube: a Google Cloud project with the YouTube Data API, an OAuth client, and a refresh token for the
+  channel: `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`. Apply for Google's free API
+  audit the same day. Until it passes, Shorts upload private and the social lead gets a one-tap job to make
+  them public. Then set `YOUTUBE_AUDITED=1`.
 - Buffer (free plan) with the LinkedIn page and X connected: `BUFFER_API_KEY`, `SOCIAL_EXTRA_CHANNELS=linkedin,x`.
 Until then every approved post arrives as a 2-minute guided job for the social media lead.
 

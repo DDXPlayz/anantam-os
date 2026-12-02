@@ -171,6 +171,21 @@ def attach_media(org, env: dict[str, str]) -> None:
         org.social.make_cover = cover_for
     org.social.hindi = env.get("SOCIAL_HINDI") == "1"
 
+    def pick_track(photos: int) -> dict | None:
+        """A trending track cleared for apps (Instagram Audio API), long enough for the reel."""
+        ig = org.publisher.instagram
+        if not ig.audio_ready:
+            return None
+        from app.departments.publisher import InstagramError
+        try:
+            tracks = ig.trending_audio("music")
+        except InstagramError as exc:
+            org.media_errors.append(f"audio: {exc}")
+            return None
+        need = photos * 2500
+        fit = [t for t in tracks if t.get("audio_id") and int(t.get("duration_in_ms") or 0) >= need]
+        return (fit or [t for t in tracks if t.get("audio_id")] or [None])[0]
+
     def render_reels(now=None, *, size=(1080, 1920)) -> int:
         from app.core.facts import ClaimLevel
         from app.gate.outbound import OutboundAction
@@ -189,10 +204,21 @@ def attach_media(org, env: dict[str, str]) -> None:
             reel = org.media.add_reel(out, item["activity"])
             action = OutboundAction("post", "instagram", tier=1,
                                     fact_claims={k: ClaimLevel(v) for k, v in item["claims"].items()})
-            text = ("Reel draft (" + str(len(paths)) + " photos, no music yet: a trending sound is added in the "
-                    "app when posting)\n\n" + item["caption"])
+            track = pick_track(len(paths))
+            if track is not None:
+                preview = track.get("on_platform_audio_preview_link") or track.get("download_url") or ""
+                sound = (f"trending sound attached automatically: {track.get('title', '?')}"
+                         + (f" by {track['display_artist']}" if track.get("display_artist") else "")
+                         + (f"; listen: {preview}" if preview else ""))
+            else:
+                sound = "no music yet: a trending sound is added in the app when posting"
+            also = org.publisher.also_on(reel=True)
+            text = ("Reel draft (" + str(len(paths)) + " photos, " + sound
+                    + (", also to " + " and ".join(also) if also else "") + ")\n\n" + item["caption"])
             outcome = org.desk.submit(action, text, "ai:social (reel)", media=[reel.id])
-            if outcome.request is not None:
+            if outcome.request is not None and track is not None:
+                org.publisher.reel_audio[outcome.request.id] = track
+            if outcome.request is not None and outcome.notify:
                 org.notify_card(outcome.request, outcome.notify)
             made += 1
         org.save_state()
@@ -232,9 +258,15 @@ def attach_media(org, env: dict[str, str]) -> None:
 
     org.media_link_secret = secret
     org.publisher = Publisher(desk=org.desk, gate=org.gate, handoffs=org.handoffs, events=org.events,
-                              instagram=InstagramPublisher(env.get("IG_USER_ID"), env.get("IG_ACCESS_TOKEN")),
+                              instagram=InstagramPublisher(env.get("IG_USER_ID"), env.get("IG_ACCESS_TOKEN"),
+                                                           login=(env.get("IG_LOGIN") or "instagram").lower()),
                               media_paths=media_paths, public_url=public_url, notify_handoff=org.notify_handoff,
                               buffer=BufferPublisher(env.get("BUFFER_API_KEY")))
+    from app.departments.platforms import FacebookPage, YouTubeShorts
+    org.publisher.facebook = FacebookPage(env.get("FB_PAGE_ID"), env.get("FB_PAGE_TOKEN"))
+    org.publisher.youtube = YouTubeShorts(env.get("YOUTUBE_CLIENT_ID"), env.get("YOUTUBE_CLIENT_SECRET"),
+                                          env.get("YOUTUBE_REFRESH_TOKEN"), audited=env.get("YOUTUBE_AUDITED") == "1")
+    org.social.also_on = lambda: org.publisher.also_on(reel=False)
     org.social.extra_channels = [c.strip().lower() for c in (env.get("SOCIAL_EXTRA_CHANNELS") or "").split(",")
                                  if c.strip().lower() in ("linkedin", "x")]
     org.events.subscribe("approval.approved", org.publisher.on_approved)
@@ -243,6 +275,9 @@ def attach_media(org, env: dict[str, str]) -> None:
         for d in org.journal.records("published"):
             org.publisher.published.update(d.get("map", {}))
             org.publisher.held.extend(d.get("held", []))
-    org.savers.append(lambda journal: journal.put_record("published", "map", {"map": org.publisher.published,
-                                                                              "held": org.publisher.held}))
+            org.publisher.reel_audio.update(d.get("audio", {}))
+            org.publisher.cross.update(d.get("cross", {}))
+    org.savers.append(lambda journal: journal.put_record("published", "map", {
+        "map": org.publisher.published, "held": org.publisher.held, "audio": org.publisher.reel_audio,
+        "cross": org.publisher.cross}))
     org.scheduler.add(Job("media_fetch", time(0, 0), lambda now: fetch(), every=timedelta(minutes=2)))

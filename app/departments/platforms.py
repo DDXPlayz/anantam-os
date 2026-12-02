@@ -1,0 +1,119 @@
+"""Facebook Page and YouTube Shorts publishing (founder's D6), via each platform's official, free API.
+
+An approved Instagram post also goes to the Facebook Page (photos or video). An approved reel also goes to
+YouTube as a Short. The same approval covers all of them, and each card says where it will go.
+
+YouTube keeps uploads from unaudited API projects private (see docs/research/2026-12-02-reel-audio-youtube-facebook.md).
+Until YOUTUBE_AUDITED=1, a Short is uploaded private and a one-tap "make it public" job goes to the social lead.
+"""
+from __future__ import annotations
+
+import json
+import os
+
+import httpx
+
+
+class PlatformError(Exception):
+    pass
+
+
+class _Http:
+    def __init__(self, client: httpx.Client | None) -> None:
+        self._http = client
+
+    @property
+    def http(self) -> httpx.Client:
+        if self._http is None:
+            self._http = httpx.Client(timeout=120)
+        return self._http
+
+
+class FacebookPage(_Http):
+    name = "facebook"
+
+    def __init__(self, page_id: str | None, token: str | None, *, client: httpx.Client | None = None,
+                 version: str | None = None) -> None:
+        super().__init__(client)
+        self.page_id, self.token = page_id, token
+        self.version = version or os.environ.get("IG_GRAPH_VERSION", "v23.0")
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.page_id and self.token)
+
+    def _post(self, path: str, data: dict) -> dict:
+        try:
+            r = self.http.post(f"https://graph.facebook.com/{self.version}/{path}",
+                               data={**data, "access_token": self.token})
+        except httpx.HTTPError as exc:
+            raise PlatformError(f"facebook: {type(exc).__name__}") from exc
+        if r.status_code != 200:
+            raise PlatformError(f"facebook: HTTP {r.status_code}")         # never echo the token
+        return r.json()
+
+    def publish(self, urls: list[str], caption: str, video: bool = False) -> str:
+        if not self.configured:
+            raise PlatformError("facebook not configured")
+        if video:
+            return self._post(f"{self.page_id}/videos", {"file_url": urls[0], "description": caption})["id"]
+        if len(urls) == 1:
+            return self._post(f"{self.page_id}/photos", {"url": urls[0], "message": caption})["id"]
+        ids = [self._post(f"{self.page_id}/photos", {"url": u, "published": "false"})["id"] for u in urls[:10]]
+        data = {"message": caption}
+        for i, fid in enumerate(ids):
+            data[f"attached_media[{i}]"] = json.dumps({"media_fbid": fid})
+        return self._post(f"{self.page_id}/feed", data)["id"]
+
+
+class YouTubeShorts(_Http):
+    name = "youtube"
+
+    def __init__(self, client_id: str | None, client_secret: str | None, refresh_token: str | None, *,
+                 audited: bool = False, client: httpx.Client | None = None) -> None:
+        super().__init__(client)
+        self.client_id, self.client_secret, self.refresh_token = client_id, client_secret, refresh_token
+        self.audited = audited
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.client_id and self.client_secret and self.refresh_token)
+
+    def _token(self) -> str:
+        try:
+            r = self.http.post("https://oauth2.googleapis.com/token", data={
+                "grant_type": "refresh_token", "client_id": self.client_id, "client_secret": self.client_secret,
+                "refresh_token": self.refresh_token})
+        except httpx.HTTPError as exc:
+            raise PlatformError(f"youtube token: {type(exc).__name__}") from exc
+        if r.status_code != 200:
+            raise PlatformError(f"youtube token: HTTP {r.status_code}")
+        return r.json()["access_token"]
+
+    @staticmethod
+    def metadata(caption: str, public: bool) -> dict:
+        first = (caption.strip().splitlines() or ["Anantam"])[0]
+        title = (first[:90].rstrip() + " #Shorts") if "#shorts" not in first.lower() else first[:100]
+        return {"snippet": {"title": title, "description": caption[:4900], "categoryId": "27"},   # Education
+                "status": {"privacyStatus": "public" if public else "private",
+                           "selfDeclaredMadeForKids": False}}
+
+    def upload(self, path: str, caption: str) -> str:
+        if not self.configured:
+            raise PlatformError("youtube not configured")
+        token = self._token()
+        meta = self.metadata(caption, self.audited)
+        try:
+            start = self.http.post(
+                "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+                headers={"Authorization": f"Bearer {token}", "X-Upload-Content-Type": "video/mp4"}, json=meta)
+            if start.status_code != 200 or "location" not in start.headers:
+                raise PlatformError(f"youtube upload start: HTTP {start.status_code}")
+            with open(path, "rb") as fh:
+                done = self.http.put(start.headers["location"], content=fh.read(),
+                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "video/mp4"})
+        except httpx.HTTPError as exc:
+            raise PlatformError(f"youtube upload: {type(exc).__name__}") from exc
+        if done.status_code not in (200, 201):
+            raise PlatformError(f"youtube upload: HTTP {done.status_code}")
+        return done.json()["id"]
