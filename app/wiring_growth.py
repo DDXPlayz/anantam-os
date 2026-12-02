@@ -95,14 +95,24 @@ def attach_growth(org, env: dict[str, str]) -> None:
     smtp = SmtpSender(env.get("OUTREACH_EMAIL") or "", env.get("OUTREACH_APP_PASSWORD") or "",
                       host=smtp_host, port=smtp_port, from_name=from_name)
     imap = ImapReader(env.get("OUTREACH_EMAIL") or "", env.get("OUTREACH_APP_PASSWORD") or "", host=imap_host)
-    extra = [m.strip().rsplit(":", 1) for m in (env.get("OUTREACH_MAILBOXES") or "").split(",") if ":" in m]
+    # OUTREACH_MAILBOXES: "address:password" (shared) or "department=address:password" (that department's own)
+    extra, owners = [], {}
+    for item in (env.get("OUTREACH_MAILBOXES") or "").split(","):
+        if ":" not in item:
+            continue
+        dept, _, box = item.strip().partition("=") if "=" in item.split(":", 1)[0] else ("", "", item.strip())
+        addr, pw = box.rsplit(":", 1)
+        extra.append((addr.strip(), pw.strip()))
+        if dept.strip():
+            owners[addr.strip()] = dept.strip().lower()
     if extra:                                   # several mailboxes: rotate, each with its own warm-up
         from app.channels.email import MailboxPool
         from app.departments.growth import capacity as ramp_capacity
-        senders = [smtp] + [SmtpSender(a.strip(), p.strip(), host=smtp_host, port=smtp_port, from_name=from_name)
+        senders = [smtp] + [SmtpSender(a, p, host=smtp_host, port=smtp_port, from_name=from_name)
                             for a, p in extra]
-        readers = [imap] + [ImapReader(a.strip(), p.strip(), host=imap_host) for a, p in extra]
+        readers = [imap] + [ImapReader(a, p, host=imap_host) for a, p in extra]
         pool = MailboxPool(senders, readers, lambda first, today: ramp_capacity(1, first, today))
+        pool.owners = owners
         if org.journal is not None:
             for d in org.journal.records("mailboxes"):
                 pool.first_send.update(d.get("first_send", {}))

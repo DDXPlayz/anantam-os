@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta
 
 from app.core.events import Event
+from app.departments.mailbox import chat_summary, sort_mailbox
 from app.gate.outbound import OutboundAction
 from app.workflows.approvals import ApprovalStatus, card_buttons
 from app.workflows.scheduler import Job
@@ -131,5 +132,24 @@ def attach_email_review(org, env: dict[str, str]) -> None:
         return "Tomorrow's email batch is ready above."
 
     org.dispatcher.handlers.append(handler)
+
+    # -- the sorted mailbox (D13) ---------------------------------------------------------------
+    def mailbox_view(department: str | None = None):
+        from app.pa.dispatcher import IST
+        return sort_mailbox(out.leads.values(), datetime.now(IST).date(), out.department_of, department)
+
+    org.mailbox_view = mailbox_view
+
+    def mailbox_handler(person: str, msg, text: str) -> str | None:
+        low = text.lower().strip(" ?/")
+        if low not in ("mailbox", "inbox", "mails") and not low.startswith("mailbox "):
+            return None
+        if not (org.access.can(person, "outreach.view") or org.access.can(person, "leads.view")
+                or org.access.can(person, "decisions.founder")):
+            return "The outreach mailbox is only for the founder and the outreach team."
+        dept = low.split(" ", 1)[1].strip() if low.startswith("mailbox ") else None
+        return chat_summary(mailbox_view(dept), dept)
+
+    org.dispatcher.handlers.append(mailbox_handler)
     # Evening, after the day's replies are in; the batch sends with the 10:37 outreach run.
     org.scheduler.add(Job("email_batch", time(19, 23), lambda now: build(now)))

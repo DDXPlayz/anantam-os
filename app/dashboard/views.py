@@ -31,6 +31,7 @@ class Snapshot:
     lead_rows: list[str] | None = None
     autonomy: list[str] | None = None          # what A.R.T.H.U.R. does on its own (founder only)
     health: list[str] | None = None            # open problems from the self-check
+    mailbox: list[tuple[str, str, list[str]]] | None = None   # (title, hint, rows) per mailbox section
 
 
 def snapshot(state, person: str) -> Snapshot:
@@ -60,6 +61,16 @@ def snapshot(state, person: str) -> Snapshot:
         lead_rows = [f"{lead.org} · {lead.stage.value.replace('_', ' ')}"
                      + (f" · next {lead.next_on:%d %b}" if lead.next_on else "")
                      + (f" · {lead.owner}" if lead.owner else "") for lead in active[:10]]
+    mailbox = None
+    if lead_rows is not None and org is not None and hasattr(org, "mailbox_view") and (
+            org.access.can(person, "leads.view") or org.access.can(person, "outreach.view")):
+        from app.departments.mailbox import SECTIONS
+        view = org.mailbox_view()
+        mailbox = [(title, hint, [f"[{r['department']}] {r['org']} · {r['stage'].replace('_', ' ')}"
+                                  + (f" · {r['owner']}" if r["owner"] else "")
+                                  + (f" · {r['note']}" if r["note"] else "")
+                                  for r in view.sections[key][:40]])
+                   for key, title, hint in SECTIONS]
     if org is not None and org.opportunities is not None and org.access.can(person, "opportunities.view"):
         opportunities = [{"name": o.name, "status": o.status.value, "kind": o.kind, "url": o.url,
                           "deadline": o.deadline.strftime("%d %b") if o.deadline else "open"}
@@ -106,7 +117,7 @@ def snapshot(state, person: str) -> Snapshot:
     return Snapshot(person, jobs, approvals, unconfirmed, leads, opportunities, routes, queue, events,
                     sorted(getattr(state, "kill_switches", set())),
                     datetime.now(timezone.utc).strftime("%d %b %Y %H:%M UTC"), upcoming, backlog, pipelines,
-                    lead_rows, autonomy, health)
+                    lead_rows, autonomy, health, mailbox)
 
 
 CSS = """
@@ -234,6 +245,9 @@ def render(s: Snapshot, org: str, pa_name: str, csrf: str = "") -> str:
 <div><h2>Leads <a class="n" href="/dashboard/export/leads.csv">download</a></h2>
 <div class="card">{leads or '<p class="empty">No leads yet.</p>'}
 {_list([escape(r) for r in (s.lead_rows or [])], "") if s.lead_rows else ""}</div></div>
+{"" if not s.mailbox else '<div><h2>Mailbox</h2><div class="card">' + "".join(
+    f'<details><summary>{escape(t)} <span class="n">{len(rows)}</span></summary><p class="muted">{escape(h)}</p>'
+    + _list([escape(r) for r in rows], "None.") + "</details>" for t, h, rows in s.mailbox) + "</div></div>"}
 <div><h2>Opportunities <a class="n" href="/dashboard/export/opportunities.csv">download</a></h2>
 <div class="card">{_list(opps, "None found yet.")}</div></div>
 </div>

@@ -19,7 +19,7 @@ from app.departments.growth import (AUDIENCE_DESC, AUDIENCE_LABEL, DEFINED, EXPL
                                     MAX_AUTO_RENEWALS, RENEW_NOTICE_DAYS, REVIEW_INSTRUCTIONS, Mandate, capacity,
                                     parse_leads, parse_mandates, renewal_check)
 from app.departments.opportunities import OppStatus
-from app.departments.outreach import CampaignStatus, Stage
+from app.departments.outreach import AUDIENCE_DEPARTMENT, CampaignStatus, Stage
 from app.gate.outbound import OutboundAction
 from app.workflows.scheduler import Job
 
@@ -166,6 +166,13 @@ def attach_engine(org, env: dict[str, str], context) -> None:
                 "opted_out": sum(ld.stage is Stage.OPTED_OUT for ld in leads)}
 
     org.mandate_funnel = funnel
+
+    def department_of(lead) -> str | None:
+        """A lead belongs to the department whose mandate brought it in; otherwise its audience decides."""
+        m = next((m for m in mandates.values() if lead.campaign_id and lead.campaign_id in m.campaign_ids), None)
+        return m.department if m is not None else AUDIENCE_DEPARTMENT.get(lead.kind)
+
+    org.outreach.department_of = department_of
 
     def request_leads(m: Mandate, n: int) -> None:
         if any(j.kind == "growth.leads" and m.id in j.context and j.status.value != "done"

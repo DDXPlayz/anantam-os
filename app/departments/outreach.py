@@ -47,6 +47,12 @@ class Stage(str, enum.Enum):
     BAD_EMAIL = "bad_email"
 
 
+# Which department a lead belongs to when no growth mandate says otherwise.
+AUDIENCE_DEPARTMENT = {"csr": "sponsorship", "company": "sponsorship", "foundation": "grants", "grant": "grants",
+                       "school": "partnerships", "ngo": "partnerships", "institute": "partnerships",
+                       "media": "pr", "journalist": "pr"}
+
+
 class CampaignStatus(str, enum.Enum):
     WRITING = "writing"
     PENDING = "pending"
@@ -154,6 +160,7 @@ class Outreach:
         self.errors: list[str] = []
         self.review_batches = False            # D4: the founder reviews each day's emails as one batch
         self.cleared: set[str] = set()          # review keys the founder approved in a batch
+        self.department_of: Callable[[Lead], str | None] = lambda lead: AUDIENCE_DEPARTMENT.get(lead.kind)
         lane.on_result("outreach.campaign", self.on_campaign_written)
 
     # -- leads ----------------------------------------------------------------
@@ -254,7 +261,8 @@ class Outreach:
         first = next((t for t in lead.touches if t["kind"] == "email"), None)
         prefer = first.get("mailbox") if first and kind == "follow_up" else None    # keep the thread together
         try:
-            mid = self.smtp.send(OutboundEmail(lead.email, subject, body, in_reply_to=in_reply_to), prefer=prefer)
+            mid = self.smtp.send(OutboundEmail(lead.email, subject, body, in_reply_to=in_reply_to), prefer=prefer,
+                                 department=self.department_of(lead))
         except EmailError as exc:
             self.errors.append(str(exc))
             return False

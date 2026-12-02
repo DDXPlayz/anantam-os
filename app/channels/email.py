@@ -75,7 +75,7 @@ class SmtpSender:
     def configured(self) -> bool:
         return bool(self.user and self.password)
 
-    def send(self, out: OutboundEmail, prefer: str | None = None) -> str:
+    def send(self, out: OutboundEmail, prefer: str | None = None, department: str | None = None) -> str:
         if not self.configured:
             raise EmailError("outreach mailbox not configured")
         msg = build_message(out, self.user, self.from_name)
@@ -98,10 +98,16 @@ class MailboxPool:
         self.first_send: dict[str, str] = {}                              # address -> ISO date of first send
         self.sent_today: dict[str, tuple[str, int]] = {}                  # address -> (ISO date, count)
         self.last_used: str | None = None
+        self.owners: dict[str, str] = {}          # address -> department that owns it (others are shared)
 
     @property
     def configured(self) -> bool:
         return any(s.configured for s in self.senders)
+
+    def department_capacity(self, department: str, today) -> int:
+        """Today's safe sends for one department: its own mailboxes plus the shared ones."""
+        return sum(max(0, self._room(s, today)) for s in self.senders
+                   if s.configured and self.owners.get(s.user) in (department, None))
 
     def capacity(self, today) -> int:
         from datetime import date
@@ -115,7 +121,9 @@ class MailboxPool:
         first = date.fromisoformat(self.first_send[s.user]) if s.user in self.first_send else None
         return self.ramp(first, today) - used
 
-    def send(self, out: OutboundEmail, prefer: str | None = None) -> str:
+    def send(self, out: OutboundEmail, prefer: str | None = None, department: str | None = None) -> str:
+        """A department sends from its own mailboxes first, then shared ones; never from another
+        department's mailbox, so every reply lands with the department that wrote."""
         from datetime import datetime, timedelta, timezone
         today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
         live = [s for s in self.senders if s.configured]
@@ -123,7 +131,9 @@ class MailboxPool:
             chosen = next((s for s in live if s.user == prefer), None)
         else:
             open_ = [s for s in live if self._room(s, today) > 0]
-            chosen = max(open_, key=lambda s: self._room(s, today), default=None)
+            own = [s for s in open_ if department and self.owners.get(s.user) == department]
+            shared = [s for s in open_ if s.user not in self.owners]
+            chosen = max(own or shared, key=lambda s: self._room(s, today), default=None)
         if chosen is None:
             raise EmailError("no outreach mailbox has room today")
         mid = chosen.send(out)
