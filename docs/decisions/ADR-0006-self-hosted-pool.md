@@ -13,6 +13,9 @@ Revisits ADR-0002.
   1. `ALLOW_INTERNAL_POOL=1` (the founder's switch, off by default);
   2. `FREELLMAPI_PROVIDERS` names the providers whose keys are in the pool;
   3. every one of those providers has had its data terms read and recorded in `docs/research/`.
+- The router enforces part of condition 3: if the list names a provider that only gets public data directly
+  (Gemini, OpenRouter, Cerebras, Mistral), internal data stays out of the pool. The platform names the pool
+  reports have not been seen on a real server: after the first call, copy them exactly into the list.
 - Confidential and children's data never go to the pool.
 - If an answer comes back from a provider outside the list (`X-Routed-Via` header), it is thrown away, the pool
   rests for a day and the founder is told. This only detects a mistake: the text has already been sent. The real

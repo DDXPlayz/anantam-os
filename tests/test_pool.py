@@ -43,6 +43,12 @@ class TestPool(unittest.TestCase):
         for s in (Sensitivity.CONFIDENTIAL, Sensitivity.PARTICIPANT):
             self.assertIsInstance(router.call("draft", s, {"messages": []}), QueueTicket)
 
+    def test_a_public_only_provider_in_the_list_keeps_internal_data_out(self):
+        router, seen = make(env={**ENV, "FREELLMAPI_PROVIDERS": "cohere,google"}, on=True)
+        self.assertIsInstance(router.call("draft", Sensitivity.INTERNAL, {"messages": []}), QueueTicket)
+        self.assertEqual(seen, [])
+        self.assertEqual(OBSERVED_LIMITS["freellmapi"]["blocked"], "google")
+
     def test_public_address_is_refused(self):
         router, seen = make(env={**ENV, "FREELLMAPI_URL": "https://pool.example.com/v1"})
         self.assertIsInstance(router.call("draft", Sensitivity.PUBLIC, {"messages": []}), QueueTicket)

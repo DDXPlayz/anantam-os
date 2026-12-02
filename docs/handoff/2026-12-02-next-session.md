@@ -1,5 +1,7 @@
 # Handoff to the next session (written 2 Dec 2026)
 
+**Newer: read `2026-12-02-voice-and-ai.md` for what has been done since.** The AI plan and tasks A to C are built.
+
 Read this first, then `CLAUDE.md`, `docs/spec/vision.md` and ADR-0004 and ADR-0005. Work in small, committed slices.
 
 ## Where things stand (the founder calls it v0.2)

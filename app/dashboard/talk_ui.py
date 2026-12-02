@@ -66,7 +66,7 @@ function speak(text){if(!window.speechSynthesis||!text)return;speechSynthesis.ca
 function show(j){(j.messages||[]).forEach(m=>add(m,'pa'));review=j.review;
  const choices=$('talk-choices');choices.textContent='';
  let list=(j.buttons||[]).map(([id,title])=>[title,{button:id}]);
- if(review)list=['Approved','Rework','Skip','Stop review'].map(t=>[t,{text:t}]);
+ if(review)list=[j.confirm?'Confirm':'Approved','Rework','Skip','Stop review'].map(t=>[t,{text:t}]);
  list.forEach(([title,body])=>{const b=el('button','',title);b.type='button';
   b.onclick=()=>send(body,title);choices.appendChild(b)});
  if(j.panel){$('talk-title').textContent=j.panel.title;const p=$('talk-panel');p.textContent='';

@@ -2,11 +2,13 @@
 only acts on whole commands about the item it just read."""
 import re
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from app.dashboard.talk import TEXT_PER_MINUTE
+from app.dashboard.talk import TEXT_PER_MINUTE, Talk
 from app.demo import build_demo
+from app.gate.outbound import OutboundAction
 from app.workflows.approvals import ApprovalStatus
 from tests.test_dashboard import make
 
@@ -102,6 +104,50 @@ class TestTalk(TalkBase):
     def test_recording_without_ai_says_so(self):
         r = self.c.post("/dashboard/talk/voice", content=b"abc", headers={"X-CSRF": self.csrf})
         self.assertEqual(r.status_code, 503)
+
+
+class TestBigApprovals(TalkBase):
+    def review_to(self, kind):
+        self.say("review")
+        for _ in range(10):
+            item = self.org.desk.requests[next(iter(self.reviews().values())).current]
+            if item.action.kind == kind:
+                return item
+            self.say("skip")
+        self.fail(f"no {kind} in the review")
+
+    def reviews(self):
+        return self.talk.reviews
+
+    def setUp(self):
+        patcher = mock.patch("app.api.main.Talk", side_effect=self.make_talk)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def make_talk(self):
+        self.talk = Talk()
+        return self.talk
+
+    def test_a_mandate_needs_confirm(self):
+        item = self.review_to("mandate")
+        self.assertTrue(self.say("approved")["confirm"])
+        self.assertIs(item.status, ApprovalStatus.PENDING)
+        self.say("what a day")                                          # anything else drops the read-back
+        self.say("confirm")
+        self.assertIs(item.status, ApprovalStatus.PENDING)
+        self.say("approved")
+        self.say("confirm")
+        self.assertIs(item.status, ApprovalStatus.APPROVED)
+
+    def test_an_email_batch_is_never_approved_by_voice(self):
+        res = self.org.desk.submit(OutboundAction("email_batch", "email", tier=2), "Email batch: 3 emails",
+                                   "ai:outreach")
+        item = self.review_to("email_batch")
+        self.assertEqual(item.id, res.request.id)
+        self.say("approved")
+        self.say("confirm")
+        self.assertIs(item.status, ApprovalStatus.PENDING)
 
 
 class TestTalkPermissions(unittest.TestCase):

@@ -14,6 +14,8 @@ Date: 2 Dec 2026. Status: accepted (the founder asked for it); the hands-free pr
   and its data classes. The panel says so beside the button.
 - The voice review reads one waiting item at a time. "Approved", "reject", "skip" and "rework: note" act only on
   that item, only when they are the whole utterance, and only with the person's own permissions.
+- An email batch is never approved by voice: every email is read on screen. Standing approvals (mandates,
+  autonomy), campaigns, pipelines and founder-only items are read back and need a second word, "confirm".
 
 ## Consequences
 

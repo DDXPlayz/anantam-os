@@ -112,6 +112,19 @@ class TestCapacity(unittest.TestCase):
         lost = [j[0] for j, r in results if j[2] is Priority.INTERACTIVE and not isinstance(r, CallResult)]
         self.assertEqual(lost, [])
 
+    def test_a_burst_pushes_talk_to_the_backstop_but_answers_it(self):
+        OBSERVED_LIMITS.clear()
+        now = [START]
+        router = build_router(Settings(), env=ENV, claude_lane_active=False,
+                              client=httpx.Client(transport=httpx.MockTransport(Providers(now))))
+        router.clock = lambda: now[0]
+        for _ in range(20):                                             # twenty drafts inside one minute
+            c, s, p, payload = job("draft", Sensitivity.INTERNAL, Priority.BATCH, 800, 500)
+            router.call(c, s, payload, priority=p)
+        for _ in range(2):
+            c, s, p, payload = job("converse", Sensitivity.INTERNAL, Priority.INTERACTIVE, 1500, 300)
+            self.assertEqual(router.call(c, s, payload, priority=p).route, "cf-small")
+
 
 if __name__ == "__main__":
     for scale in (1, 3, 5, 10):

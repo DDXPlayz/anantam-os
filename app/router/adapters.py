@@ -148,6 +148,14 @@ def pool_allowlist(env: dict[str, str]) -> set[str]:
     return {p.strip().lower() for p in env.get("FREELLMAPI_PROVIDERS", "").split(",") if p.strip()}
 
 
+# Providers the router itself only ever gives public data: the pool must not become a way round that.
+PUBLIC_ONLY_UPSTREAMS = ("gemini", "google", "openrouter", "cerebras", "mistral")
+
+
+def pool_public_only(env: dict[str, str]) -> set[str]:
+    return {p for p in pool_allowlist(env) if any(name in p for name in PUBLIC_ONLY_UPSTREAMS)}
+
+
 def _check_upstream(response: httpx.Response, env: dict[str, str]) -> None:
     """ADR-0006: when a provider list is set, an answer from outside it is thrown away and reported.
     This is a tripwire (the text has already been sent); the guarantee is which keys the pool holds."""
@@ -169,7 +177,9 @@ def _transcribe(http: httpx.Client, provider: Provider, base: str, key: str, mod
     data = {"model": model, "response_format": "json", "temperature": "0"}
     if payload.get("language"):
         data["language"] = payload["language"]
-    files = {"file": (payload.get("filename", "voice.ogg"), payload["audio"], "audio/ogg")}
+    name = payload.get("filename", "voice.ogg")
+    kind = {"webm": "audio/webm", "mp4": "audio/mp4"}.get(name.rsplit(".", 1)[-1], "audio/ogg")
+    files = {"file": (name, payload["audio"], kind)}
     try:
         r = http.post(f"{base}/audio/transcriptions", data=data, files=files,
                       headers={"Authorization": f"Bearer {key}"})
@@ -291,6 +301,11 @@ def build_router(settings, *, env: dict[str, str] | None = None, client: httpx.C
                             allow_confidential_cloudflare=settings.allow_confidential_on_cloudflare,
                             worker_online=worker_online, claude_lane_active=claude_lane_active)
     # Internal data to the pool needs the founder's switch AND a named provider list to check answers against.
-    pool_internal = settings.allow_internal_on_pool and bool(pool_allowlist(env))
+    blocked = pool_public_only(env) if settings.allow_internal_on_pool else set()
+    if blocked:
+        OBSERVED_LIMITS.setdefault("freellmapi", {})["blocked"] = ", ".join(sorted(blocked))
+    else:
+        OBSERVED_LIMITS.get("freellmapi", {}).pop("blocked", None)
+    pool_internal = settings.allow_internal_on_pool and bool(pool_allowlist(env)) and not blocked
     routes = with_availability(routes + extra_routes(pool_internal=pool_internal), env)
     return Router(routes, build_adapters(client=client, env=env))

@@ -17,6 +17,11 @@ TEXT_PER_MINUTE = 30
 VOICE_PER_MINUTE = 10
 MAX_AUDIO = 5 * 1024 * 1024
 REVIEW_IDLE = timedelta(minutes=15)
+# Too big to approve after a short summary: an email batch is read on screen; standing and policy-level
+# approvals (and founder-only items) are read back and need a second word.
+SCREEN_ONLY = {"email_batch"}
+READ_BACK = {"mandate", "autonomy", "pipeline", "campaign"}
+CONFIRM = re.compile(r"confirm(?:ed)?")
 
 START = re.compile(r"(?:(?:what(?:'s| is| are)?|whats|show me|start|let'?s do)\s+)?(?:my |the )?(?:reviews?|approvals)"
                    r"(?: please)?|what(?:'s| is|s) waiting(?: for me)?")
@@ -44,6 +49,7 @@ class Review:
     current: str | None = None
     skipped: set[str] = field(default_factory=set)
     awaiting_note: bool = False
+    confirming: bool = False
     seen_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -132,7 +138,7 @@ class Talk:
     def _next(self, state, person: str, replies: list[str]) -> dict:
         review = self.reviews[person]
         waiting = self._waiting(state, person, review)
-        review.awaiting_note = False
+        review.awaiting_note = review.confirming = False
         if not waiting:
             left = len(review.skipped)
             self._end(state, person)
@@ -159,6 +165,20 @@ class Talk:
         if rid is None:
             return None
         item = desk.requests.get(rid)
+        confirming, review.confirming = review.confirming, False       # anything but "confirm" drops it
+        if confirming and CONFIRM.fullmatch(cmd):
+            replies, _ = self._dispatch(state, chat, button=f"approve:{rid}")
+            return self._next(state, person, replies)
+        if APPROVE.fullmatch(cmd) and item is not None:
+            if item.action.kind in SCREEN_ONLY:
+                return self._answer(state, person, [
+                    "I won't approve an email batch by voice. Read every email in the card under Waiting for "
+                    "approval and approve it there (reload if you don't see it). Or say rework, reject or skip."])
+            if item.action.kind in READ_BACK or item.action.tier >= 3:
+                review.confirming = True
+                head = (str(item.draft).strip().splitlines() or [""])[0][:240]
+                return self._answer(state, person, [
+                    f"This is a bigger one: {head} Say confirm to approve it. Anything else leaves it waiting."])
         if SKIP.fullmatch(cmd):
             review.skipped.add(rid)
             return self._next(state, person, [])
@@ -206,4 +226,5 @@ class Talk:
     def _answer(self, state, person: str, replies: list[str], buttons: list | None = None,
                 panel: dict | None = None) -> dict:
         return {"messages": [r for r in replies if r], "buttons": buttons or [], "panel": panel,
-                "review": person in self.reviews}
+                "review": person in self.reviews,
+                "confirm": person in self.reviews and self.reviews[person].confirming}

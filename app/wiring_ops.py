@@ -40,6 +40,10 @@ def health_issues(org, now: datetime) -> dict[str, str]:
         if stray:
             issues["pool"] = (f"The FreeLLMAPI pool used {stray}, which is not on the allowed list. "
                               "I've rested the pool; remove that key from it.")
+        public_only = OBSERVED_LIMITS.get("freellmapi", {}).get("blocked")
+        if public_only:
+            issues["pool_list"] = (f"Internal data is kept out of the pool because its list includes {public_only}, "
+                                   "which may only see public data. Remove it from the pool and the list.")
         if len(router.queue) >= 25:
             issues["queue"] = f"{len(router.queue)} AI jobs found no free model in the last day and used fallbacks."
     org._ops_seen = {"scheduler": len(org.scheduler.errors), "delivery": len(org.delivery_errors),
