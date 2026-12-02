@@ -190,8 +190,9 @@ def _approval(a: dict, csrf: str) -> str:
     thumbs = "".join(f'<img src="/dashboard/media/{escape(m)}" alt="photo {i}" loading="lazy">'
                      for i, m in enumerate(a.get("media", []), 1))
     thumbs = f'<div class="thumbs">{thumbs}</div>' if thumbs else ""
+    limit = 60000 if a["kind"] == "email_batch" else 1200          # a batch shows every email in full
     return (f'<div class="card"><span class="tag">{escape(a["kind"])} · {escape(a["channel"])}</span>{who}'
-            f'{thumbs}<div class="draft">{escape(str(a["draft"])[:1200])}</div>{buttons}</div>')
+            f'{thumbs}<div class="draft">{escape(str(a["draft"])[:limit])}</div>{buttons}</div>')
 
 
 def _list(items: list[str], empty: str) -> str:

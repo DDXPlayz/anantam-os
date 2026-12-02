@@ -114,7 +114,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         FakeSMTP.sent, FakeIMAP.inbox = [], []
         self.path = os.path.join(tempfile.mkdtemp(), "aos.db")
-        self.env = dict(ENV, AOS_DB_PATH=self.path, OUTREACH_EMAIL="outreach@anantam.example",
+        self.env = dict(ENV, EMAIL_REVIEW="campaign", AOS_DB_PATH=self.path, OUTREACH_EMAIL="outreach@anantam.example",
                         OUTREACH_APP_PASSWORD="app-pass", TEAM_IDS=ENV["TEAM_IDS"] + ",telegram:400=meera",
                         TEAM_ROLES=ENV["TEAM_ROLES"] + ",meera=co_manager")
         self.tg = FakeSender()

@@ -152,6 +152,8 @@ class Outreach:
         self.leads: dict[str, Lead] = {}
         self.campaigns: dict[str, Campaign] = {}
         self.errors: list[str] = []
+        self.review_batches = False            # D4: the founder reviews each day's emails as one batch
+        self.cleared: set[str] = set()          # review keys the founder approved in a batch
         lane.on_result("outreach.campaign", self.on_campaign_written)
 
     # -- leads ----------------------------------------------------------------
@@ -261,36 +263,61 @@ class Outreach:
                              "mailbox": getattr(self.smtp, "last_used", None)})
         return True
 
+    @staticmethod
+    def review_key(lead: Lead, kind: str) -> str:
+        return f"{lead.id}:{kind}:{lead.follow_ups if kind == 'follow_up' else 0}"
+
+    def _due(self, today: date) -> list[tuple[Campaign, Lead, str, str, str]]:
+        """What would go out today, within each campaign's cap: (campaign, lead, kind, subject, body)."""
+        out = []
+        for c in self.campaigns.values():
+            if c.status is not CampaignStatus.APPROVED:
+                continue
+            n = 0
+            for lead in [lead for lead in self.leads.values() if lead.campaign_id == c.id]:
+                if n >= c.daily_cap:
+                    break
+                if lead.stage is Stage.QUEUED:
+                    out.append((c, lead, "email", fill(c.subject, lead, ""), fill(c.body, lead, self.why_line(lead))))
+                    n += 1
+                elif (lead.stage is Stage.CONTACTED and lead.next_on and lead.next_on <= today
+                      and lead.follow_ups < 2):
+                    text = c.follow_up_1 if lead.follow_ups == 0 else c.follow_up_2
+                    out.append((c, lead, "follow_up", "Re: " + fill(c.subject, lead, ""), fill(text, lead, "")))
+                    n += 1
+        return out
+
+    def preview_due(self, today: date) -> list[dict]:
+        """Emails that still need the founder's batch review (D4), for the evening batch card."""
+        return [{"key": self.review_key(lead, kind), "campaign": c.id, "lead": lead.id, "org": lead.org,
+                 "to": lead.email, "kind": kind, "subject": subject, "body": body}
+                for c, lead, kind, subject, body in self._due(today)
+                if self.review_key(lead, kind) not in self.cleared]
+
     def send_due(self, now: datetime) -> int:
         today = now.date()
         if not self.smtp.configured:
             return 0
+        for lead in self.leads.values():                   # two follow-ups and no reply: close it
+            if lead.stage is Stage.CONTACTED and lead.follow_ups >= 2 and lead.next_on and lead.next_on <= today:
+                lead.stage = Stage.LOST
+                lead.touches.append({"on": today.isoformat(), "kind": "closed", "note": "no reply"})
         sent = 0
-        for c in self.campaigns.values():
-            if c.status is not CampaignStatus.APPROVED:
-                continue
-            todays = 0
-            for lead in [lead for lead in self.leads.values() if lead.campaign_id == c.id]:
-                if todays >= c.daily_cap:
-                    break
-                if lead.stage is Stage.QUEUED:
-                    body = fill(c.body, lead, self.why_line(lead))
-                    if self._send(lead, fill(c.subject, lead, ""), body, today, "email"):
-                        lead.stage, lead.next_on = Stage.CONTACTED, today + timedelta(days=FOLLOW_UP_GAPS[0])
-                        todays += 1
-                elif lead.stage is Stage.CONTACTED and lead.next_on and lead.next_on <= today:
-                    if lead.follow_ups >= 2:
-                        lead.stage = Stage.LOST
-                        lead.touches.append({"on": today.isoformat(), "kind": "closed", "note": "no reply"})
-                        continue
-                    text = c.follow_up_1 if lead.follow_ups == 0 else c.follow_up_2
-                    subject = "Re: " + fill(c.subject, lead, "")
-                    if self._send(lead, subject, fill(text, lead, ""), today, "follow_up", lead.first_message_id):
-                        lead.follow_ups += 1
-                        gap = FOLLOW_UP_GAPS[1] if lead.follow_ups == 1 else GIVE_UP_AFTER
-                        lead.next_on = today + timedelta(days=gap)
-                        todays += 1
-            sent += todays
+        for _c, lead, kind, subject, body in self._due(today):
+            key = self.review_key(lead, kind)
+            if self.review_batches and key not in self.cleared:
+                continue                                   # waits for the founder's batch review
+            if kind == "email":
+                if self._send(lead, subject, body, today, "email"):
+                    lead.stage, lead.next_on = Stage.CONTACTED, today + timedelta(days=FOLLOW_UP_GAPS[0])
+                    self.cleared.discard(key)
+                    sent += 1
+            elif self._send(lead, subject, body, today, "follow_up", lead.first_message_id):
+                lead.follow_ups += 1
+                gap = FOLLOW_UP_GAPS[1] if lead.follow_ups == 1 else GIVE_UP_AFTER
+                lead.next_on = today + timedelta(days=gap)
+                self.cleared.discard(key)
+                sent += 1
         return sent
 
     # -- inbox ------------------------------------------------------------------------

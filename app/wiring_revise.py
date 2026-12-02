@@ -100,6 +100,8 @@ def attach_revisions(org) -> None:
                         f"Previous version:\n{c.card()}\n\n{org_context(org)}", Sensitivity.INTERNAL)
         org.save_state()
 
+    org.revise_campaign = revise_campaign
+
     def on_changes(e) -> None:
         r = org.desk.requests.get(e.payload.get("request"))
         note = str(e.payload.get("note") or "").strip()

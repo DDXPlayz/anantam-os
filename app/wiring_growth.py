@@ -234,6 +234,8 @@ def attach_growth(org, env: dict[str, str]) -> None:
     attach_autonomy(org)
     from app.wiring_watchdog import attach_watchdog
     attach_watchdog(org, env)
+    from app.wiring_email_review import attach_email_review
+    attach_email_review(org, env)
 
     # Claude writes the posts when the lane is set up (founder's rule); free models are the fallback.
     writer = (env.get("SOCIAL_WRITER") or ("claude" if env.get("LANE_TOKEN") else "free")).lower()

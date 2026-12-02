@@ -69,6 +69,8 @@ def attach_autonomy(org) -> None:
         g = org.autonomy.covering(r.action)
         if g is None:
             return None
+        if r.action.kind != "post":
+            return g.granted_by                                 # e.g. an email batch: sends next morning
         at = datetime.now(timezone.utc) + timedelta(hours=g.veto_hours)
         if org.planner.upcoming is not None and org.planner.upcoming > at:
             at = org.planner.upcoming                          # a planned post keeps its planned time
@@ -90,7 +92,8 @@ def attach_autonomy(org) -> None:
         g.sent += 1
         org.autonomy.outcome(lane, r.id, vetoed=False)
         at = org.planner.schedule.get(r.id)
-        when = datetime.fromisoformat(at).astimezone(IST).strftime("%a %H:%M") if at else "soon"
+        when = (datetime.fromisoformat(at).astimezone(IST).strftime("%a %H:%M") if at
+                else "tomorrow morning" if r.action.kind == "email_batch" else "soon")
         media = getattr(org, "media", None)
         paths = [media.assets[m].postable_path for m in r.media
                  if media is not None and m in media.assets and media.assets[m].postable_path]

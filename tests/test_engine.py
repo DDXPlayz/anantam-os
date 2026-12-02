@@ -34,8 +34,9 @@ def leads_reply(n, start=0):
 class Base(unittest.TestCase):
     def setUp(self):
         FakeSMTP.sent = []
-        self.env = dict(ENV, AOS_NO_ROUTER="1", AOS_DB_PATH=os.path.join(tempfile.mkdtemp(), "a.db"),
-                        OUTREACH_EMAIL="o@anantam.example", OUTREACH_APP_PASSWORD="app-pass")
+        self.env = dict(ENV, EMAIL_REVIEW="campaign", AOS_NO_ROUTER="1",
+                        AOS_DB_PATH=os.path.join(tempfile.mkdtemp(), "a.db"), OUTREACH_EMAIL="o@anantam.example",
+                        OUTREACH_APP_PASSWORD="app-pass")
         self.tg = FakeSender()
         self.org = self.build()
 

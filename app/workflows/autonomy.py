@@ -25,12 +25,15 @@ RECENT = 10
 VETO_HOURS = 2.0        # heads-up time before an autonomous item goes out
 
 LANE_LABEL = {"post:instagram": "routine Instagram posts", "post:linkedin": "routine LinkedIn posts",
-              "post:x": "routine X posts"}
+              "post:x": "routine X posts", "post:facebook": "routine Facebook posts",
+              "post:youtube": "routine YouTube Shorts", "email:batch": "daily email batches"}
 
 
 def lane_of(action: OutboundAction) -> str | None:
     if action.kind == "post" and action.tier == 1:
         return f"post:{action.channel}"
+    if action.kind == "email_batch":
+        return "email:batch"
     return None
 
 
@@ -68,15 +71,25 @@ class Autonomy:
 
     def card(self, lane: str) -> str:
         n = self.streak.get(lane, 0)
-        return (f"Standing approval for {label(lane)}\n\n"
-                f"Your last {n} {label(lane)} were approved without a single change. Can I publish "
-                f"{label(lane)} myself from now on?\n\n"
-                f"How it works: each one still comes to you first as a heads-up with a Stop button and goes "
-                f"out {VETO_HOURS:g} hours later (or at its planned time). The safety checks stay on: facts, "
-                f"consent, blurred faces, daily caps, pause. If you stop {VETO_LIMIT} of the next {RECENT}, "
-                f"I go back to asking. Say 'manual' any time to take it back.\n\n"
-                f"Important posts (results, wins, anything with new claims), emails and applications always "
-                f"still come to you for approval.")
+        if lane == "email:batch":
+            parts = [f"Standing approval for {label(lane)}",
+                     f"Your last {n} daily email batches were approved without a single change. Can I send each "
+                     f"day's emails under your approved campaigns without asking first?",
+                     f"How it works: every evening you still get the batch as a heads-up with a Stop button; it "
+                     f"sends the next morning. Caps, opt-outs, do-not-contact and pause all stay on. If you stop "
+                     f"{VETO_LIMIT} of the next {RECENT}, I go back to asking. Say 'manual' any time.",
+                     "New campaigns and new pitches always still come to you for approval."]
+            return "\n\n".join(parts)
+        parts = [f"Standing approval for {label(lane)}",
+                 f"Your last {n} {label(lane)} were approved without a single change. Can I publish "
+                 f"{label(lane)} myself from now on?",
+                 f"How it works: each one still comes to you first as a heads-up with a Stop button and goes "
+                 f"out {VETO_HOURS:g} hours later (or at its planned time). The safety checks stay on: facts, "
+                 f"consent, blurred faces, daily caps, pause. If you stop {VETO_LIMIT} of the next {RECENT}, "
+                 f"I go back to asking. Say 'manual' any time to take it back.",
+                 "Important posts (results, wins, anything with new claims), new campaigns and applications "
+                 "always still come to you for approval."]
+        return "\n\n".join(parts)
 
     # -- grants -------------------------------------------------------------------
     def grant(self, lane: str, person: str) -> Grant:

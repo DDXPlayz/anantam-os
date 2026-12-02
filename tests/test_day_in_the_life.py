@@ -160,7 +160,7 @@ class TestDayInTheLife(unittest.TestCase):
         self.assertFalse(any(to not in ("100", "200", "300") for to, _, _ in self.tg.sent))
 
 
-ENV_DAY = {"TEAM_IDS": "telegram:100=dhruva,telegram:200=asha,telegram:300=ravi",
+ENV_DAY = {"EMAIL_REVIEW": "campaign", "TEAM_IDS": "telegram:100=dhruva,telegram:200=asha,telegram:300=ravi",
            "TEAM_ROLES": "dhruva=founder,asha=social_media_lead,ravi=volunteer", "GROQ_API_KEY": "test",
            "SOCIAL_WRITER": "claude", "OUTREACH_EMAIL": "o@anantam.example", "OUTREACH_APP_PASSWORD": "app-pass",
            "AOS_SCHEDULER": "0"}
