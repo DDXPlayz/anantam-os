@@ -6,6 +6,7 @@ safe foundation (fact ledger, permissions, outbound gate, model router). No paid
 - Plan (approved 1 Dec 2026): https://claude.ai/artifact/C5gUmewUo2vy7g8b7SnHMd
 - What the founder needs to do: https://claude.ai/artifact/G3ouMST2K6vcqFZWgd7twS
 - Which model runs what: `docs/spec/agents-and-models.md`
+- **New to the code? Read `docs/ARCHITECTURE.md`, then `CONTRIBUTING.md`.**
 
 ## Try it now, no accounts needed
 

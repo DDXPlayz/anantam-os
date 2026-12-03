@@ -1,0 +1,81 @@
+# Anantam OS: architecture overview (for reviewers and contributors)
+
+Start here, then read `docs/spec/vision.md` (what the founder wants) and the decisions in `docs/decisions/`
+(ADR-0001 to ADR-0007).
+
+## The idea in one paragraph
+
+A.R.T.H.U.R. is the founder's single point of contact, a Jarvis-style assistant on Telegram, WhatsApp and the
+dashboard. Behind him, AI departments do Anantam's publicity, outreach and growth work:
+- **Social:** posts, reels, the content plan, trends.
+- **Growth:** leads, cold email, follow-ups.
+- **Opportunities:** grants, competitions, CSR.
+- **Strategy, critic, developer:** propose, review, and build new pipelines.
+
+The system proposes and prepares. People approve, then do the human-only steps: final conversations with
+leads, sign-ups, legal declarations. The founder designs and runs the programmes, and the system never plans or
+schedules them.
+
+## Layers
+
+```
+ Channels          Telegram (polling or webhook) · WhatsApp · Dashboard + demo chat (FastAPI)
+      │
+ PA                app/pa/: dispatcher (who is speaking, wake word, read-backs, the "latest question" rule),
+      │            persona (voice), brain (answers grounded in status), speech acts, reminders, brief
+      │
+ Departments       app/departments/: social, outreach, growth (mandates), opportunities, scout, strategist,
+      │            critic, developer, analyst, planner, publisher, platforms (Facebook, YouTube), mailbox, trends
+      │
+ Workflows         app/workflows/: approvals desk, hand-offs, graduated autonomy, watchdog, Claude lane,
+      │            scheduler
+      │
+ Safety core       app/core/: fact ledger + event log + audit (append-only SQLite journal)
+                   app/gate/outbound.py: EVERY outbound action is checked (facts verified, consent, caps,
+                   kill switches, the approval tier)
+                   app/access/permissions.py: grants, roles and delegation, default deny
+                   app/router/: EVERY AI call goes through it (data classes, free routes only, measured limits,
+                   queueing)
+```
+
+Wiring: `app/wiring.py` builds the org, and the `app/wiring_*.py` files attach each department or feature.
+
+## The rules that must never break
+
+1. **Every outbound action goes through `gate.check`.** Posts, emails and applications are refused if a fact
+   isn't verified, consent is missing, a cap is reached, or something is paused.
+2. **Every AI call goes through `router`.** It must declare its data class: public, internal, confidential or
+   participant.
+3. **No paid AI routes, and no fallback from free to paid.** The bulk work uses free providers and an optional
+   self-hosted pool (ADR-0006). Quality writing (posts, pitches, strategy) is done by the founder's own Claude
+   through the "Claude lane" (`tools/claude_lane_mcp.py`).
+4. **Children's (participant) data never leaves Anantam's own machines.** It is only allowed on local model
+   routes.
+5. **Faces stay blurred until a class consent is recorded.** Unblurred originals are deleted after 90 days.
+6. **People approve first.**
+   - Autonomy is earned: after a clean track record a standing approval can be granted, with a heads-up and a
+     Stop button (ADR-0005).
+   - Founder-level access is never given from chat.
+7. **Secrets live only in `.env`**, which git ignores. Never in code, docs, tests or chat.
+
+## Key flows
+
+- **Report to post:**
+  - Someone says "session done, 30 kids" and adds photos.
+  - A.R.T.H.U.R. reads it back for confirmation; the number becomes a verified fact.
+  - Social drafts a photo dump and a reel: faces blurred, a trending sound attached.
+  - It goes to the approval card, then the publisher (Instagram, with cross-posting to Facebook and YouTube).
+- **Growth:**
+  - The engine proposes a mandate ("100 CSR emails a day for 30 days?") and the founder approves it once.
+  - Claude researches leads and writes the pitch.
+  - The founder reviews the daily email batch; follow-ups go out.
+  - The inbox is triaged, and warm replies are handed to a person as a job.
+  - A meeting is recorded with a calendar invite, and a weekly review follows.
+- **Self-care:** the watchdog checks the Claude lane, delivery, jobs, posting and bounce rate. It tells the
+  founder once, and pauses outreach itself if bounces get dangerous.
+
+## Status (3 Dec 2026)
+
+- About version 0.2: roughly 400 automated tests pass.
+- Nothing is connected to real accounts yet; every external API is exercised with fakes in the tests.
+- Next work is listed in `docs/handoff/`. Setup stages are in `docs/runbook.md`.
