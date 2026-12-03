@@ -7,3 +7,6 @@ media/
 backups/
 data/
 seed/
+
+# Third-party design references: kept locally, not ours to publish
+docs/design/references/
