@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
-import subprocess
 import sys
 import time
 import traceback
@@ -43,21 +42,7 @@ TRIAL_ENV = {
 NEVER = ("TELEGRAM_BOT_TOKEN", "WHATSAPP_TOKEN", "IG_ACCESS_TOKEN", "FB_PAGE_TOKEN", "YOUTUBE_REFRESH_TOKEN",
          "BUFFER_API_KEY", "OUTREACH_MAILBOXES", "FOUNDER_EMAIL", "PUBLIC_BASE_URL", "LANE_TOKEN")
 
-# Lane jobs that may look things up on the web; the rest get no tools at all.
-WEB_KINDS = ("growth.leads", "social.trends", "opportunity", "strategy", "critic")
 SKIP_KINDS = ("developer.build",)      # building code is for a development session, never a trial
-
-LANE_PROMPT = """You are doing one job for Anantam OS, a student-led STEM nonprofit's assistant system.
-Do exactly what the instructions say, using only the context given (and public, official web pages if the job
-is research). Never invent facts, numbers or email addresses. Reply with the finished result only, in exactly
-the format the instructions ask for: no preamble, no notes to me.
-
-INSTRUCTIONS:
-{instructions}
-
-CONTEXT:
-{context}
-"""
 
 
 def trial_environment(base: dict[str, str], db_path: str) -> dict[str, str]:
@@ -149,20 +134,10 @@ def photos(n: int = 5) -> dict[str, bytes]:
 
 # -- the Claude lane, done by the founder's own Claude Code --------------------------------------------------
 
-def claude_code_runner(claude: str, timeout: int = 600):
-    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
-
-    def run(job) -> str:
-        cmd = [claude, "-p", "--output-format", "text"]
-        if job.kind.startswith(WEB_KINDS):
-            cmd += ["--allowedTools", "WebSearch,WebFetch"]
-        prompt = LANE_PROMPT.format(instructions=job.instructions, context=job.context)
-        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",  # noqa: S603
-                           timeout=timeout, env=env)
-        if r.returncode != 0 or not r.stdout.strip():
-            raise RuntimeError(f"claude exited {r.returncode}: {(r.stderr or r.stdout)[-300:]}")
-        return r.stdout.strip()
-    return run
+def claude_code_runner(max_calls: int):
+    """Lane jobs through the Claude Agent SDK on the founder's own plan (app/router/claude_lane_sdk.py)."""
+    from app.router.claude_lane_sdk import Budget, lane_runner
+    return lane_runner(Budget(max_calls=max_calls))
 
 
 # -- the day --------------------------------------------------------------------------------------------------
@@ -400,11 +375,18 @@ def main(argv: list[str] | None = None) -> int:
 
     runner = None
     if not args.no_claude:
-        claude = shutil.which("claude")
-        if claude is None:
-            print("Claude Code (claude) is not on PATH: running with free models only.")
+        from app.router.claude_lane_sdk import paid_credentials_present
+        try:
+            import claude_agent_sdk  # noqa: F401
+            have = True
+        except ImportError:
+            have = shutil.which("claude") is not None
+        if paid_credentials_present():
+            print("ANTHROPIC_API_KEY/AUTH_TOKEN is set: the Claude lane stays off (it would bill the API).")
+        elif not have:
+            print("Neither claude-agent-sdk nor Claude Code is installed: running with free models only.")
         else:
-            runner = claude_code_runner(claude)
+            runner = claude_code_runner(args.lane_jobs)
     keys = [k for k in ("GROQ_API_KEY", "GEMINI_API_KEY", "CLOUDFLARE_API_TOKEN", "OPENROUTER_API_KEY",
                         "FREELLMAPI_KEY") if env.get(k)]
     print(f"Trial run -> {out}\n  AI keys: {', '.join(keys) or 'none'}; Claude lane: "
