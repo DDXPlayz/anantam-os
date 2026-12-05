@@ -7,4 +7,4 @@
 | Frontend Design | https://github.com/anthropics/claude-plugins-official `plugins/frontend-design` (also in anthropics/skills) | Apache-2.0 | Skill only, no hooks or scripts. |
 | Code Review (command) | https://github.com/anthropics/claude-plugins-official `plugins/code-review` | see repo | `/code-review` for PRs; posts comments only with `--comment`. Claude Code also has a built-in code review. |
 
-See ADR-0008 for what was installed and why.
+See ADR-0013 for what was installed and why.

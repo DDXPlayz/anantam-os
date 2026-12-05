@@ -1,4 +1,4 @@
-# ADR-0008: Claude Code dev tooling (Graphify, Superpowers, Anthropic plugins)
+# ADR-0013: Claude Code dev tooling (Graphify, Superpowers, Anthropic plugins)
 
 Date: 5 Dec 2026. Status: accepted (the founder asked for it).
 
