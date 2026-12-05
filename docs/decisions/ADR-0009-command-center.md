@@ -49,3 +49,18 @@ loaded Tailwind, three.js, Lucide and Google Fonts from CDNs. The router used na
 A trial redesign (open sections, Inter, new palette) was rejected by Dhruva: he prefers the kit's own fonts and red corner
 frames. The kit's look stays; only the colours changed: solid black page, neutral dark greys instead of blue-greys, and a
 deeper blood red (#D00018, #FF1F2D, #FF4A4F instead of #E11D38, #FF2A47, #FF6B81), also in the orb.
+
+## Talking to A.R.T.H.U.R. (5 Dec 2026)
+
+- Wake word in the browser: whole words only ("another", "mother", "the author of" no longer wake it); the name works
+  at the start or the end ("Arthur, good morning", "good morning, Arthur"); "author"/"other" count only at the start
+  or after hey/ok. The name is removed before the text goes to /dashboard/talk.
+- Turn-taking: a turn ends after the end-of-speech silence; Talk listens at once (no name needed); after a reply there
+  is an 8-second follow-up window; push-to-talk sends on release. Arthur ignores his own voice from the speakers
+  (echo filter on what he is saying), and talking over him stops him unless it is only "hmm"/"okay".
+- Spoken replies are the first sentences only; the full reply stays on screen.
+- A talk request that creates an approval shows the card in the conversation and under the command bar.
+- Conversation memory: the conversational model gets the last 6 exchanges per person (in memory only, via the
+  router, same INTERNAL sensitivity as before).
+- Tests: tests/test_voice_wake.py (the page's own wake logic, run in Node), tests/test_conversation_memory.py, and
+  tests/e2e/voice_flow.js (browser, scripted microphone and speaker). A real microphone check is still needed.
