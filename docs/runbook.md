@@ -36,6 +36,9 @@ which are live. Cerebras and Mistral no longer have a lasting free API tier
 1. Generate `LANE_TOKEN` (`python -c "import secrets; print(secrets.token_urlsafe(32))"`) into the secret file.
 2. `claude mcp add anantam-lane -e AOS_URL=<server url> -e LANE_TOKEN=<token> -- python <repo>\tools\claude_lane_mcp.py`
 3. Schedule `tools\run_lane.ps1` at 07:40 and 21:50 (commands at the top of the script).
+4. Check every AI route with one tiny call each: `.venv\Scripts\python -m app.router.check` (add `--claude` for one
+   Claude call on your plan). For the Claude Agent SDK: `pip install -r requirements-claude.txt` then
+   `pip install -r requirements.txt`. Never set ANTHROPIC_API_KEY: the lane refuses to run with it.
 Unlocks: campaign emails, application packs, strategy, critic, building new pipelines.
 
 ## Stage 4: Oracle server (45 minutes)
