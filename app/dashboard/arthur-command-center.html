@@ -9,6 +9,7 @@
   <link href="/api/v1/ui/vendor/tailwind.css" rel="stylesheet" />
   <script src="/api/v1/ui/vendor/three.min.js"></script>
   <script src="/api/v1/ui/vendor/lucide.min.js"></script>
+  <script src="/login/auth-kit.js"></script>
   <!-- tailwind.config now lives in app/dashboard/vendor/tailwind.config.js -->
   <style>
     :root {
@@ -183,7 +184,7 @@
             <span>Exit Focus</span>
           </button>
 
-          <button id="btn-auth-open" type="button" class="flex items-center gap-2.5 pl-3 pr-2 py-1 rounded-lg bg-black/55 hover:bg-crimson/15 border border-white/10 hover:border-crimson/45 transition-colors" title="Sign In / Gaze / Passkey">
+          <button id="btn-auth-open" type="button" class="flex items-center gap-2.5 pl-3 pr-2 py-1 rounded-lg bg-black/55 hover:bg-crimson/15 border border-white/10 hover:border-crimson/45 transition-colors" title="Account, passkeys and face sign-in">
             <div class="text-right hidden sm:block leading-tight">
               <div id="operator-name" class="text-xs font-semibold text-white"></div>
               <div id="operator-role" class="font-tech text-[9px] uppercase tracking-wider text-crimson-hot"></div>
@@ -266,21 +267,21 @@
     <div id="dialog-panel" class="relative w-full max-w-lg rounded-2xl hud-glass p-6 shadow-2xl max-h-[90vh] overflow-y-auto scrollbar-thin"></div>
   </div>
 
-  <!-- Functional Auth + Real On-Device Computer-Vision GAZE + Passkey Modal -->
+  <!-- Account & security: real passkeys, opt-in face sign-in, sessions (app/api/identity.py, ADR-0012) -->
   <div id="auth-overlay" class="hidden fixed inset-0 z-50 bg-[#000000]/95 backdrop-blur-3xl flex items-center justify-center p-4">
     <div class="w-full max-w-xl rounded-2xl hud-card p-6 sm:p-7 space-y-5 shadow-[0_0_110px_rgba(208,0,24,0.25)] max-h-[92vh] overflow-y-auto scrollbar-thin">
       <div class="flex items-center justify-between">
         <div>
-          <div class="font-hud text-sm font-bold tracking-[0.24em] text-white">A.R.T.H.U.R. · OPERATOR AUTH</div>
-          <div class="font-tech text-[10px] text-crimson-hot uppercase tracking-widest mt-0.5">Real On-Device Gaze CV · WebAuthn Passkey · HMAC Magic Link</div>
+          <div class="font-hud text-sm font-bold tracking-[0.24em] text-white">A.R.T.H.U.R. · ACCOUNT &amp; SECURITY</div>
+          <div class="font-tech text-[10px] text-crimson-hot uppercase tracking-widest mt-0.5">Passkeys · Face sign-in · Sessions · Recovery</div>
         </div>
         <button id="btn-auth-close" type="button" class="p-1.5 rounded-lg text-[#8A8A8E] hover:text-white hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
 
       <div class="grid grid-cols-3 gap-2">
-        <button type="button" data-auth-tab="gaze" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all">GAZE + KEY</button>
-        <button type="button" data-auth-tab="passkey" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all">PASSKEY</button>
-        <button type="button" data-auth-tab="magic" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all">MAGIC LINK</button>
+        <button type="button" data-auth-tab="face" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all">FACE</button>
+        <button type="button" data-auth-tab="passkey" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all">PASSKEYS</button>
+        <button type="button" data-auth-tab="sessions" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all">SESSIONS</button>
       </div>
 
       <div id="auth-body" class="space-y-4"></div>
@@ -317,7 +318,7 @@
       const state = {
         activeView: 'command',
         focusMode: false,
-        authTab: 'gaze',
+        authTab: 'face',
         selectedDepartmentId: null,
         socialFilter: 'all',
         approvalFilter: 'PENDING',
@@ -365,16 +366,8 @@
           ]
         },
 
-        // Real On-Device Gaze CV State
-        gaze: {
-          active: false,
-          syntheticMode: false,
-          enrolledProfile: null, // { name, vector: Float32Array/Array(256), enrolledAt }
-          similarity: 0,
-          livenessDelta: 0,
-          livenessPassed: false,
-          statusText: 'Idle — click Start Camera or Test Synthetic Feed'
-        },
+        // Face sign-in status for this account, from /api/v1/auth/me (the template itself never reaches the page)
+        gaze: { enrolledProfile: null },
 
         sessions: [],
 
@@ -404,11 +397,6 @@
         activityLog: []
       };
 
-      // Load saved local Gaze enrollment if present
-      try {
-        const saved = localStorage.getItem('arthur_gaze_local_profile');
-        if (saved) state.gaze.enrolledProfile = JSON.parse(saved);
-      } catch (_) {}
 
       // =========================================================================
       // LIVE ANANTAM OS DATA (ADR-0009): /api/v1/live/state fills the lists above;
@@ -440,7 +428,8 @@
       async function livePost(url, body, method = 'POST') {
         const r = await fetch(url, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF': LIVE.csrf }, body: JSON.stringify(body || {}) });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(j.detail || (r.status === 401 ? 'Signed out. Send "dashboard" to the PA for a new link.' : 'That did not go through.'));
+        if (r.status === 401) { location.href = '/login?next=/api/v1/ui'; }
+        if (!r.ok) throw new Error(j.detail || (r.status === 401 ? 'Signed out. Taking you to the sign-in page.' : 'That did not go through.'));
         return j;
       }
       function liveTalk(body) { return livePost('/dashboard/talk', body); }
@@ -1073,180 +1062,62 @@
       }
 
       // =========================================================================
-      // 4. REAL ON-DEVICE COMPUTER-VISION GAZE RECOGNITION ENGINE (Zero Uploads)
+      // 4. ACCOUNT, PASSKEYS AND FACE SIGN-IN (real backend: /api/v1/auth, ADR-0012)
       // =========================================================================
-      let gazeStream = null, gazeRaf = null, prevFramePatch = null, synthT = 0;
+      // Face templates are made and kept on Anantam's own server (OpenCV YuNet + SFace, AES-GCM sealed);
+      // the page only shows the status. Security changes ask for a recent passkey or password (HTTP 428).
+      const ACCT = { me: null, accounts: null, notch: null };
+      function authNotch() { if (!ACCT.notch && window.AOSAuth) ACCT.notch = new AOSAuth.Notch(); return ACCT.notch; }
+      function when(ts) { return ts ? new Date(ts * 1000).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }) : 'never'; }
 
-      function extractPatchVector(ctx, w, h) {
-        // Sample center 60% face ROI into a normalized 16x16 (256-dim) grayscale lighting-invariant vector
-        const sx = Math.floor(w * 0.2), sy = Math.floor(h * 0.15), sw = Math.floor(w * 0.6), sh = Math.floor(h * 0.7);
-        const tmp = document.createElement('canvas');
-        tmp.width = 16; tmp.height = 16;
-        const tctx = tmp.getContext('2d');
-        tctx.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, 16, 16);
-        const img = tctx.getImageData(0, 0, 16, 16).data;
-        const vec = new Array(256);
-        let mean = 0;
-        for (let i = 0; i < 256; i++) {
-          const gray = (img[i * 4] * 0.299 + img[i * 4 + 1] * 0.587 + img[i * 4 + 2] * 0.114) / 255;
-          vec[i] = gray;
-          mean += gray;
-        }
-        mean /= 256;
-        let norm = 0;
-        for (let i = 0; i < 256; i++) { vec[i] -= mean; norm += vec[i] * vec[i]; }
-        norm = Math.sqrt(norm) || 1;
-        for (let i = 0; i < 256; i++) vec[i] /= norm;
-        return vec;
-      }
-
-      function cosineSim(a, b) {
-        if (!a || !b || a.length !== b.length) return 0;
-        let dot = 0;
-        for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
-        return Math.max(0, Math.min(1, (dot + 1) / 2)); // mapped cleanly to 0..1
-      }
-
-      function frameDelta(a, b) {
-        if (!a || !b) return 0;
-        let diff = 0;
-        for (let i = 0; i < a.length; i++) diff += Math.abs(a[i] - b[i]);
-        return diff / a.length;
-      }
-
-      function stopGazeEngine() {
-        state.gaze.active = false;
-        state.gaze.syntheticMode = false;
-        if (gazeRaf) { cancelAnimationFrame(gazeRaf); gazeRaf = null; }
-        if (gazeStream) { gazeStream.getTracks().forEach(t => t.stop()); gazeStream = null; }
-        prevFramePatch = null;
-      }
-
-      async function startGazeEngine(useSynthetic = false) {
-        stopGazeEngine();
-        state.gaze.active = true;
-        state.gaze.syntheticMode = useSynthetic;
-        state.gaze.livenessPassed = false;
-        const video = document.getElementById('gaze-video');
-        const canvas = document.getElementById('gaze-canvas');
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-
-        if (!useSynthetic) {
-          try {
-            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-              gazeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 320, height: 240 } });
-              video.srcObject = gazeStream;
-              await video.play();
-              state.gaze.statusText = 'Live camera active · Running on-device embedding & liveness check';
-            } else {
-              throw new Error('No camera API');
-            }
-          } catch (_) {
-            state.gaze.syntheticMode = true;
-            state.gaze.statusText = 'Camera blocked in preview · Running real CV loop on synthetic operator feed';
+      async function loadMe() {
+        if (!window.AOSAuth) return null;
+        try {
+          const me = await AOSAuth.api('GET', '/api/v1/auth/me');
+          ACCT.me = me;
+          state.gaze.enrolledProfile = me.face ? { name: me.account.name, enrolledAt: when(me.face.created_at) } : null;
+          if (me.account && me.account.role && me.account.role !== 'chat') {
+            const opRole = document.getElementById('operator-role');
+            if (opRole) opRole.textContent = me.account.role.replace(/_/g, ' ').toUpperCase();
           }
-        } else {
-          state.gaze.statusText = 'Running real on-device CV embedding & liveness loop on synthetic feed';
-        }
-
-        let liveTicks = 0;
-        const loop = () => {
-          if (!state.gaze.active) return;
-          gazeRaf = requestAnimationFrame(loop);
-          const w = canvas.width, h = canvas.height;
-
-          if (!state.gaze.syntheticMode && video && video.readyState >= 2) {
-            ctx.save();
-            ctx.scale(-1, 1);
-            ctx.drawImage(video, -w, 0, w, h);
-            ctx.restore();
-          } else {
-            // Animated synthetic operator portrait for testing the real CV pipeline when camera is blocked
-            synthT += 0.04;
-            ctx.fillStyle = '#0A0A0A';
-            ctx.fillRect(0, 0, w, h);
-            const ox = Math.sin(synthT * 0.9) * 5, oy = Math.cos(synthT * 0.7) * 3;
-            const grd = ctx.createRadialGradient(w / 2 + ox, h * 0.45 + oy, 8, w / 2, h / 2, 95);
-            grd.addColorStop(0, '#40080D'); grd.addColorStop(0.55, '#170708'); grd.addColorStop(1, '#0A0A0A');
-            ctx.fillStyle = grd;
-            ctx.beginPath(); ctx.ellipse(w / 2 + ox, h * 0.46 + oy, 46, 62, 0, 0, Math.PI * 2); ctx.fill();
-            // Subtle eyes with periodic blink (triggers real liveness delta!)
-            const blink = Math.sin(synthT * 1.4) > 0.93 ? 1.5 : 5;
-            ctx.fillStyle = '#FF4A4F';
-            ctx.beginPath(); ctx.ellipse(w / 2 - 17 + ox, h * 0.41 + oy, 7, blink, 0, 0, Math.PI * 2); ctx.fill();
-            ctx.beginPath(); ctx.ellipse(w / 2 + 17 + ox, h * 0.41 + oy, 7, blink, 0, 0, Math.PI * 2); ctx.fill();
-          }
-
-          // Compute real 256-dim normalized vector & frame-to-frame liveness delta
-          const vec = extractPatchVector(ctx, w, h);
-          const delta = frameDelta(vec, prevFramePatch);
-          prevFramePatch = vec;
-          state.gaze.livenessDelta = delta;
-          if (delta > 0.0025) liveTicks++;
-          if (liveTicks >= 4) state.gaze.livenessPassed = true;
-
-          // Compute real cosine similarity if enrolled
-          let sim = 0;
-          if (state.gaze.enrolledProfile && state.gaze.enrolledProfile.vector) {
-            sim = cosineSim(vec, state.gaze.enrolledProfile.vector);
-          }
-          state.gaze.similarity = sim;
-
-          // Draw futuristic Crimson HUD targeting reticle over the live canvas
-          const matched = state.gaze.enrolledProfile && sim >= 0.78 && state.gaze.livenessPassed;
-          ctx.strokeStyle = matched ? '#34D399' : '#FF1F2D';
-          ctx.lineWidth = 1.6;
-          const rx = w * 0.22, ry = h * 0.14, rw = w * 0.56, rh = h * 0.72, cl = 16;
-          // 4 corner brackets
-          ctx.beginPath();
-          ctx.moveTo(rx, ry + cl); ctx.lineTo(rx, ry); ctx.lineTo(rx + cl, ry);
-          ctx.moveTo(rx + rw - cl, ry); ctx.lineTo(rx + rw, ry); ctx.lineTo(rx + rw, ry + cl);
-          ctx.moveTo(rx, ry + rh - cl); ctx.lineTo(rx, ry + rh); ctx.lineTo(rx + cl, ry + rh);
-          ctx.moveTo(rx + rw - cl, ry + rh); ctx.lineTo(rx + rw, ry + rh); ctx.lineTo(rx + rw, ry + rh - cl);
-          ctx.stroke();
-
-          // Update live telemetry DOM readouts
-          const simEl = document.getElementById('gaze-sim-readout');
-          const liveEl = document.getElementById('gaze-live-readout');
-          const stEl = document.getElementById('gaze-status-readout');
-          const unlockBtn = document.getElementById('btn-gaze-unlock');
-          if (simEl) simEl.textContent = state.gaze.enrolledProfile ? `${Math.round(sim * 100)}% MATCH` : 'NOT ENROLLED';
-          if (liveEl) liveEl.textContent = state.gaze.livenessPassed ? 'LIVENESS: PASS' : `LIVENESS: CHECKING (${(delta * 1000).toFixed(1)})`;
-          if (stEl) {
-            if (!state.gaze.enrolledProfile) stEl.textContent = 'Click "Enroll Local Face" to save an on-device 256-dim signature (never uploaded).';
-            else if (matched) stEl.textContent = `Welcome back, ${state.gaze.enrolledProfile.name} (${Math.round(sim * 100)}% match · liveness verified). Ready for Passkey assertion.`;
-            else stEl.textContent = `Scanning against ${state.gaze.enrolledProfile.name}'s local signature (${Math.round(sim * 100)}%)...`;
-          }
-          if (unlockBtn) {
-            unlockBtn.disabled = !matched;
-            unlockBtn.className = matched
-              ? 'w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-hud text-xs font-bold tracking-[0.2em] transition-all'
-              : 'w-full py-2.5 rounded-lg bg-white/10 text-[#76767B] font-hud text-xs tracking-[0.2em] cursor-not-allowed';
-          }
-        };
-        loop();
+          return me;
+        } catch (e) { if (e.status === 401) location.href = '/login?next=/api/v1/ui'; return null; }
       }
 
-      function enrollLocalGazeProfile() {
-        const canvas = document.getElementById('gaze-canvas');
-        if (!canvas || !state.gaze.active) { showToast('Start the Gaze camera or synthetic feed first.', 'warn'); return; }
-        const vec = extractPatchVector(canvas.getContext('2d'), canvas.width, canvas.height);
-        state.gaze.enrolledProfile = {
-          name: state.currentUser.name,
-          role: state.currentUser.role,
-          vector: vec,
-          enrolledAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST'
-        };
-        try { localStorage.setItem('arthur_gaze_local_profile', JSON.stringify(state.gaze.enrolledProfile)); } catch (_) {}
-        playChime('confirm');
-        showToast(`Local 256-dim Gaze signature enrolled for ${state.currentUser.name} (stored only in browser).`, 'ok');
+      /** Asks for the passkey or password, then resolves; rejects if the person cancels. */
+      function confirmIdentity() {
+        return new Promise((resolve, reject) => {
+          const panel = document.getElementById('dialog-panel');
+          const hasPk = ACCT.me && ACCT.me.passkeys.length && AOSAuth.supportsPasskeys();
+          const hasPw = ACCT.me && ACCT.me.account.has_password;
+          panel.innerHTML = `<div class="space-y-3">
+            <h2 class="font-hud text-sm tracking-widest text-white">CONFIRM IT'S YOU</h2>
+            <p class="text-xs text-[#96969B]">Security changes need your passkey or password from the last 15 minutes.</p>
+            ${hasPk ? `<button id="cf-pk" type="button" class="w-full py-2.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-[0.2em]">USE MY PASSKEY</button>` : ''}
+            ${hasPw ? `<form id="cf-pw" class="flex gap-2"><input id="cf-pw-in" type="password" autocomplete="current-password" placeholder="Password" class="flex-1 rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-sm text-white outline-none" required><button class="px-4 rounded-lg bg-white/10 border border-white/15 font-hud text-[10px] text-white">CONFIRM</button></form>` : ''}
+            ${!hasPk && !hasPw ? `<p class="text-xs text-amber-300">This account has no passkey or password yet. Open the setup link a manager sent you, or use a recovery code on the sign-in page.</p>` : ''}
+            <div class="flex justify-end"><button id="cf-cancel" type="button" class="px-3 py-1.5 rounded bg-white/10 font-tech text-xs">Cancel</button></div>
+          </div>`;
+          document.getElementById('dialog-root').classList.remove('hidden');
+          const done = ok => { closeDialog(); ok ? resolve() : reject(new Error('Cancelled.')); };
+          document.getElementById('cf-cancel').onclick = () => done(false);
+          const pk = document.getElementById('cf-pk');
+          if (pk) pk.onclick = () => AOSAuth.passkeyConfirm().then(() => done(true)).catch(e => showToast(e.name === 'NotAllowedError' ? 'Passkey cancelled.' : e.message, 'error'));
+          const pw = document.getElementById('cf-pw');
+          if (pw) pw.onsubmit = ev => { ev.preventDefault(); AOSAuth.api('POST', '/api/v1/auth/confirm/password', { password: document.getElementById('cf-pw-in').value }).then(() => done(true)).catch(e => showToast(e.message, 'error')); };
+        });
       }
 
-      function clearLocalGazeProfile() {
-        state.gaze.enrolledProfile = null;
-        try { localStorage.removeItem('arthur_gaze_local_profile'); } catch (_) {}
-        showToast('Local biometric signature wiped from browser storage.', 'warn');
+      /** Runs a security action; if the server asks for a fresh confirmation, asks once and retries. */
+      async function withStrong(fn) {
+        try { return await fn(); }
+        catch (e) { if (e.status !== 428) throw e; await confirmIdentity(); return fn(); }
+      }
+
+      async function deleteFaceTemplate() {
+        try { await AOSAuth.api('DELETE', '/api/v1/auth/face'); showToast('Your face template was deleted from the server.', 'warn'); }
+        catch (e) { showToast(e.message, 'error'); }
+        await loadMe();
       }
 
       // =========================================================================
@@ -1538,7 +1409,7 @@
         { id: 'social', label: 'Social Studio', icon: 'share-2' },
         { id: 'approvals', label: 'Approvals', icon: 'shield-check' },
         { id: 'operations', label: 'Operations', icon: 'activity' },
-        { id: 'team', label: 'Team & RBAC', icon: 'users' },
+        { id: 'team', label: 'Team & Access', icon: 'users' },
         { id: 'settings', label: 'Voice & Auth Lab', icon: 'sliders' }
       ];
 
@@ -1628,7 +1499,7 @@
                   ${[
                     { icon: 'cpu', label: 'Arthur Core', val: state.killSwitch ? 'Halted' : 'Active · Gate Enforced', tone: state.killSwitch ? 'text-crimson-bright' : 'text-emerald-400' },
                     { icon: 'mic', label: 'Voice Pipeline', val: `${state.voice.ttsEngine} · ${state.voice.armed ? 'LIVE' : 'STANDBY'}`, tone: state.voice.armed ? 'text-crimson-hot' : 'text-[#96969B]' },
-                    { icon: 'scan-face', label: 'Gaze Biometrics', val: state.gaze.enrolledProfile ? `Enrolled (${state.gaze.enrolledProfile.name})` : 'Not Enrolled (Local)', tone: state.gaze.enrolledProfile ? 'text-emerald-400' : 'text-amber-300' },
+                    { icon: 'scan-face', label: 'Face Sign-in', val: state.gaze.enrolledProfile ? `On (${state.gaze.enrolledProfile.name})` : 'Off', tone: state.gaze.enrolledProfile ? 'text-emerald-400' : 'text-amber-300' },
                     { icon: 'network', label: 'Departments', val: `${activeDepts} Running · ${state.departments.length} Loaded`, tone: 'text-white' },
                     { icon: 'shield-check', label: 'Approvals', val: `${pendingApprovals.length} Pending Review`, tone: 'text-amber-300' },
                     { icon: 'lock', label: 'Operator', val: `${state.currentUser.name} (${state.currentUser.role})`, tone: 'text-crimson-hot' }
@@ -1673,7 +1544,7 @@
                   <button type="button" id="sim-wake" class="px-2.5 py-1 rounded bg-crimson/15 hover:bg-crimson/30 border border-crimson/40 font-tech text-[10px] text-white">TEST "ARTHUR"</button>
                   <button type="button" id="sim-barge" class="px-2.5 py-1 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/35 font-tech text-[10px] text-amber-200">TEST BARGE-IN</button>
                   <button type="button" id="sim-backch" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 font-tech text-[10px] text-[#C4C4C7]">TEST "HMM"</button>
-                  <button type="button" id="sim-gaze" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-crimson/20 border border-crimson/35 font-tech text-[10px] text-crimson-hot">TEST GAZE CV</button>
+                  <button type="button" id="sim-gaze" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-crimson/20 border border-crimson/35 font-tech text-[10px] text-crimson-hot">FACE SIGN-IN</button>
                 </div>
                 <div class="w-full">${(state.voice.talkApprovals || []).filter(id => (state.approvals.find(a => a.id === id) || {}).status === 'PENDING').slice(0, 1).map(approvalCardHtml).join('')}</div>
               </div>
@@ -1769,7 +1640,7 @@
           if (state.orbState !== 'SPEAKING') speakArthur('Checking December STEM Drive drafts — two posts passed Outbound Gate checks.');
           setTimeout(() => submitToArthur('hmm', 'voice'), 450);
         });
-        document.getElementById('sim-gaze').addEventListener('click', () => { state.authTab = 'gaze'; openAuthModal(); });
+        document.getElementById('sim-gaze').addEventListener('click', () => { state.authTab = 'face'; openAuthModal(); });
         root.querySelectorAll('[data-jump]').forEach(b => b.addEventListener('click', () => { state.activeView = b.dataset.jump; renderNav(); renderWorkspace(); }));
         root.querySelectorAll('[data-open-dept]').forEach(b => b.addEventListener('click', () => { state.activeView = 'departments'; state.selectedDepartmentId = b.dataset.openDept; renderNav(); renderWorkspace(); }));
         wireTalkApprovals(root);
@@ -1986,20 +1857,117 @@
 
       // --- G. TEAM ---
       function renderTeam(root) {
+        root.innerHTML = `<div class="hud-card rounded-xl p-5 font-tech text-xs text-[#96969B]">Loading accounts…</div>`;
+        AOSAuth.api('GET', '/api/v1/auth/accounts').then(data => { ACCT.accounts = data; drawTeam(root, data); })
+          .catch(e => {
+            if (e.status !== 403) { root.innerHTML = `<div class="hud-card rounded-xl p-5 text-sm text-crimson-hot">${escapeHtml(e.message)}</div>`; return; }
+            root.innerHTML = `<div class="hud-card rounded-xl p-5 text-sm text-[#C4C4C7]">You can see the team once someone gives you “view the team”.</div>`;
+          });
+      }
+
+      function roleName(r) { return r === 'chat' ? 'set in chat' : String(r || '').replace(/_/g, ' '); }
+
+      function drawTeam(root, data) {
+        const me = LIVE.person, manage = data.can_manage;
+        const known = new Set(data.accounts.map(a => a.id));
+        const chatOnly = state.teamMembers.filter(m => !known.has(m.id));
+        const roleOpts = sel => Object.keys(data.roles).map(r => `<option value="${r}" ${r === sel ? 'selected' : ''}>${roleName(r)}</option>`).join('');
         root.innerHTML = `
+          ${manage ? `<form id="inv-form" class="hud-card rounded-xl p-5 mb-4 grid gap-3 md:grid-cols-[1fr_1fr_1fr_auto] items-end">
+            <div class="md:col-span-4"><h3 class="font-hud text-sm tracking-wider text-white">INVITE SOMEONE</h3><p class="text-xs text-[#96969B]">They get a one-time link (7 days) to choose a password, add a passkey and, if they want, face sign-in. Share it yourself; nothing is sent automatically.</p></div>
+            <label class="text-xs text-[#8A8A8E] font-tech">NAME<input id="inv-name" required maxlength="80" class="mt-1 w-full rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-sm text-white outline-none"></label>
+            <label class="text-xs text-[#8A8A8E] font-tech">ACCOUNT NAME<input id="inv-id" required minlength="2" maxlength="40" pattern="[A-Za-z0-9_\\- ]+" class="mt-1 w-full rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-sm text-white outline-none"></label>
+            <label class="text-xs text-[#8A8A8E] font-tech">ROLE<select id="inv-role" class="mt-1 w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-sm text-white">${roleOpts('volunteer')}</select></label>
+            <button class="px-4 py-2.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">CREATE INVITE</button>
+            <div id="inv-out" class="md:col-span-4 hidden"></div>
+          </form>` : ''}
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            ${state.teamMembers.map(m => `
-              <div class="hud-card rounded-xl p-5 space-y-3">
-                <div class="flex justify-between items-start">
-                  <div><div class="text-sm font-bold text-white">${escapeHtml(m.name)} <span class="ml-2 px-2 py-0.5 rounded bg-crimson/20 text-crimson-hot font-tech text-[10px]">${m.role}</span></div><div class="font-tech text-xs text-[#8A8A8E]">${escapeHtml(m.email)} · ${m.lastActive}</div></div>
-                  <button type="button" data-impersonate="${m.id}" class="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-crimson/25 border border-white/10 font-tech text-[10px] text-white">SWITCH USER</button>
+            ${data.accounts.map(a => {
+              const self = a.id === me, locked = a.locked, founder = a.role === 'founder';
+              const can = manage && !self && !founder;
+              const perms = a.permissions || (state.teamMembers.find(m => m.id === a.id) || { grants: [] }).grants;
+              return `<div class="hud-card rounded-xl p-5 space-y-3" data-acct="${escapeHtml(a.id)}">
+                <div class="flex justify-between items-start gap-2">
+                  <div><div class="text-sm font-bold text-white">${escapeHtml(a.name)} <span class="ml-1 px-2 py-0.5 rounded bg-crimson/20 text-crimson-hot font-tech text-[10px]">${escapeHtml(roleName(a.role))}</span>
+                    ${a.status !== 'active' ? `<span class="ml-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-tech text-[10px]">${a.status.toUpperCase()}</span>` : ''}
+                    ${locked ? `<span class="ml-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-tech text-[10px]">LOCKED</span>` : ''}</div>
+                    <div class="font-tech text-[11px] text-[#8A8A8E]">${escapeHtml(a.id)} · ${a.passkeys} passkey${a.passkeys === 1 ? '' : 's'} · ${a.has_password ? 'password' : 'no password'} · face ${a.face ? 'on' : 'off'}${self ? ' · you' : ''}</div></div>
+                  ${!self ? `<button type="button" data-impersonate="${escapeHtml(a.id)}" title="Sign out, then sign in as ${escapeHtml(a.name)}" class="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-crimson/25 border border-white/10 font-tech text-[10px] text-white">SWITCH USER</button>` : ''}
                 </div>
-                <div class="flex flex-wrap gap-1">${m.grants.slice(0, 7).map(g => `<span class="px-1.5 py-0.5 rounded bg-white/[0.04] font-tech text-[10px] text-[#C4C4C7]">${g}</span>`).join('')}</div>
-              </div>
-            `).join('')}
-          </div>
-        `;
-        root.querySelectorAll('[data-impersonate]').forEach(b => b.addEventListener('click', () => { const m = state.teamMembers.find(x => x.id === b.dataset.impersonate); if (m) { switchOperator(m); renderWorkspace(); } }));
+                <div class="flex flex-wrap gap-1">${(perms || []).slice(0, 10).map(g => `<span class="px-1.5 py-0.5 rounded bg-white/[0.04] font-tech text-[10px] text-[#C4C4C7]">${escapeHtml((data.labels || {})[g] || g)}</span>`).join('')}${(perms || []).length > 10 ? `<span class="font-tech text-[10px] text-[#76767B]">+${perms.length - 10}</span>` : ''}</div>
+                ${can ? `<div class="flex flex-wrap gap-1.5 pt-1">
+                  <select data-role="${escapeHtml(a.id)}" class="rounded bg-black/80 border border-white/15 px-2 py-1 font-tech text-[11px] text-white">${a.role === 'chat' ? '<option value="chat" selected>set in chat</option>' : ''}${roleOpts(a.role)}</select>
+                  <button type="button" data-access="${escapeHtml(a.id)}" class="px-2.5 py-1 rounded bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">ACCESS</button>
+                  <button type="button" data-active="${escapeHtml(a.id)}" data-on="${a.status === 'disabled' ? '1' : '0'}" class="px-2.5 py-1 rounded bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">${a.status === 'disabled' ? 'ENABLE' : 'DISABLE'}</button>
+                  ${locked ? `<button type="button" data-unlock="${escapeHtml(a.id)}" class="px-2.5 py-1 rounded bg-amber-500/15 border border-amber-500/40 font-tech text-[10px] text-amber-200">UNLOCK</button>` : ''}
+                  <button type="button" data-reset="${escapeHtml(a.id)}" class="px-2.5 py-1 rounded bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">RESET LINK</button>
+                  <button type="button" data-delete="${escapeHtml(a.id)}" class="px-2.5 py-1 rounded bg-crimson/15 border border-crimson/40 font-tech text-[10px] text-crimson-hot">DELETE</button>
+                </div>` : ''}
+              </div>`;
+            }).join('')}
+            ${chatOnly.map(m => `<div class="hud-card rounded-xl p-5 space-y-2"><div class="text-sm font-bold text-white">${escapeHtml(m.name)} <span class="ml-1 px-2 py-0.5 rounded bg-white/10 text-[#C4C4C7] font-tech text-[10px]">CHAT ONLY</span></div>
+              <div class="font-tech text-[11px] text-[#8A8A8E]">On the team in chat; gets a dashboard account the first time they sign in with the chat link.</div></div>`).join('')}
+          </div>`;
+
+        const act = (fn, msg) => withStrong(fn).then(r => { if (msg) showToast(msg, 'ok'); renderTeam(root); return r; }).catch(e => showToast(e.message, 'error'));
+        const inv = document.getElementById('inv-form');
+        if (inv) inv.addEventListener('submit', ev => {
+          ev.preventDefault();
+          const body = { name: document.getElementById('inv-name').value.trim(), account: document.getElementById('inv-id').value.trim(), role: document.getElementById('inv-role').value };
+          withStrong(() => AOSAuth.api('POST', '/api/v1/auth/accounts', body)).then(r => {
+            showToast(`Invite for ${body.name} is ready.`, 'ok');
+            renderTeam(root);
+            setTimeout(() => { const o = document.getElementById('inv-out'); if (o) { o.classList.remove('hidden'); o.innerHTML = linkBox('Invite link for ' + escapeHtml(body.name) + ' (works once, 7 days)', r.invite_link); wireCopy(o); } }, 300);
+          }).catch(e => showToast(e.message, 'error'));
+        });
+        root.querySelectorAll('[data-role]').forEach(s => s.addEventListener('change', () => act(() => AOSAuth.api('PATCH', `/api/v1/auth/accounts/${encodeURIComponent(s.dataset.role)}`, { role: s.value }), 'Role changed.')));
+        root.querySelectorAll('[data-active]').forEach(b => b.addEventListener('click', () => act(() => AOSAuth.api('PATCH', `/api/v1/auth/accounts/${encodeURIComponent(b.dataset.active)}`, { active: b.dataset.on === '1' }), b.dataset.on === '1' ? 'Account enabled.' : 'Account disabled and signed out everywhere.')));
+        root.querySelectorAll('[data-unlock]').forEach(b => b.addEventListener('click', () => act(() => AOSAuth.api('POST', `/api/v1/auth/accounts/${encodeURIComponent(b.dataset.unlock)}/unlock`, {}), 'Unlocked.')));
+        root.querySelectorAll('[data-reset]').forEach(b => b.addEventListener('click', () => withStrong(() => AOSAuth.api('POST', `/api/v1/auth/accounts/${encodeURIComponent(b.dataset.reset)}/reset-link`, {}))
+          .then(r => { const panel = document.getElementById('dialog-panel'); panel.innerHTML = linkBox('Reset link (works once, 24 hours). Opening it signs this person out everywhere.', r.reset_link) + '<div class="flex justify-end pt-3"><button type="button" id="rl-close" class="px-3 py-1.5 rounded bg-white/10 font-tech text-xs">Close</button></div>'; wireCopy(panel); document.getElementById('dialog-root').classList.remove('hidden'); document.getElementById('rl-close').onclick = closeDialog; })
+          .catch(e => showToast(e.message, 'error'))));
+        root.querySelectorAll('[data-delete]').forEach(b => b.addEventListener('click', () => confirmDialog(`Delete ${b.dataset.delete}'s account? Their sessions, passkeys and face template are removed. This can't be undone.`, 'DELETE ACCOUNT')
+          .then(() => act(() => AOSAuth.api('DELETE', `/api/v1/auth/accounts/${encodeURIComponent(b.dataset.delete)}`), 'Account deleted.')).catch(() => {})));
+        root.querySelectorAll('[data-access]').forEach(b => b.addEventListener('click', () => openAccessDialog(root, data, data.accounts.find(a => a.id === b.dataset.access))));
+        root.querySelectorAll('[data-impersonate]').forEach(b => b.addEventListener('click', () => { const a = data.accounts.find(x => x.id === b.dataset.impersonate); if (a) switchOperator(a); }));
+      }
+
+      function linkBox(label, url) {
+        return `<div class="p-3 rounded-lg bg-black/60 border border-dashed border-crimson/50 space-y-2"><div class="font-tech text-[10px] uppercase tracking-wider text-[#8A8A8E]">${label}</div>
+          <div class="flex gap-2"><input readonly value="${escapeHtml(url)}" class="flex-1 rounded bg-black/70 border border-white/15 px-2 py-1.5 font-tech text-xs text-crimson-hot outline-none"><button type="button" data-copy="${escapeHtml(url)}" class="px-3 rounded bg-white/10 font-hud text-[10px] text-white">COPY</button></div></div>`;
+      }
+      function wireCopy(el) { el.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy).then(() => showToast('Copied.', 'ok')))); }
+      function confirmDialog(text, cta) {
+        return new Promise((resolve, reject) => {
+          const panel = document.getElementById('dialog-panel');
+          panel.innerHTML = `<div class="space-y-4"><p class="text-sm text-white">${escapeHtml(text)}</p><div class="flex justify-end gap-2"><button id="cd-no" type="button" class="px-3 py-1.5 rounded bg-white/10 font-tech text-xs">Cancel</button><button id="cd-yes" type="button" class="px-4 py-1.5 rounded bg-crimson font-hud text-xs text-white">${cta}</button></div></div>`;
+          document.getElementById('dialog-root').classList.remove('hidden');
+          document.getElementById('cd-no').onclick = () => { closeDialog(); reject(new Error('cancelled')); };
+          document.getElementById('cd-yes').onclick = () => { closeDialog(); resolve(); };
+        });
+      }
+
+      function openAccessDialog(root, data, a) {
+        if (!a) return;
+        const base = new Set(data.roles[a.role] || []), grants = new Set(a.grants), denies = new Set(a.denies);
+        const mine = new Set(state.currentUser.grants);
+        const all = Object.keys(data.labels).filter(p => p !== 'decisions.founder').sort();
+        const has = p => (base.has(p) || grants.has(p)) && !denies.has(p);
+        const panel = document.getElementById('dialog-panel');
+        panel.innerHTML = `<form id="acc-form" class="space-y-3"><h2 class="font-hud text-sm tracking-widest text-white">ACCESS · ${escapeHtml(a.name.toUpperCase())}</h2>
+          <p class="text-xs text-[#96969B]">Role: ${escapeHtml(roleName(a.role))}. Tick or untick to change this person's access on top of the role. You can only give access you have.</p>
+          <div class="grid sm:grid-cols-2 gap-1.5 max-h-[50vh] overflow-y-auto pr-1">${all.map(p => `<label class="flex items-center gap-2 text-xs text-[#C4C4C7] ${!mine.has(p) && !has(p) ? 'opacity-40' : ''}"><input type="checkbox" value="${p}" ${has(p) ? 'checked' : ''} ${!mine.has(p) && !has(p) ? 'disabled' : ''} class="accent-[#FF1F2D]"> ${escapeHtml(data.labels[p] || p)} ${base.has(p) ? '<span class="font-tech text-[9px] text-[#76767B]">ROLE</span>' : ''}</label>`).join('')}</div>
+          <div class="flex justify-end gap-2 pt-2"><button type="button" id="acc-cancel" class="px-3 py-1.5 rounded bg-white/10 font-tech text-xs">Cancel</button><button class="px-4 py-1.5 rounded bg-crimson font-hud text-xs text-white">SAVE ACCESS</button></div></form>`;
+        document.getElementById('dialog-root').classList.remove('hidden');
+        document.getElementById('acc-cancel').onclick = closeDialog;
+        document.getElementById('acc-form').onsubmit = ev => {
+          ev.preventDefault();
+          const on = new Set([...panel.querySelectorAll('input[type=checkbox]:checked')].map(i => i.value));
+          const g = all.filter(p => on.has(p) && !base.has(p)), d = all.filter(p => !on.has(p) && base.has(p));
+          withStrong(() => AOSAuth.api('PATCH', `/api/v1/auth/accounts/${encodeURIComponent(a.id)}`, { grants: g, denies: d }))
+            .then(() => { closeDialog(); showToast(`Access for ${a.name} saved.`, 'ok'); renderTeam(root); refreshLive(); })
+            .catch(e => showToast(e.message, 'error'));
+        };
       }
 
       // --- H. VOICE LAB (Chatterbox Expressive + Kokoro + Piper + Interruption Lab) & AUTH ---
@@ -2007,7 +1975,7 @@
         const tabs = [
           { id: 'voice', label: 'VOICE MODEL & INTERRUPTION LAB' },
           { id: 'autonomy', label: 'AUTONOMY LANES' },
-          { id: 'security', label: 'GAZE, PASSKEYS & SESSIONS' }
+          { id: 'security', label: 'SIGN-IN & SECURITY' }
         ];
         root.innerHTML = `
           <div class="space-y-4 max-w-5xl">
@@ -2110,18 +2078,18 @@
               <div class="hud-card rounded-xl p-6 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 class="font-hud text-sm tracking-wider text-white">ON-DEVICE GAZE, PASSKEYS & SESSIONS</h3>
-                    <p class="text-xs text-[#96969B]">Gaze runs a 256-dim local cosine-similarity + liveness check in browser RAM. Zero biometric uploads.</p>
+                    <h3 class="font-hud text-sm tracking-wider text-white">SIGN-IN &amp; SECURITY</h3>
+                    <p class="text-xs text-[#96969B]">Passkeys are the strong way in. Face sign-in is opt-in, runs on Anantam's own server and works only on devices you trust.</p>
                   </div>
-                  <button id="btn-open-gaze-set" type="button" class="px-4 py-2 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">OPEN GAZE & AUTH GATE</button>
+                  <button id="btn-open-gaze-set" type="button" class="px-4 py-2 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">MANAGE SIGN-IN</button>
                 </div>
-                <div class="p-3.5 rounded-lg bg-white/[0.03] border border-white/[0.07] flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div class="font-semibold text-white">Local Gaze Profile: <span class="font-tech text-crimson-hot">${state.gaze.enrolledProfile ? state.gaze.enrolledProfile.name + ' (Enrolled ' + state.gaze.enrolledProfile.enrolledAt + ')' : 'None Enrolled'}</span></div>
-                    <div class="font-tech text-[10px] text-[#8A8A8E]">Stored strictly in local browser storage</div>
-                  </div>
-                  ${state.gaze.enrolledProfile ? `<button id="btn-wipe-gaze-set" type="button" class="px-2.5 py-1 rounded bg-crimson/20 text-crimson-hot font-tech text-[10px]">WIPE LOCAL BIOMETRICS</button>` : ''}
+                <div class="grid sm:grid-cols-3 gap-2 text-xs">
+                  ${[['Passkeys', ACCT.me ? String(ACCT.me.passkeys.length) : '…'],
+                     ['Face sign-in', ACCT.me ? (ACCT.me.face ? 'On' : (ACCT.me.face_available ? 'Off' : 'Not installed')) : '…'],
+                     ['Recovery codes left', ACCT.me ? String(ACCT.me.recovery_codes_left) : '…']].map(([k, v]) => `
+                    <div class="p-3 rounded-lg bg-white/[0.03] border border-white/[0.07]"><div class="font-tech text-[10px] uppercase tracking-wider text-[#8A8A8E]">${k}</div><div class="text-white font-semibold text-sm">${escapeHtml(v)}</div></div>`).join('')}
                 </div>
+                ${state.gaze.enrolledProfile ? `<button id="btn-wipe-gaze-set" type="button" class="px-2.5 py-1 rounded bg-crimson/20 text-crimson-hot font-tech text-[10px]">DELETE MY FACE TEMPLATE</button>` : ''}
               </div>
             ` : ''}
           </div>
@@ -2156,96 +2124,131 @@
           root.querySelectorAll('[data-lane-pause]').forEach(b => b.addEventListener('click', () => { const l = state.autonomyLanes.find(x => x.id === b.dataset.lanePause); if (l) liveLane(l.id, { paused: !l.paused }); }));
         }
         if (state.settingsTab === 'security') {
-          document.getElementById('btn-open-gaze-set').addEventListener('click', () => { state.authTab = 'gaze'; openAuthModal(); });
+          document.getElementById('btn-open-gaze-set').addEventListener('click', () => { state.authTab = 'passkey'; openAuthModal(); });
           const w = document.getElementById('btn-wipe-gaze-set');
-          if (w) w.addEventListener('click', () => { clearLocalGazeProfile(); renderWorkspace(); });
+          if (w) w.addEventListener('click', () => deleteFaceTemplate().then(renderWorkspace));
         }
       }
 
       // =========================================================================
-      // 8. FUNCTIONAL AUTH MODAL (Real Gaze CV + Passkey + Magic Link)
+      // 8. ACCOUNT & SECURITY MODAL (real passkeys, face sign-in, sessions)
       // =========================================================================
+      /** "Switch user": sign this browser out, then sign in as the other person on the sign-in page. */
       function switchOperator(member) {
-        if (member && member.id !== LIVE.person) {
-          showToast(`You're signed in as ${LIVE.name}. ${member.name} signs in with their own link from the PA.`, 'warn');
-          return;
-        }
-        state.currentUser = { id: member.id, name: member.name, role: member.role, grants: [...member.grants] };
-        document.getElementById('operator-name').textContent = member.name;
-        document.getElementById('operator-role').textContent = member.role.toUpperCase();
-        playChime('confirm');
-        showToast(`Authenticated as ${member.name} (${member.role}).`, 'ok');
+        if (!member || member.id === LIVE.person) { showToast(`You're already signed in as ${LIVE.name}.`, 'info'); return; }
+        confirmDialog(`Sign out and sign in as ${member.name}? They need their own passkey, password or face on this device.`, 'SIGN OUT')
+          .then(() => AOSAuth.api('POST', '/api/v1/auth/logout', {}))
+          .then(() => { location.href = `/login?switch=1&next=/api/v1/ui`; })
+          .catch(e => { if (e.message !== 'cancelled') showToast(e.message, 'error'); });
       }
 
-      function openAuthModal() { document.getElementById('auth-overlay').classList.remove('hidden'); renderAuthBody(); }
-      function closeAuthModal() { stopGazeEngine(); document.getElementById('auth-overlay').classList.add('hidden'); }
+      let faceCamOn = false;
+      function stopGazeEngine() { /* the camera only runs inside the face ceremony and stops itself */ }
+      function openAuthModal() { document.getElementById('auth-overlay').classList.remove('hidden'); loadMe().then(renderAuthBody); renderAuthBody(); }
+      function closeAuthModal() { document.getElementById('auth-overlay').classList.add('hidden'); if (ACCT.notch && !faceCamOn) ACCT.notch.close(); }
+
+      const BTN = 'py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all';
+      const BTN_RED = `${BTN} bg-crimson hover:bg-crimson-bright border-crimson-bright/50 text-white`;
+      const BTN_DIM = `${BTN} bg-white/[0.04] hover:bg-crimson/20 border-white/15 text-white`;
 
       function renderAuthBody() {
-        stopGazeEngine();
         document.querySelectorAll('.auth-tab-btn').forEach(btn => {
           const active = btn.dataset.authTab === state.authTab;
           btn.className = `auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all ${active ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#8A8A8E] hover:text-white'}`;
         });
         const body = document.getElementById('auth-body');
+        const me = ACCT.me;
+        if (!me) { body.innerHTML = `<div class="font-tech text-xs text-[#96969B] py-6 text-center">Loading your account…</div>`; return; }
+        const strongNote = me.session.strong ? '' : `<p class="font-tech text-[10px] text-amber-300">Signed in with ${me.session.method === 'face' ? 'face' : 'the chat link'}: changes here will ask for your passkey or password.</p>`;
 
-        if (state.authTab === 'gaze') {
+        if (state.authTab === 'face') {
           body.innerHTML = `
             <div class="space-y-4">
-              <div class="relative mx-auto w-72 h-52 rounded-xl border border-crimson/50 bg-black overflow-hidden shadow-[0_0_35px_rgba(208,0,24,0.18)]">
-                <video id="gaze-video" class="hidden" autoplay muted playsinline></video>
-                <canvas id="gaze-canvas" width="288" height="208" class="w-full h-full object-cover"></canvas>
-                <div class="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 font-tech text-[10px] text-crimson-hot" id="gaze-sim-readout">${state.gaze.enrolledProfile ? 'READY' : 'NOT ENROLLED'}</div>
-                <div class="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 font-tech text-[10px] text-emerald-400" id="gaze-live-readout">LIVENESS: STANDBY</div>
+              <div class="p-3.5 rounded-lg bg-white/[0.03] border border-white/[0.07] flex items-center justify-between gap-3">
+                <div><div class="text-sm font-semibold text-white">Face sign-in: <span class="${me.face ? 'text-emerald-400' : 'text-[#C4C4C7]'}">${me.face ? 'On' : 'Off'}</span></div>
+                  <div class="font-tech text-[10px] text-[#8A8A8E]">${me.face ? `Set up ${when(me.face.created_at)} · last used ${when(me.face.last_used)}` : (me.face_available ? 'Opt-in. Works only on devices you trust.' : escapeHtml(me.face_note))}</div></div>
+                <div class="w-14 h-14" id="auth-mark"></div>
               </div>
+              <div id="face-cam" class="hidden w-32 h-32 mx-auto rounded-full overflow-hidden border-2 border-crimson-bright/60 shadow-[0_0_40px_rgba(208,0,24,0.35)]"><video id="face-video" class="w-full h-full object-cover -scale-x-100" style="transform:scaleX(-1)" autoplay muted playsinline></video></div>
+              ${me.face_available ? `
+                <p class="text-xs text-[#A9A9AE] p-3 rounded-lg bg-crimson/[0.07] border border-crimson/25 leading-snug">${escapeHtml(me.consent_text)}</p>
+                <label class="flex items-center gap-2 text-sm text-[#C4C4C7]"><input type="checkbox" id="face-consent" class="accent-[#FF1F2D]"> I agree</label>
+                <div class="grid grid-cols-2 gap-2">
+                  <button id="btn-face-enroll" type="button" disabled class="${BTN_RED} disabled:opacity-40">${me.face ? 'SCAN AGAIN' : 'SCAN MY FACE'}</button>
+                  <button id="btn-face-delete" type="button" ${me.face ? '' : 'disabled'} class="${BTN_DIM} disabled:opacity-40">DELETE TEMPLATE</button>
+                </div>` : `<button id="btn-face-delete" type="button" ${me.face ? '' : 'disabled'} class="w-full ${BTN_DIM} disabled:opacity-40">DELETE TEMPLATE</button>`}
+              <p class="font-tech text-[10px] text-[#76767B] leading-relaxed">You'll turn your head left and right. That stops printed photos and pictures on a screen; a video of you could still pass, so face sign-in only works on trusted devices and gives everyday access. Passkeys stay the strong way in.</p>
+              ${strongNote}
+            </div>`;
+          if (window.AOSAuth) new AOSAuth.FaceMark(document.getElementById('auth-mark')).set(me.face ? 'resting' : 'scanning');
+          const consent = document.getElementById('face-consent'), enroll = document.getElementById('btn-face-enroll');
+          if (consent) consent.onchange = () => { enroll.disabled = !consent.checked; };
+          if (enroll) enroll.onclick = async () => {
+            enroll.disabled = true; faceCamOn = true; document.getElementById('face-cam').classList.remove('hidden');
+            const notch = authNotch();
+            try {
+              await withStrong(() => AOSAuth.faceCeremony('enroll', notch, document.getElementById('face-video'), { consent: true }));
+              showToast('Face sign-in is set up and this device is trusted.', 'ok'); playChime('confirm');
+            } catch (e) { if (e.message !== 'Cancelled.') showToast(e.message, 'error'); }
+            finally { faceCamOn = false; setTimeout(() => notch.close(), 2200); await loadMe(); renderAuthBody(); }
+          };
+          const del = document.getElementById('btn-face-delete');
+          if (del) del.onclick = () => deleteFaceTemplate().then(renderAuthBody);
 
-              <div id="gaze-status-readout" class="font-tech text-xs text-center text-[#C4C4C7] min-h-[32px]">Start live camera (or synthetic CV feed) to enroll your local 256-dim face signature and verify liveness.</div>
-
-              <div class="grid grid-cols-2 gap-2">
-                <button id="btn-gaze-cam" type="button" class="py-2 rounded-lg bg-white/[0.06] hover:bg-crimson/20 border border-white/15 font-hud text-[10px] tracking-widest text-white">START CAMERA</button>
-                <button id="btn-gaze-synth" type="button" class="py-2 rounded-lg bg-white/[0.06] hover:bg-crimson/20 border border-white/15 font-hud text-[10px] tracking-widest text-crimson-hot">SYNTHETIC FEED</button>
-                <button id="btn-gaze-enroll" type="button" class="py-2 rounded-lg bg-crimson/20 hover:bg-crimson/35 border border-crimson/50 font-hud text-[10px] tracking-widest text-white">ENROLL LOCAL FACE</button>
-                <button id="btn-gaze-wipe" type="button" class="py-2 rounded-lg bg-white/[0.03] hover:bg-white/[0.09] border border-white/10 font-hud text-[10px] tracking-widest text-[#96969B]">WIPE BIOMETRICS</button>
-              </div>
-
-              <button id="btn-gaze-unlock" type="button" disabled class="w-full py-2.5 rounded-lg bg-white/10 text-[#76767B] font-hud text-xs tracking-[0.2em] cursor-not-allowed">CONFIRM PASSKEY & UNLOCK</button>
-            </div>
-          `;
-          document.getElementById('btn-gaze-cam').addEventListener('click', () => startGazeEngine(false));
-          document.getElementById('btn-gaze-synth').addEventListener('click', () => startGazeEngine(true));
-          document.getElementById('btn-gaze-enroll').addEventListener('click', enrollLocalGazeProfile);
-          document.getElementById('btn-gaze-wipe').addEventListener('click', clearLocalGazeProfile);
-          document.getElementById('btn-gaze-unlock').addEventListener('click', () => {
-            switchOperator(state.teamMembers[0]);
-            closeAuthModal();
-            renderWorkspace();
-          });
         } else if (state.authTab === 'passkey') {
-          const ok = typeof window.PublicKeyCredential !== 'undefined';
+          const ok = AOSAuth.supportsPasskeys();
           body.innerHTML = `
-            <div class="space-y-4 text-center py-3">
-              <div class="w-16 h-16 mx-auto rounded-full bg-crimson/15 border border-crimson-bright/60 flex items-center justify-center"><i data-lucide="fingerprint" class="w-8 h-8 text-crimson-hot"></i></div>
-              <div class="font-hud text-sm text-white">FIDO2 / WEBAUTHN PASSKEY</div>
-              <p class="font-tech text-xs text-[#96969B]">WebAuthn API: <span class="${ok ? 'text-emerald-400' : 'text-amber-300'}">${ok ? 'AVAILABLE' : 'FALLBACK'}</span></p>
-              <button id="btn-run-pk" type="button" class="w-full py-2.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-[0.2em]">AUTHENTICATE PASSKEY</button>
-            </div>
-          `;
-          document.getElementById('btn-run-pk').addEventListener('click', () => { switchOperator(state.teamMembers[0]); closeAuthModal(); renderWorkspace(); });
+            <div class="space-y-4">
+              <div class="space-y-2">${me.passkeys.length ? me.passkeys.map(k => `
+                <div class="p-3 rounded-lg bg-white/[0.03] border border-white/[0.07] flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-3"><i data-lucide="fingerprint" class="w-5 h-5 text-crimson-hot"></i><div><div class="text-sm text-white font-semibold">${escapeHtml(k.nickname)}</div><div class="font-tech text-[10px] text-[#8A8A8E]">added ${when(k.created_at)} · used ${when(k.last_used)}</div></div></div>
+                  <button type="button" data-pk-del="${k.id}" class="px-2.5 py-1 rounded bg-white/[0.05] border border-white/10 font-tech text-[10px] text-[#C4C4C7] hover:text-white">REMOVE</button>
+                </div>`).join('') : `<div class="text-sm text-[#C4C4C7]">No passkeys yet. Add one: phones use Face ID or the fingerprint sensor, computers and iPads Touch ID or Windows Hello.</div>`}</div>
+              <button id="btn-pk-add" type="button" ${ok ? '' : 'disabled'} class="w-full ${BTN_RED} disabled:opacity-40">${ok ? 'ADD A PASSKEY ON THIS DEVICE' : 'THIS BROWSER HAS NO PASSKEYS'}</button>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-trust" type="button" ${me.this_device_trusted ? 'disabled' : ''} class="${BTN_DIM} disabled:opacity-40">${me.this_device_trusted ? 'THIS DEVICE IS TRUSTED' : 'TRUST THIS DEVICE'}</button>
+                <button id="btn-codes" type="button" class="${BTN_DIM}">NEW RECOVERY CODES (${me.recovery_codes_left} LEFT)</button>
+              </div>
+              <form id="pw-form" class="flex gap-2"><input id="pw-new" type="password" minlength="12" autocomplete="new-password" placeholder="${me.account.has_password ? 'New password (12+ characters)' : 'Set a password (12+ characters)'}" class="flex-1 rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-sm text-white outline-none" required><button class="px-4 rounded-lg bg-white/10 border border-white/15 font-hud text-[10px] text-white">${me.account.has_password ? 'CHANGE' : 'SET'}</button></form>
+              <div id="codes-out"></div>
+              ${strongNote}
+            </div>`;
+          document.getElementById('btn-pk-add').onclick = () => withStrong(() => AOSAuth.passkeyAdd()).then(k => { showToast(`Passkey added (${k.nickname}).`, 'ok'); return loadMe(); }).then(renderAuthBody).catch(e => showToast(e.name === 'NotAllowedError' ? 'Passkey cancelled.' : e.message, 'error'));
+          body.querySelectorAll('[data-pk-del]').forEach(b => b.onclick = () => withStrong(() => AOSAuth.api('DELETE', `/api/v1/auth/passkeys/${encodeURIComponent(b.dataset.pkDel)}`)).then(() => { showToast('Passkey removed. Also delete it from the device\'s password manager.', 'warn'); return loadMe(); }).then(renderAuthBody).catch(e => showToast(e.message, 'error')));
+          const tr = document.getElementById('btn-trust');
+          if (tr) tr.onclick = () => withStrong(() => AOSAuth.api('POST', '/api/v1/auth/devices/trust', { label: AOSAuth.deviceName() })).then(() => { showToast('This device is trusted for face sign-in.', 'ok'); return loadMe(); }).then(renderAuthBody).catch(e => showToast(e.message, 'error'));
+          document.getElementById('btn-codes').onclick = () => withStrong(() => AOSAuth.api('POST', '/api/v1/auth/recovery-codes', {})).then(r => {
+            document.getElementById('codes-out').innerHTML = `<div class="p-3 rounded-lg bg-black/60 border border-dashed border-crimson/50"><div class="font-tech text-[10px] uppercase tracking-wider text-[#8A8A8E] mb-2">Save these now. Old codes no longer work.</div><div class="grid grid-cols-2 gap-1 font-tech text-sm text-white">${r.codes.map(c => `<span>${c}</span>`).join('')}</div></div>`;
+            loadMe();
+          }).catch(e => showToast(e.message, 'error'));
+          document.getElementById('pw-form').onsubmit = ev => { ev.preventDefault(); const v = document.getElementById('pw-new').value; withStrong(() => AOSAuth.api('POST', '/api/v1/auth/password/change', { password: v })).then(() => { showToast('Password saved. Your other sessions were signed out.', 'ok'); return loadMe(); }).then(renderAuthBody).catch(e => showToast(e.message, 'error')); };
+
         } else {
           body.innerHTML = `
-            <form id="magic-form" class="space-y-3">
-              <label class="font-tech text-[10px] uppercase text-[#8A8A8E]">Select Operator Account (Role-Based Access Enforcement)</label>
-              <select id="auth-demo-user" class="w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-sm font-tech text-white">
-                ${state.teamMembers.map(m => `<option value="${m.id}" ${m.id === state.currentUser.id ? 'selected' : ''}>${escapeHtml(m.name)} — ${m.role} (${m.grants.length} grants)</option>`).join('')}
-              </select>
-              <input type="text" value="" placeholder="Send &quot;dashboard&quot; to the PA in Telegram for a one-time link" readonly class="w-full rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-xs font-tech text-crimson-hot outline-none" />
-              <button type="submit" class="w-full py-2.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-[0.2em]">VERIFY TOKEN & SIGN IN</button>
-            </form>
-          `;
-          document.getElementById('magic-form').addEventListener('submit', (e) => {
-            e.preventDefault();
-            const m = state.teamMembers.find(x => x.id === document.getElementById('auth-demo-user').value) || state.teamMembers[0];
-            switchOperator(m); closeAuthModal(); renderWorkspace();
-          });
+            <div class="space-y-4">
+              <div class="space-y-2">${me.sessions.map(x => `
+                <div class="p-3 rounded-lg bg-white/[0.03] border ${x.current ? 'border-crimson/45' : 'border-white/[0.07]'} flex items-center justify-between gap-2">
+                  <div><div class="text-sm text-white font-semibold">${escapeHtml((x.agent || 'Browser').replace(/\(.*?\)/g, '').slice(0, 42))} ${x.current ? '<span class="ml-1 font-tech text-[10px] text-crimson-hot">THIS ONE</span>' : ''}</div>
+                    <div class="font-tech text-[10px] text-[#8A8A8E]">${escapeHtml(x.method)} · since ${when(x.created_at)} · seen ${when(x.last_seen)} · ${escapeHtml(x.ip || '')}</div></div>
+                  ${x.current ? '' : `<button type="button" data-sess="${x.id}" class="px-2.5 py-1 rounded bg-white/[0.05] border border-white/10 font-tech text-[10px] text-[#C4C4C7] hover:text-white">END</button>`}
+                </div>`).join('')}</div>
+              ${me.devices.length ? `<div class="space-y-1.5"><div class="font-tech text-[10px] uppercase tracking-wider text-[#8A8A8E]">Trusted devices (face sign-in allowed)</div>${me.devices.map(d => `
+                <div class="flex items-center justify-between text-xs text-[#C4C4C7]"><span>${escapeHtml(d.label || 'Device')} · ${when(d.created_at)}</span><button type="button" data-dev="${d.id}" class="font-tech text-[10px] text-crimson-hot">FORGET</button></div>`).join('')}</div>` : ''}
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-signout-others" type="button" class="${BTN_DIM}">SIGN OUT OTHERS</button>
+                <button id="btn-signout" type="button" class="${BTN_RED}">SIGN OUT</button>
+              </div>
+              <div id="my-audit" class="space-y-1"></div>
+            </div>`;
+          body.querySelectorAll('[data-sess]').forEach(b => b.onclick = () => AOSAuth.api('DELETE', `/api/v1/auth/sessions/${b.dataset.sess}`).then(loadMe).then(renderAuthBody));
+          body.querySelectorAll('[data-dev]').forEach(b => b.onclick = () => AOSAuth.api('DELETE', `/api/v1/auth/devices/${b.dataset.dev}`).then(loadMe).then(renderAuthBody));
+          document.getElementById('btn-signout-others').onclick = () => AOSAuth.api('POST', '/api/v1/auth/sessions/signout-others', {}).then(r => { showToast(`${r.ended} other session(s) signed out.`, 'ok'); return loadMe(); }).then(renderAuthBody);
+          document.getElementById('btn-signout').onclick = () => AOSAuth.api('POST', '/api/v1/auth/logout', {}).then(() => { location.href = '/login'; });
+          AOSAuth.api('GET', '/api/v1/auth/audit?limit=12').then(r => {
+            const el = document.getElementById('my-audit'); if (!el) return;
+            el.innerHTML = `<div class="font-tech text-[10px] uppercase tracking-wider text-[#8A8A8E]">Recent sign-in activity${r.scope === 'everyone' ? ' (everyone)' : ''}</div>` + r.entries.map(e => `
+              <div class="font-tech text-[10px] ${e.result === 'ok' ? 'text-[#A9A9AE]' : 'text-amber-300'}">${when(e.at)} · ${escapeHtml(e.actor)} · ${escapeHtml(e.action)}${e.target !== e.actor ? ' → ' + escapeHtml(e.target) : ''} · ${escapeHtml(e.result)}${e.detail ? ' · ' + escapeHtml(e.detail) : ''}</div>`).join('');
+          }).catch(() => {});
         }
         if (window.lucide) lucide.createIcons();
       }
@@ -2357,6 +2360,7 @@
         const hd = document.getElementById('hud-date');
         if (hd) hd.textContent = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
         liveBoot();
+        loadMe().then(() => { if (['settings', 'command'].includes(state.activeView)) renderWorkspace(); });
         startRailWaveformLoop();
         renderNav(); renderWorkspace();
       }

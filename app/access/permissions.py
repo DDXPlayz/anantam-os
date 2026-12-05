@@ -119,6 +119,21 @@ class AccessControl:
                 n += 1
         return n
 
+    def set_exact(self, person_id: str, permissions: set[str], by: str = "identity") -> None:
+        """Make a person's standing access exactly this set (dashboard accounts, app/identity). The caller has
+        already checked that the change is allowed. Time-limited delegations ("acting founder") are kept."""
+        now = _utc(None)
+        held = set()
+        for g in self.grants:
+            if g.person_id != person_id or not g.active(now) or g.reason == "delegation":
+                continue
+            if g.permission in permissions:
+                held.add(g.permission)
+            else:
+                g.revoked = True
+        for p in sorted((permissions & PERMISSIONS) - held):
+            self.grants.append(Grant(person_id, p, by, reason="dashboard account"))
+
     def can(self, person_id: str, permission: str, at: datetime | None = None) -> bool:
         if permission in NON_EXISTENT_ACTIONS:
             return False
