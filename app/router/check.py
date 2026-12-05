@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 
 PROMPT = {"messages": [{"role": "user", "content": "Reply with the single word OK."}], "max_tokens": 256}
-SKIP_CAPS = {"transcribe", "embed", "detect_faces", "image"}     # routes that only do these are not chat
+SKIP_CAPS = {"transcribe", "embed", "detect_faces", "image", "speak"}     # routes that only do these are not chat
 
 
 def why(route, env: dict[str, str]) -> str:

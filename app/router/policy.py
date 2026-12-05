@@ -65,7 +65,7 @@ TZ_OFFSETS = {"UTC": timedelta(0), "America/Los_Angeles": timedelta(hours=-8),
 
 def estimate_tokens(payload: Any, output: Any) -> int:
     """A rough count (4 characters a token) for budgeting. Audio is metered in seconds, not tokens."""
-    if not isinstance(payload, dict) or "audio" in payload:
+    if not isinstance(payload, dict) or "audio" in payload or "speak" in payload:
         return 0
     sent = sum(len(str(m.get("content", ""))) for m in payload.get("messages", []))
     return (sent + len(str(output or ""))) // 4
@@ -250,6 +250,11 @@ def default_routes(*, allow_confidential_groq: bool = False,
         Route("pc-worker", "worker", "7-9B local model", "local-mid",
               text | {"transcribe", "image"}, {P, INT, C, X}, available=worker_online,
               quality={"draft": 0.65}),
+        # A.R.T.H.U.R.'s spoken voice, on the founder's PC (heavy local AI lives there). Local only, so any data.
+        Route("chatterbox-local", "chatterbox", "chatterbox-turbo (local)", "chatterbox", {"speak"},
+              {P, INT, C, X}, available=False, quality={"speak": 0.9}),
+        Route("kokoro-local", "kokoro", "kokoro-82m (local)", "kokoro", {"speak"},
+              {P, INT, C, X}, available=False, quality={"speak": 0.8}),
         Route("claude-lane", "claude_lane", "claude (founder's Claude Code)", "claude",
               {"reason", "reason-independent", "draft", "judge"}, {P, INT},
               available=claude_lane_active, quality={"reason": 0.95, "judge": 0.95, "draft": 0.9}),
