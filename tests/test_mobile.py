@@ -20,12 +20,23 @@ class TestMobilePage(Base):
         from fastapi.testclient import TestClient
         return TestClient(self.c.app, base_url="https://testserver", follow_redirects=False)
 
-    def test_signed_out_gets_sign_in_page_without_data(self):
+    def test_signed_out_goes_to_the_shared_sign_in(self):
         r = self.anon().get("/api/v1/mobile/")
-        self.assertEqual(r.status_code, 401)
-        self.assertIn("Paste your sign-in link", r.text)
-        self.assertNotIn("/api/v1/live/state", r.text)
-        self.assertIn("frame-ancestors 'none'", r.headers["content-security-policy"])
+        self.assertEqual((r.status_code, r.headers["location"]), (303, "/login?next=/api/v1/mobile/"))
+        self.assertEqual(self.anon().get("/login").status_code, 200)
+
+    def test_account_screens_use_the_shared_auth_api(self):
+        page = self.c.get("/api/v1/mobile/").text
+        self.assertIn('<script src="/login/auth-kit.js"></script>', page)
+        self.assertIn('<script src="/api/v1/mobile/account.js"></script>', page)
+        js = self.c.get("/api/v1/mobile/account.js")
+        self.assertEqual(js.status_code, 200)
+        self.assertIn("javascript", js.headers["content-type"])
+        for url in ("/api/v1/auth/me", "/api/v1/auth/accounts", "/api/v1/auth/logout", "/api/v1/auth/face",
+                    "/api/v1/auth/devices/trust", "faceCeremony", "passkeyAdd", "status !== 428"):
+            self.assertIn(url, js.text)
+        self.assertIsNone(re.search(r"https?://", js.text.split("*/", 1)[1]))
+        self.assertEqual(self.c.get("/login/auth-kit.js").status_code, 200)
 
     def test_short_addresses_redirect(self):
         c = self.anon()
@@ -79,7 +90,7 @@ class TestMobilePage(Base):
             self.assertEqual((r.status_code, r.headers["content-type"]), (200, "image/png"), icon["src"])
             self.assertEqual(r.content[:4], b"\x89PNG")
         self.assertEqual(c.get("/api/v1/mobile/offline.html").status_code, 200)
-        for bad in ("../auth.py", "secrets.png", "arthur-mobile.html"):
+        for bad in ("../auth.py", "secrets.png", "arthur-mobile.html", "mobile-account.js"):
             self.assertEqual(c.get(f"/api/v1/mobile/{bad}").status_code, 404, bad)
 
     def test_service_worker_never_stores_data(self):

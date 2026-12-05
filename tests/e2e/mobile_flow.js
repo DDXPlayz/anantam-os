@@ -96,11 +96,6 @@ function check(ok, what) { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok
   await p.click('#btn-mob-restore'); await p.waitForTimeout(1500);
   check((await state()).kill_switches.length === 0 && await p.isHidden('#mob-alert-strip'), 'restore resumes');
 
-  // Switching person is refused in the page: identity comes from the sign-in only.
-  await p.click('[data-mtab="menu"]'); await p.click('[data-menu-go="team"]'); await p.waitForTimeout(400);
-  const sw = await p.$('[data-swop]');
-  if (sw) { await sw.click(); await p.waitForTimeout(200); check((await toast()).includes('sign in'), 'switch explains own sign-in'); }
-
   // Voice model: shown honestly (not running in the demo) and saved on the server.
   await p.click('[data-mtab="menu"]'); await p.click('[data-menu-go="settings"]'); await p.waitForTimeout(400);
   check((await p.textContent('#mob-tts')).includes('not running'), 'local voices say when they are not running');
@@ -108,6 +103,17 @@ function check(ok, what) { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok
   const prefs = await p.evaluate(() => fetch('/api/v1/live/prefs').then(r => r.json()));
   check(prefs.prefs.ttsEngine === 'kokoro-82m', 'voice choice saved for this person');
   await p.selectOption('#mob-tts', 'chatterbox-turbo'); await p.waitForTimeout(800);
+
+  // Account sheet and team: the shared sign-in API (ADR-0012).
+  await p.click('[data-mtab="menu"]'); await p.click('[data-menu-go="team"]'); await p.waitForTimeout(800);
+  check((await p.textContent('#mob-root')).includes('YOU'), 'team lists the signed-in person');
+  await p.click('[data-mtab="menu"]'); await p.click('#btn-menu-gaze'); await p.waitForTimeout(1000);
+  const acct = await p.textContent('#detail-sheet-panel');
+  check(acct.includes('FACE SIGN-IN') && acct.includes('PASSKEYS') && acct.includes('SIGNED IN ON'), 'Gaze / login opens the real account sheet');
+  await p.click('#acct-out'); await p.waitForTimeout(1200);
+  check(p.url().includes('/login?next='), 'sign out goes to the shared sign-in page: ' + p.url());
+  const back = await (await ctx.request.get(BASE + '/api/v1/live/state')).status();
+  check(back === 401, 'the session really ended');
 
   check(errors.length === 0, 'no page errors ' + JSON.stringify(errors));
   check(outside.length === 0, 'nothing loaded from outside ' + JSON.stringify(outside));

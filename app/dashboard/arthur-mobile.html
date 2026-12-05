@@ -18,6 +18,9 @@
   <link href="/api/v1/ui/vendor/tailwind.mobile.css" rel="stylesheet" />
   <script src="/api/v1/ui/vendor/three.min.js"></script>
   <script src="/api/v1/ui/vendor/lucide.min.js"></script>
+  <!-- Accounts and sign-in (ADR-0012): the shared kit, and the phone's account and team screens in their own file. -->
+  <script src="/login/auth-kit.js"></script>
+  <script src="/api/v1/mobile/account.js"></script>
   <!-- tailwind.config now lives in app/dashboard/vendor/tailwind.mobile.config.js -->
   <style>
     :root {
@@ -290,7 +293,8 @@
       async function livePost(url, body, method = 'POST') {
         const r = await fetch(url, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF': LIVE.csrf }, body: JSON.stringify(body || {}) });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(j.detail || (r.status === 401 ? 'Signed out. Send "dashboard" to Arthur for a new link.' : 'That did not go through.'));
+        if (r.status === 401) location.href = '/login?next=' + encodeURIComponent('/api/v1/mobile/');
+        if (!r.ok) throw new Error(j.detail || 'That did not go through.');
         return j;
       }
       function liveTalk(body) { return livePost('/dashboard/talk', body); }
@@ -403,7 +407,7 @@
       let liveHeld = false;
       function orbBusy() { return state.tab === 'core' && ['SPEAKING', 'LISTENING', 'WAKE_DETECTED'].includes(state.orbState); }
       function applyPicture(j) {
-        if (j.csrf) LIVE.csrf = j.csrf;
+        if (j.csrf) { LIVE.csrf = j.csrf; if (window.AOSAuth) AOSAuth.setCsrf(j.csrf); }
         state.connected = true;
         hydrate(j); renderNav(); updateSheetReply();
         // Don't wipe what someone is typing, an open sheet, or the core's orb while it is talking or listening.
@@ -413,7 +417,7 @@
       async function refreshLive() {
         try {
           const r = await fetch('/api/v1/live/state', { credentials: 'same-origin', cache: 'no-store' });
-          if (r.status === 401) { state.connected = false; applyStatus(); showToast('Signed out. Send "dashboard" to Arthur for a new link.'); return; }
+          if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent('/api/v1/mobile/'); return; }
           if (!r.ok) throw new Error('offline');
           applyPicture(await r.json());
         } catch (_) { state.connected = false; applyStatus(); }
@@ -576,10 +580,14 @@
           const ctx = c.getContext('2d'), w = c.width, h = c.height;
           ctx.clearRect(0, 0, w, h);
           const bars = 36, bw = (w / bars) - 2, t = performance.now() * 0.005;
+          // While the mic is open the bars are its real level; while Arthur talks they move with his voice.
+          const live = meter.analyser && state.voice.armed;
+          if (live) meter.analyser.getByteFrequencyData(meter.data);
           for (let i = 0; i < bars; i++) {
-            const amp = state.orbState === 'SPEAKING' || state.orbState === 'LISTENING'
+            const amp = live ? Math.max(0.06, (meter.data[i] || 0) / 255)
+              : state.orbState === 'SPEAKING'
               ? (0.22 + Math.abs(Math.sin(t * 2.1 + i * 0.45)) * 0.72)
-              : (0.08 + Math.abs(Math.sin(t * 0.8 + i * 0.3)) * 0.12);
+              : 0.06;
             const bh = Math.max(4, amp * (h - 6));
             ctx.fillStyle = amp > 0.5 ? '#FF6B81' : '#E11D38';
             ctx.fillRect(i * (bw + 2) + 1, (h - bh) / 2, bw, bh);
@@ -840,6 +848,25 @@
       }
 
       // ---- the microphone: wake word with the browser's speech recognition, or a recording sent to the server ----
+      // The microphone's level for the sheet's waveform (Web Audio, stays on the phone).
+      const meter = { ctx: null, analyser: null, data: null, stream: null, own: false };
+      async function startMeter(stream) {
+        stopMeter();
+        try {
+          meter.own = !stream;
+          meter.stream = stream || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+          meter.ctx = new (window.AudioContext || window.webkitAudioContext)();
+          meter.analyser = meter.ctx.createAnalyser(); meter.analyser.fftSize = 128;
+          meter.data = new Uint8Array(meter.analyser.frequencyBinCount);
+          meter.ctx.createMediaStreamSource(meter.stream).connect(meter.analyser);
+        } catch (_) { stopMeter(); }
+      }
+      function stopMeter() {
+        if (meter.own && meter.stream) meter.stream.getTracks().forEach(t => t.stop());
+        if (meter.ctx) meter.ctx.close().catch(() => {});
+        meter.ctx = meter.analyser = meter.data = meter.stream = null; meter.own = false;
+      }
+
       let speechRec = null, srBase = 0, srLen = 0, srRestarts = 0, srDropAt = 0, srDropLen = 0, pendingTurn = '', endpointTimer = null;
       let recorder = null, recChunks = [], recStream = null;
       const SR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -927,11 +954,13 @@
         recorder.onstop = sendRecording;
         recorder.start();
         state.voice.recording = true; state.voice.armed = true;
+        startMeter(recStream);
         setOrb('LISTENING', 'RECORDING · TAP AGAIN TO SEND');
         setTimeout(() => { if (recorder && recorder.state === 'recording') recorder.stop(); }, 55000);
       }
       function sendRecording() {
         const blob = new Blob(recChunks, { type: (recorder && recorder.mimeType) || 'audio/webm' });
+        stopMeter();
         if (recStream) recStream.getTracks().forEach(t => t.stop());
         recorder = null; recStream = null; state.voice.recording = false; state.voice.armed = false;
         if (!blob.size) { setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); return; }
@@ -950,6 +979,7 @@
         if (recorder && recorder.state === 'recording') { recorder.onstop = null; recorder.stop(); }
         if (recStream) recStream.getTracks().forEach(t => t.stop());
         recorder = null; recStream = null; state.voice.recording = false;
+        stopMeter();
         setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK');
       }
 
@@ -967,6 +997,7 @@
           state.voice.armed = true;
           if (!startRecognition()) { state.voice.armed = false; startRecording(); return; }
           state.voice.awakeUntil = Date.now() + 10000;
+          if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) startMeter();
           setOrb('LISTENING', 'MIC ARMED · SPEAK NOW (SAY "ARTHUR" ANY TIME LATER)');
           showToast('Voice listener armed.');
         } else startRecording();
@@ -1291,7 +1322,10 @@
         const st = document.getElementById('det-stop'); if (st) st.addEventListener('click', () => { closeDetailSheet(); liveVeto(p.id); });
         const ap = document.getElementById('det-app'); if (ap) ap.addEventListener('click', () => { closeDetailSheet(); liveDecide(p.id, 'approve'); });
       }
-      function closeDetailSheet() { document.getElementById('detail-sheet-root').classList.add('hidden'); if (liveHeld) refreshLive(); }
+      function closeDetailSheet() {
+        if (window.ArthurMobileAccount) ArthurMobileAccount.closeSheet(); else document.getElementById('detail-sheet-root').classList.add('hidden');
+        if (liveHeld) refreshLive();
+      }
 
       // --- 5. MENU SUB-VIEWS (Departments, Operations, Team, Settings) ---
       function renderDepartmentsView(root) {
@@ -1371,22 +1405,10 @@
         const rb = document.getElementById('btn-read-brief'); if (rb) rb.addEventListener('click', () => speakArthur(p.brief.text));
       }
 
+      // Team & RBAC: real accounts, roles, invites and switching person (app/dashboard/mobile-account.js).
       function renderTeamView(root) {
-        root.innerHTML = `
-          <div class="space-y-3">
-            <div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">TEAM & RBAC</div>
-            ${state.team.map(m => `
-              <div class="hud-card rounded-2xl p-4 flex items-center justify-between">
-                <div><div class="text-sm font-bold text-white">${escapeHtml(m.name)}</div><div class="font-tech text-[10px] text-crimson-hot">${m.role} · ${m.grants} grants</div></div>
-                ${m.id === LIVE.picture?.person ? '<span class="px-3 py-1.5 font-tech text-[10px] text-emerald-400">YOU</span>' : `<button type="button" data-swop="${escapeHtml(m.name)}" class="px-3 py-1.5 rounded-lg bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">SWITCH</button>`}
-              </div>
-            `).join('')}
-          </div>
-        `;
-        // Who you are comes from your sign-in, never from the page: switching means their own sign-in link.
-        root.querySelectorAll('[data-swop]').forEach(b => b.addEventListener('click', () => {
-          showToast(`To act as ${b.dataset.swop}, they sign in on their own phone: they send "dashboard" to Arthur.`);
-        }));
+        root.innerHTML = '<div class="space-y-3"><div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">TEAM & RBAC</div><div class="font-tech text-xs text-[#8E95A8]">Loading the team…</div></div>';
+        if (window.ArthurMobileAccount) ArthurMobileAccount.renderTeam(root, LIVE.picture ? LIVE.picture.person : '').then(() => { if (window.lucide) lucide.createIcons(); });
       }
 
       function renderSettingsView(root) {
@@ -1468,7 +1490,7 @@
         }));
         document.getElementById('btn-menu-kill').addEventListener('click', () => { document.getElementById('menu-sheet-root').classList.add('hidden'); toggleKillSwitch(); });
         document.getElementById('btn-mob-restore').addEventListener('click', () => { if (state.killSwitch) toggleKillSwitch(); });
-        document.getElementById('btn-menu-gaze').addEventListener('click', () => { document.getElementById('menu-sheet-root').classList.add('hidden'); showToast('Face sign-in and passkeys arrive with the new sign-in. For now you are signed in with your Arthur link.'); });
+        document.getElementById('btn-menu-gaze').addEventListener('click', () => { document.getElementById('menu-sheet-root').classList.add('hidden'); if (window.ArthurMobileAccount) ArthurMobileAccount.openAccount(); });
         document.getElementById('btn-mob-auth').addEventListener('click', () => go('team'));
         document.getElementById('detail-sheet-backdrop').addEventListener('click', closeDetailSheet);
 
