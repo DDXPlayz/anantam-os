@@ -12,9 +12,14 @@ buttons, open the dashboard. Sample data only; nothing is sent anywhere.
 ## Stage 1: PA on your PC (10 minutes, needs only the bot token)
 
 1. Copy `.env.example` to `.env`. Fill `TELEGRAM_BOT_TOKEN`; keep `TELEGRAM_MODE=polling`.
-2. `.venv\Scripts\python -m app.run`
-3. Message the bot. It replies with your id. Put it in `TEAM_IDS` and `TEAM_ROLES` (e.g.
-   `TEAM_IDS=telegram:123456=dhruva`, `TEAM_ROLES=dhruva=founder`), restart, and send `help`.
+2. `.venv\Scripts\python -m tools.channel_setup telegram`: type your short name, then message the bot
+   within 3 minutes. It writes `TEAM_IDS`, `TEAM_ROLES` and `TELEGRAM_MODE` into `.env` and sends nothing.
+   (By hand instead: run the app, message the bot, and copy the id it replies with into
+   `TEAM_IDS=telegram:123456=dhruva`, `TEAM_ROLES=dhruva=founder`.)
+3. `.venv\Scripts\python -m app.run`, then send `help` to the bot.
+
+`python -m tools.channel_setup check` says at any time which channels are ready (read-only calls, no tokens
+printed).
 
 To use A.R.T.H.U.R. in a team group, add the bot to the group. In BotFather, turn Group Privacy off
 (/setprivacy → Disable), or reply to the bot instead. It answers only messages that start with "Arthur", and
@@ -92,6 +97,8 @@ In WhatsApp Manager create a utility template, e.g. `anantam_updates`: "You have
 Reply to see them." Put its name in `WHATSAPP_NUDGE_TEMPLATE`. WhatsApp only allows free-form messages within
 24 hours of your last message; outside that, the PA sends this template once a day and delivers everything
 queued when you reply. Telegram has no such limit, so the PA prefers it when both are set up.
+Run `python -m tools.channel_setup check` afterwards: it confirms the token and phone number id with Meta
+and names anything still missing.
 
 ## Stage 8 (optional): local AI for children's data
 
