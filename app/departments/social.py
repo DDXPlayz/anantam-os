@@ -141,7 +141,8 @@ class SocialDepartment:
         for c in [self.channel] + self.extra_channels:
             text = parts.get(c, "")
             if text and grounded(text, allowed) and len(text) <= LIMITS.get(c, 3000):
-                drafts[c] = Draft(text, claims, "claude")
+                drafts[c] = Draft(text, claims, "claude" if not getattr(job, "done_by", "").startswith("free:")
+                                  else job.done_by.split(" ")[0].replace("free:", "model:"))
             elif text:
                 self.log.append({"subject": subject, "channel": c, "rejected": "claude",
                                  "reason": "ungrounded number" if not grounded(text, allowed) else "too long"})

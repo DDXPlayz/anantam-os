@@ -39,6 +39,19 @@ class LaneJob:
     claimed_at: datetime | None = None
     result: str | None = None
     id: str = field(default_factory=lambda: secrets.token_hex(6))
+    done_by: str = ""             # "claude", "free:<route>" (lane worker fallback), or "" (MCP bridge / unknown)
+
+
+def lane_author(job: LaneJob) -> str:
+    """Who did a lane job, for drafted_by and fact writers."""
+    return job.done_by.split(" ")[0] if job.done_by.startswith("free:") else "Claude lane"
+
+
+def credit(job: LaneJob) -> str:
+    """A short note for the founder when a free model, not Claude, did a lane job. Empty for Claude."""
+    if job.done_by.startswith("free:"):
+        return f"(Written by a free model, {job.done_by[5:]}: the Claude lane was unavailable. No web research.)"
+    return ""
 
 
 class ClaudeLane:
@@ -61,17 +74,25 @@ class ClaudeLane:
     def queued(self) -> list[LaneJob]:
         return [j for j in self.jobs.values() if j.status is JobStatus.QUEUED]
 
-    def claim_next(self) -> LaneJob | None:
+    def claim_next(self, eligible: Callable[[LaneJob], bool] | None = None) -> LaneJob | None:
+        """The oldest queued job (that `eligible` accepts, if given), marked claimed."""
         if self.paused:
             return None
         now = self.clock()
         for j in self.jobs.values():           # release stale claims
             if j.status is JobStatus.CLAIMED and j.claimed_at and now - j.claimed_at > CLAIM_TIMEOUT:
                 j.status, j.claimed_at = JobStatus.QUEUED, None
-        nxt = min(self.queued(), key=lambda j: j.created_at, default=None)
+        nxt = min((j for j in self.queued() if eligible is None or eligible(j)),
+                  key=lambda j: j.created_at, default=None)
         if nxt is not None:
             nxt.status, nxt.claimed_at = JobStatus.CLAIMED, now
         return nxt
+
+    def release(self, job_id: str) -> None:
+        """Put a claimed job back in the queue (the worker couldn't do it now)."""
+        job = self.jobs.get(job_id)
+        if job is not None and job.status is JobStatus.CLAIMED:
+            job.status, job.claimed_at = JobStatus.QUEUED, None
 
     def complete(self, job_id: str, result: str) -> LaneJob:
         job = self.jobs.get(job_id)

@@ -14,7 +14,7 @@ from app.core.events import Event
 from app.core.facts import Fact, FactStore, Sensitivity, Status
 from app.gate.outbound import OutboundAction
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest
-from app.workflows.lane import ClaudeLane, LaneJob
+from app.workflows.lane import ClaudeLane, LaneJob, credit, lane_author
 
 INSTRUCTIONS = """You are the growth strategist for {org}, a student-led STEM-access nonprofit in Delhi NCR
 (grades 6-10, NGO and government schools). Propose at most 3 campaigns for the next two weeks that grow
@@ -99,8 +99,10 @@ class Strategist:
             if p.kind == "pipeline" and self.on_pipeline is not None:
                 self.on_pipeline(p)               # becomes a new-pipeline proposal for the founder
                 continue
-            outcome = self.desk.submit(OutboundAction("campaign", "strategy", tier=3), p.card(),
-                                       "ai:strategist (Claude lane)")
+            note = credit(job)
+            outcome = self.desk.submit(OutboundAction("campaign", "strategy", tier=3),
+                                       p.card() + (f"\n\n{note}" if note else ""),
+                                       f"ai:strategist ({lane_author(job)})")
             if outcome.request is not None:
                 self.proposals[outcome.request.id] = p
                 self.notify(outcome.request, outcome.notify)

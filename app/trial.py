@@ -1,7 +1,8 @@
 r"""Trial run: the real system doing a day of real work, with nothing leaving your PC.
 
     .venv\Scripts\python -m app.trial                 free AI keys from .env + your Claude Code for the Claude lane
-    .venv\Scripts\python -m app.trial --no-claude     free models only; Claude lane jobs are listed, not done
+    .venv\Scripts\python -m app.trial --no-claude     free models only: they do the lane jobs that need no web
+                                                      research (labelled); research jobs are listed, not done
     .venv\Scripts\python -m app.trial --lane-jobs 4   at most 4 Claude lane jobs (they use your Claude limits)
 
 Unlike the demo, nothing here is canned. The real organisation is built with the real router (Groq, Gemini,
@@ -42,7 +43,6 @@ TRIAL_ENV = {
 NEVER = ("TELEGRAM_BOT_TOKEN", "WHATSAPP_TOKEN", "IG_ACCESS_TOKEN", "FB_PAGE_TOKEN", "YOUTUBE_REFRESH_TOKEN",
          "BUFFER_API_KEY", "OUTREACH_MAILBOXES", "FOUNDER_EMAIL", "PUBLIC_BASE_URL", "LANE_TOKEN")
 
-SKIP_KINDS = ("developer.build",)      # building code is for a development session, never a trial
 
 
 def trial_environment(base: dict[str, str], db_path: str) -> dict[str, str]:
@@ -159,6 +159,8 @@ class Trial:
         MemorySMTP.sent, MemoryIMAP.inbox = [], []
         self.state = AppState(Secrets(), self.org.dispatcher, outbox=self.org.outbox, org=self.org)
         self.lane_runner, self.lane_budget = lane_runner, lane_jobs
+        from app.workflows.lane_worker import LaneWorker
+        self.worker = LaneWorker(self.org.lane, router, lane_runner, mode="auto" if lane_runner else "free")
         self.steps: list[dict] = []
         self.lane_done: list[dict] = []
         self.mid = 0
@@ -181,29 +183,22 @@ class Trial:
         self.org.deliver()
 
     def run_lane(self) -> int:
+        """Lane jobs the way the server's lane worker does them: Claude first; without Claude (or at its
+        limit) a free model does the jobs that need no web research, labelled as such."""
         done = 0
-        while self.lane_runner is not None and self.lane_budget > 0:
-            job = self.org.lane.claim_next()
+        while self.lane_budget > 0:
+            job = self.worker.claim()
             if job is None:
                 break
-            if job.kind.startswith(SKIP_KINDS):
-                self.lane_done.append({"kind": job.kind, "seconds": 0, "result": "(skipped in a trial)"})
-                job.status = type(job.status).DONE
-                continue
             self.lane_budget -= 1
             t0 = time.monotonic()
-            try:
-                result = self.lane_runner(job)
-                self.org.lane.complete(job.id, result)
-                self.lane_done.append({"kind": job.kind, "seconds": round(time.monotonic() - t0),
-                                       "result": result})
-            except Exception as exc:  # one failed job must not end the trial
-                job.status, job.claimed_at = type(job.status).QUEUED, None
-                self.lane_done.append({"kind": job.kind, "seconds": round(time.monotonic() - t0),
-                                       "error": f"{type(exc).__name__}: {exc}"})
-                break
+            text, by = self.worker.work(job)
+            ok = self.worker.finish(job, text, by, time.monotonic() - t0)
+            entry = {"kind": job.kind, "seconds": round(time.monotonic() - t0), "by": by if ok else None}
+            entry.update({"result": text} if ok else {"error": by})
+            self.lane_done.append(entry)
             self.org.deliver()
-            done += 1
+            done += ok
         return done
 
     def approve_all(self, who: str = FOUNDER) -> list[str]:
@@ -263,7 +258,8 @@ class Trial:
             self.job(name, now) for name in ("growth_daily", "lead_scout", "opportunity_scout")])
         s("Weekly strategy, critic, content plan, trends", lambda: [
             self.job(name, now) for name in ("strategy_weekly", "critic_monthly", "content_plan", "trend_scout")])
-        s(f"Claude lane (your Claude Code, up to {self.lane_budget} jobs)", lambda: f"{self.run_lane()} jobs done")
+        s(f"Claude lane (Claude, or a free model where allowed; up to {self.lane_budget} jobs)",
+          lambda: f"{self.run_lane()} jobs done")
         s("Founder approves everything waiting", self.approve_all)
         s("Claude lane, second pass", lambda: f"{self.run_lane()} jobs done")
         s("Founder approves the rest", self.approve_all)
@@ -273,6 +269,9 @@ class Trial:
         s("Replies arrive and are sorted", self.replies)
         s("Founder gives availability; the lead picks a time", self.schedule_call)
         s("Weekly founder report", lambda: self.org.founder_report(now + timedelta(minutes=5)))
+        s("Evening PR story, grid profile, and the lane status", lambda: [
+            self.job("pr_story", now), self.job("grid_refresh", now), f"{self.run_lane()} jobs done",
+            *self.approve_all(), self.say("pr status"), self.say("lane status")])
 
     def replies(self) -> list[str]:
         to = [str(m["To"]) for m in MemorySMTP.sent]
@@ -303,6 +302,118 @@ class Trial:
         self.org.deliver()
         return out + [f"{lead.org}: stage {lead.stage.value}, meeting at {lead.meeting_at}", self.say("calls")]
 
+    # what each department really did
+    def department_checks(self) -> list[tuple[str, str, str]]:
+        """One line per department: WORKS (real AI output), TEMPLATE (fallback text only), WAITING (its job is
+        queued for Claude), or NOTHING. Built from what the organisation holds, not from what the trial expects."""
+        org = self.org
+        drafts = list(org.desk.requests.values())
+        done = [j for j in org.lane.jobs.values() if j.status.value == "done" and j.result]
+        queued = org.lane.queued()
+        calls = org.router.log
+
+        def lane_part(*kinds: str) -> tuple[str | None, str]:
+            mine = [j for j in done if j.kind.startswith(kinds)]
+            if mine:
+                return "DONE", f"{len(mine)} lane job(s) by {', '.join(sorted({j.done_by or 'claude' for j in mine}))}"
+            if any(j.kind.startswith(kinds) for j in queued):
+                return "WAITING", "its job is queued for Claude: " + ", ".join(
+                    sorted({j.kind for j in queued if j.kind.startswith(kinds)}))
+            return None, "no lane job"
+
+        def judged(kinds: tuple[str, ...], produced: int, what: str) -> tuple[str, str]:
+            """WORKS only when the department turned the answer into something real."""
+            st, detail = lane_part(*kinds)
+            status = ("WORKS" if produced else "UNUSABLE ANSWER" if st == "DONE" else st or "NOTHING")
+            return status, f"{produced} {what}; {detail}"
+
+        def by_prefix(prefix: str) -> list[str]:
+            return [r.drafted_by for r in drafts if r.drafted_by.startswith(prefix)]
+
+        def check(name: str, fn) -> tuple[str, str, str]:
+            try:
+                status, detail = fn()
+            except Exception as exc:  # a check must never break the report
+                status, detail = "ERROR", f"{type(exc).__name__}: {exc}"
+            return name, status, detail
+
+        def pa():
+            used = sorted({c["route"] for c in calls if c["capability"] in ("converse", "reason", "research")})
+            return ("WORKS", f"answered with {', '.join(used)}") if used else ("TEMPLATE", "rules only, no model")
+
+        def social():
+            d = [x for x in by_prefix("ai:social (")]
+            real = [x for x in d if "template" not in x]
+            if real:
+                return "WORKS", f"{len(d)} post draft(s): " + ", ".join(sorted(set(real)))
+            return ("TEMPLATE", f"{len(d)} template draft(s)") if d else ("NOTHING", "no post drafts")
+
+        def planner():
+            st, detail = judged(("social.plan",), len(by_prefix("ai:social planner")), "planned post card(s)")
+            why = sorted({r.split(": ", 1)[-1] for r in org.planner.rejected})
+            if st == "UNUSABLE ANSWER" and why:
+                st = "BLOCKED"
+            return st, detail + (f"; skipped: {', '.join(why)}" if why else "")
+
+        def pr():
+            stories = getattr(org, "pr", None)
+            real = [x for x in (stories.stories.values() if stories else []) if x.status in ("pending", "approved")]
+            st, detail = judged(("pr.story",), len(real), "story card(s)")
+            return st, detail + (f"; {stories.errors[-1]}" if stories and stories.errors and not real else "")
+
+        def outreach():
+            written = [c for c in org.outreach.campaigns.values() if c.subject]
+            st, detail = judged(("outreach.campaign",), len(written), "campaign(s) written")
+            return st, detail + f"; {len(MemorySMTP.sent)} email(s) captured"
+
+        def inbox():
+            n = sum(1 for c in calls if c["capability"] == "classify")
+            counts = org.outreach.pipeline_counts()
+            return ("WORKS" if n else "TEMPLATE"), f"{n} email(s) sorted by a model; funnel {counts}"
+
+        def growth():
+            return judged(("growth.review",), len(getattr(org, "mandates", {})), "mandate(s) proposed")
+
+        def leads():
+            found = sum(1 for ld in org.outreach.leads.values() if str(getattr(ld, "source", "")).startswith("http"))
+            return judged(("growth.leads",), found, "researched lead(s) with a source page")
+
+        def opportunities():
+            packs = sum(1 for o in org.opportunities.items.values() if o.status.value not in ("found", "suggested"))
+            st, detail = judged(("opportunity",), len(org.opportunities.items), "opportunit(ies) found")
+            return st, detail + f"; {packs} past the suggestion stage"
+
+        def notes():
+            n = sum(1 for c in calls if c["capability"] == "summarise")
+            items = len(getattr(org, "backlog", {}))
+            return ("WORKS" if n else "TEMPLATE"), f"{items} backlog item(s) routed; {n} model summary call(s)"
+
+        def media():
+            assets = list(org.media.assets.values())
+            return ("WORKS" if assets else "NOTHING"), (f"{len(assets)} photo/video asset(s) made face-safe; "
+                                                       f"{len(getattr(org, 'reel_queue', []))} reel(s) queued")
+
+        def analyst():
+            report = getattr(org, "latest_social_report", None)
+            if report:
+                return "WORKS", "weekly social report written"
+            grid = getattr(org, "grid", None)
+            return ("WORKS" if grid is not None and grid.looks else "NOTHING"), (
+                "grid profile from approved photos" if grid is not None and grid.looks
+                else "no Instagram account or approved photos to read yet")
+
+        return [check("PA (A.R.T.H.U.R.)", pa), check("Social media", social), check("Content planner", planner),
+                check("Trends", lambda: judged(("social.trends",), len(org.trends.items), "trend(s)")),
+                check("PR and publicity", pr), check("Outreach (campaigns)", outreach), check("Inbox sorting", inbox),
+                check("Growth engine", growth), check("Lead research", leads),
+                check("Opportunities", opportunities),
+                check("Strategist", lambda: judged(("strategy",), len(by_prefix("ai:strategist"))
+                                                   + len(getattr(org.developer, "cards", {})), "proposal(s)")),
+                check("Critic", lambda: judged(("critic",), int(org.facts.current("org:anantam", "critique")
+                                                                is not None), "critique recorded")),
+                check("Meeting notes", notes), check("Media", media), check("Analyst", analyst),
+                ("Developer", "BY DESIGN", "builds code in a development session (your Claude Code), never here")]
+
     # the report
     def report(self) -> str:
         org = self.org
@@ -314,7 +425,11 @@ class Trial:
                  f"- AI calls with no model available: {len(org.router.queue)}",
                  f"- Claude lane jobs done: {sum(1 for j in self.lane_done if 'error' not in j)}, "
                  f"still waiting: {len(org.lane.queued())}",
-                 f"- Emails captured (not sent): {len(MemorySMTP.sent)}", ""]
+                 f"- Emails captured (not sent): {len(MemorySMTP.sent)}", "",
+                 "## Departments", "", "| Department | Result | What it did |", "| --- | --- | --- |"]
+        for name, status, detail in self.department_checks():
+            lines.append(f"| {name} | {status} | {detail.replace('|', '/')} |")
+        lines.append("")
         for st in self.steps:
             lines += [f"## {st['title']}", "", f"{st['seconds']}s · AI: " +
                       (", ".join(f"{k} x{v}" for k, v in Counter(f"{c['capability']} on {c['route']}"
@@ -334,7 +449,7 @@ class Trial:
             lines.append("")
         lines += ["## Claude lane jobs", ""]
         for j in self.lane_done:
-            lines += [f"### {j['kind']} ({j['seconds']}s)", ""]
+            lines += [f"### {j['kind']} ({j['seconds']}s, {j.get('by') or 'not done'})", ""]
             lines += ([f"**Failed:** {j['error']}"] if "error" in j else ["```", j["result"][:4000], "```"]) + [""]
         for j in org.lane.queued():
             lines.append(f"- waiting: {j.kind}")
@@ -396,6 +511,9 @@ def main(argv: list[str] | None = None) -> int:
     path = os.path.join(out, "report.md")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(trial.report())
+    print("\nDepartments:")
+    for name, status, detail in trial.department_checks():
+        print(f"  {status:9} {name}: {detail[:110]}")
     print(f"Report: {path}")
     return 1 if any(st["error"] for st in trial.steps) else 0
 

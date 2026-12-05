@@ -171,8 +171,8 @@ class Publisher:
 
     def on_approved(self, e: Event) -> None:
         r = self.desk.requests.get(e.payload.get("request"))
-        if r is None or r.action.kind != "post" or r.id in self.published:
-            return
+        if r is None or r.action.kind != "post" or r.id in self.published or r.action.channel == "blog":
+            return                                    # blog stories are published by PR (app/departments/pr.py)
         if self.hold_until is not None:
             until = self.hold_until(r.id)
             if until is not None and until > datetime.now(timezone.utc):

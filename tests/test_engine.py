@@ -46,8 +46,8 @@ class Base(unittest.TestCase):
         return org
 
     def lane(self, kind, answer):
-        job = self.org.lane.claim_next()
-        self.assertEqual(job.kind, kind)
+        job = self.org.lane.claim_next(lambda j: j.kind == kind)   # lead research may be queued alongside
+        self.assertIsNotNone(job, kind)
         self.org.lane.complete(job.id, answer)
         self.org.deliver()
         return job
@@ -75,6 +75,8 @@ class TestEngine(Base):
         self.assertIn("can't approve", self.tap(f"approve:{spons.request_id}", chat="200"))
         self.approve(spons.request_id)
         self.assertEqual(spons.status, "active")
+        self.assertTrue(any(j.kind == "growth.leads" and spons.id in j.context for j in self.org.lane.queued()),
+                        "lead research starts as soon as the mandate is approved")
         job = self.lane("outreach.campaign", CAMPAIGN)
         self.assertIn("pitch the mission only", job.context)
         self.assertIn("Do NOT describe specific programme content", job.context)

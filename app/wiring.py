@@ -45,7 +45,7 @@ def lane_job_from(d: dict) -> LaneJob:
     return LaneJob(kind=d["kind"], instructions=d["instructions"], context=d["context"],
                    sensitivity=Sensitivity(d["sensitivity"]), created_at=d["created_at"],
                    status=JobStatus(d["status"]), claimed_at=d.get("claimed_at"), result=d.get("result"),
-                   id=d["id"])
+                   id=d["id"], done_by=d.get("done_by", ""))
 
 
 def approval_from(d: dict) -> ApprovalRequest:
@@ -323,6 +323,16 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     org.scheduler.add(Job("reminders", time(18, 43), org.send_reminders))
     from app.wiring_growth import attach_growth
     attach_growth(org, env)
+    from app.wiring_pr import attach_pr
+    attach_pr(org)
+    from app.workflows.lane_worker import build_worker
+    org.lane_worker = build_worker(org, env)
+
+    def lane_status(person: str, msg, text: str) -> str | None:
+        if text.lower().strip(" ?/.") in ("lane", "lane status", "claude lane", "claude lane status"):
+            return org.lane_worker.summary()
+        return None
+    dispatcher.handlers.append(lane_status)
     from app.wiring_away import attach_away
     attach_away(org)                   # last: it holds what reaches an away founder, after everything is wired
     if journal is not None:
