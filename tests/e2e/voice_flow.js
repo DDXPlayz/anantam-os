@@ -58,7 +58,7 @@ function fakes() {
   check('falls back to wake-word standby', (await orb()) === 'IDLE', await orb());
   const before = (await userTurns()).length;
   await hear('my mother called about another meeting'); await p.waitForTimeout(1800);
-  check('room talk without the name is ignored', (await userTurns()).length === before);
+  check('room talk without the name is ignored', (await userTurns()).length === before, JSON.stringify((await userTurns()).slice(before)) + ' orb=' + await orb());
 
   // 3. "Arthur, good morning": wakes, sends, answers.
   await p.waitForTimeout(3200);
