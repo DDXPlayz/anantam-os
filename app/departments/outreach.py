@@ -87,6 +87,8 @@ class Lead:
     owner: str | None = None
     reply_kind: str = ""              # how their latest reply was sorted: one of REPLY_KINDS
     promising: bool = False           # they want a call or are clearly interested
+    proposed_slots: list[str] = field(default_factory=list)   # call times we offered (ISO), awaiting their pick
+    meeting_at: str | None = None     # the call they agreed to (ISO)
     id: str = field(default_factory=lambda: secrets.token_hex(4))
 
     @property
@@ -174,6 +176,8 @@ class Outreach:
         self.review_batches = False            # D4: the founder reviews each day's emails as one batch
         self.cleared: set[str] = set()          # review keys the founder approved in a batch
         self.department_of: Callable[[Lead], str | None] = lambda lead: AUDIENCE_DEPARTMENT.get(lead.kind)
+        # Called for each reply from a lead before it is sorted; one that returns True has dealt with it.
+        self.reply_hooks: list[Callable[[Lead, InboundEmail], bool]] = []
         lane.on_result("outreach.campaign", self.on_campaign_written)
 
     # -- leads ----------------------------------------------------------------
@@ -284,6 +288,24 @@ class Outreach:
                              "mailbox": getattr(self.smtp, "last_used", None)})
         return True
 
+    def send_reply(self, lead: Lead, subject: str, body: str, today: date, approver: str, kind: str = "reply_sent",
+                   in_reply_to: str | None = None) -> bool:
+        """One email a person approved (not part of a campaign): the gate checks that person's approval."""
+        action = OutboundAction("email", "email", tier=2, recipient=lead.email, approver=approver)
+        if not self.gate.check(action, today).allowed:
+            return False
+        first = next((t for t in lead.touches if t["kind"] == "email"), None)
+        try:
+            mid = self.smtp.send(OutboundEmail(lead.email, subject, body, in_reply_to=in_reply_to),
+                                 prefer=first.get("mailbox") if first else None, department=self.department_of(lead))
+        except EmailError as exc:
+            self.errors.append(str(exc))
+            return False
+        self.gate.record_sent(action, today)
+        lead.touches.append({"on": today.isoformat(), "kind": kind, "note": body[:500], "message_id": mid,
+                             "mailbox": getattr(self.smtp, "last_used", None)})
+        return True
+
     @staticmethod
     def review_key(lead: Lead, kind: str) -> str:
         return f"{lead.id}:{kind}:{lead.follow_ups if kind == 'follow_up' else 0}"
@@ -371,8 +393,12 @@ class Outreach:
             counts["lead_replies"] += 1
             lead.touches.append({"on": now.date().isoformat(), "kind": "reply", "note": m.body[:500],
                                  "message_id": m.message_id})
+            if any(hook(lead, m) for hook in self.reply_hooks):     # e.g. they picked one of the call times
+                counts["handled"] = counts.get("handled", 0) + 1
+                continue
             if OPT_OUT.search(m.body) or OPT_OUT.search(m.subject):
                 lead.stage, lead.reply_kind, lead.promising = Stage.OPTED_OUT, "declined", False
+                lead.touches[-1]["sorted"] = "declined"
                 self.gate.do_not_contact.add(lead.email)
                 counts["opted_out"] += 1
                 continue
