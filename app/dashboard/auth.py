@@ -13,6 +13,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from collections.abc import Callable
+from typing import Any
 
 LINK_TTL = timedelta(minutes=10)
 SESSION_TTL = timedelta(hours=12)
@@ -28,6 +29,9 @@ class DashboardAuth:
     secret: str | None
     clock: Callable[[], datetime] = _now
     _links: dict[str, tuple[str, datetime]] = field(default_factory=dict)
+    # app.identity.service.Identity once the app is built: sessions then live server-side (revocable,
+    # listed, audited) and the cookie carries only a signed random session id ("v2|<sid>|<sig>").
+    identity: Any = None
 
     @property
     def enabled(self) -> bool:
@@ -50,14 +54,30 @@ class DashboardAuth:
     def _sign(self, msg: str) -> str:
         return hmac.new((self.secret or "").encode(), msg.encode(), hashlib.sha256).hexdigest()
 
-    def make_session(self, person: str) -> str:
+    def make_session(self, person: str, method: str = "link", ip: str = "", agent: str = "") -> str:
+        if self.identity is not None:
+            self.identity.ensure_account(person)
+            return self.cookie_for(self.identity.new_session(person, method, ip=ip, agent=agent))
         exp = int((self.clock() + SESSION_TTL).timestamp())
         msg = f"{person}|{exp}"
         return f"{msg}|{self._sign(msg)}"
 
+    def cookie_for(self, sid: str) -> str:
+        return f"v2|{sid}|{self._sign('v2|' + sid)}"
+
+    def sid_from(self, cookie: str | None) -> str | None:
+        if not self.enabled or not cookie or not cookie.startswith("v2|") or cookie.count("|") != 2:
+            return None
+        _, sid, sig = cookie.split("|")
+        return sid if hmac.compare_digest(sig, self._sign("v2|" + sid)) else None
+
     def person_from_session(self, cookie: str | None) -> str | None:
         if not self.enabled or not cookie or cookie.count("|") != 2:
             return None
+        if self.identity is not None or cookie.startswith("v2|"):
+            sid = self.sid_from(cookie)
+            s = self.identity.session(sid) if sid and self.identity is not None else None
+            return s["account_id"] if s else None
         person, exp, sig = cookie.split("|")
         if not hmac.compare_digest(sig, self._sign(f"{person}|{exp}")):
             return None

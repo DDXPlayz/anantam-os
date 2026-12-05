@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#000000">
+  <title>A.R.T.H.U.R. · Sign in</title>
+  <link rel="stylesheet" href="/login/vendor/fonts.css">
+  <style>
+    :root { --red: #D00018; --red-bright: #FF1F2D; --red-hot: #FF4A4F; --grey: #96969B; --dim: #76767B; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: #000; color: #F2F2F2;
+      font-family: 'Rajdhani', -apple-system, BlinkMacSystemFont, sans-serif; -webkit-font-smoothing: antialiased; }
+    body { min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+      padding: 96px 16px 32px; padding-top: max(96px, env(safe-area-inset-top));
+      background-image: radial-gradient(ellipse 62% 52% at 50% 42%, rgba(208,0,24,.14) 0%, rgba(74,0,6,.05) 45%, transparent 74%),
+        linear-gradient(rgba(255,31,45,.028) 1px, transparent 1px), linear-gradient(90deg, rgba(255,31,45,.028) 1px, transparent 1px);
+      background-size: 100% 100%, 40px 40px, 40px 40px; }
+    .hud { font-family: 'Orbitron', sans-serif; }
+    .tech { font-family: 'Share Tech Mono', monospace; }
+    .card { position: relative; width: 100%; max-width: 420px; padding: 26px 24px 22px;
+      background: linear-gradient(180deg, rgba(12,12,12,.94), rgba(5,5,5,.96)); border: 1px solid rgba(255,31,45,.16);
+      box-shadow: 0 18px 50px -20px rgba(0,0,0,.9), 0 0 110px rgba(208,0,24,.16), inset 0 1px 0 rgba(255,255,255,.05);
+      border-radius: 18px; }
+    .card::before, .card::after { content: ''; position: absolute; width: 12px; height: 12px; pointer-events: none; }
+    .card::before { top: -1px; left: -1px; border-top: 2px solid rgba(255,31,45,.9); border-left: 2px solid rgba(255,31,45,.9); border-top-left-radius: 8px; }
+    .card::after { bottom: -1px; right: -1px; border-bottom: 2px solid rgba(255,31,45,.9); border-right: 2px solid rgba(255,31,45,.9); border-bottom-right-radius: 8px; }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .brand-mark { width: 40px; height: 40px; }
+    .brand h1 { margin: 0; font-size: 14px; letter-spacing: .24em; font-weight: 700; }
+    .brand p { margin: 2px 0 0; font-size: 10px; letter-spacing: .22em; color: var(--red-hot); text-transform: uppercase; }
+    .who { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+    .muted { color: var(--grey); font-size: 14px; line-height: 1.35; margin: 0 0 14px; }
+    .btn { width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px 14px;
+      border-radius: 12px; border: 1px solid rgba(255,31,45,.5); background: var(--red); color: #fff; cursor: pointer;
+      font-family: 'Orbitron', sans-serif; font-size: 11px; letter-spacing: .2em; text-transform: uppercase;
+      transition: background .15s, border-color .15s, transform .08s; }
+    .btn:hover { background: var(--red-bright); } .btn:active { transform: scale(.99); }
+    .btn:disabled { opacity: .5; cursor: wait; }
+    .btn.ghost { background: rgba(255,255,255,.03); border-color: rgba(255,255,255,.1); color: #E4E4E7; }
+    .btn.ghost:hover { background: rgba(208,0,24,.14); border-color: rgba(255,31,45,.45); }
+    .btn svg { width: 18px; height: 18px; flex: none; }
+    .stack { display: grid; gap: 10px; }
+    .or { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; color: var(--dim); font-size: 10px; letter-spacing: .24em; }
+    .or::before, .or::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,.08); }
+    label.f { display: block; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: #8A8A8E; margin: 0 0 5px; font-family: 'Share Tech Mono', monospace; }
+    input[type=text], input[type=password], input[type=email] { width: 100%; padding: 11px 12px; border-radius: 10px;
+      background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.1); color: #fff; font: 500 16px 'Rajdhani', sans-serif; outline: none; }
+    input:focus { border-color: rgba(255,31,45,.7); box-shadow: 0 0 0 3px rgba(208,0,24,.18); }
+    .check { display: flex; gap: 9px; align-items: flex-start; font-size: 14px; color: #C4C4C7; line-height: 1.3; cursor: pointer; }
+    .check input { margin-top: 3px; accent-color: var(--red-bright); }
+    .links { display: flex; justify-content: space-between; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+    .link { background: none; border: 0; padding: 0; color: var(--red-hot); font: 600 13px 'Rajdhani', sans-serif; cursor: pointer; }
+    .link:hover { text-decoration: underline; }
+    .msg { min-height: 20px; margin: 12px 0 0; font-size: 14px; color: var(--red-hot); }
+    .msg.ok { color: #9BE7B4; }
+    .codes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 12px; border-radius: 12px;
+      background: rgba(0,0,0,.6); border: 1px dashed rgba(255,31,45,.4); font-family: 'Share Tech Mono', monospace; font-size: 15px; letter-spacing: .08em; }
+    .cam { display: none; width: 132px; height: 132px; margin: 4px auto 14px; border-radius: 50%; overflow: hidden;
+      border: 2px solid rgba(255,31,45,.55); box-shadow: 0 0 40px rgba(208,0,24,.35); }
+    .cam.on { display: block; }
+    .cam video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    .consent { font-size: 13px; color: #A9A9AE; background: rgba(208,0,24,.07); border: 1px solid rgba(255,31,45,.22);
+      border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; line-height: 1.35; }
+    .foot { margin-top: 16px; font-size: 11px; color: var(--dim); text-align: center; letter-spacing: .04em; }
+    .card { transition: margin-top .52s cubic-bezier(.34,1.42,.5,1); }
+    body:has(.aos-notch.open) .card { margin-top: 130px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="card" aria-labelledby="title">
+    <div class="brand">
+      <div class="brand-mark" id="brand-mark"></div>
+      <div><h1 class="hud" id="title">A.R.T.H.U.R.</h1><p class="tech" id="subtitle">Operator sign-in</p></div>
+    </div>
+
+    <div class="cam" id="cam"><video id="video" autoplay muted playsinline></video></div>
+
+    <!-- 1. sign in -->
+    <section id="v-signin" hidden>
+      <p class="who" id="device-who" hidden></p>
+      <div class="stack">
+        <button class="btn" id="b-face" type="button" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 9v1.5M15 9v1.5M12 9v4h-1M9.5 16a3.5 3.5 0 0 0 5 0"/></svg>
+          Sign in with your face</button>
+        <button class="btn" id="b-passkey" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 11a3 3 0 0 0-3 3v2M7.5 7.5A6 6 0 0 1 18 12v1.5M6 12v3a6 6 0 0 0 1 3.3M12 14v3.5a4 4 0 0 0 1 2.5M15 15v1a7 7 0 0 0 .6 3"/></svg>
+          Sign in with a passkey</button>
+      </div>
+      <p class="muted" style="margin:8px 0 0;font-size:13px">Face ID or fingerprint on phones, Touch ID or Windows Hello on computers and iPads.</p>
+      <div class="or tech">OR PASSWORD</div>
+      <form id="f-password" class="stack" autocomplete="on">
+        <div><label class="f" for="i-account">Account</label><input id="i-account" type="text" name="username" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" required></div>
+        <div><label class="f" for="i-password">Password</label><input id="i-password" type="password" name="password" autocomplete="current-password" required></div>
+        <label class="check"><input type="checkbox" id="i-trust"> Trust this device (lets you use face sign-in here)</label>
+        <button class="btn ghost" type="submit">Sign in</button>
+      </form>
+      <div class="links"><button class="link" type="button" id="l-recover">Use a recovery code</button>
+        <button class="link" type="button" id="l-chat">Get a link in chat</button></div>
+    </section>
+
+    <!-- 2. recovery -->
+    <section id="v-recover" hidden>
+      <p class="muted">Lost your phone or password? A recovery code from when you set up your account signs you in and sets a new password. All your other sessions end.</p>
+      <form id="f-recover" class="stack">
+        <div><label class="f" for="r-account">Account</label><input id="r-account" type="text" autocomplete="username" autocapitalize="none" required></div>
+        <div><label class="f" for="r-code">Recovery code</label><input id="r-code" type="text" placeholder="ABCDE-12345" autocomplete="one-time-code" autocapitalize="characters" required></div>
+        <div><label class="f" for="r-password">New password (12+ characters)</label><input id="r-password" type="password" autocomplete="new-password" minlength="12" required></div>
+        <button class="btn" type="submit">Recover my account</button>
+      </form>
+      <div class="links"><button class="link back" type="button">Back to sign in</button></div>
+    </section>
+
+    <!-- 3. chat link -->
+    <section id="v-chat" hidden>
+      <p class="muted">Send <b>dashboard</b> to A.R.T.H.U.R. on Telegram or WhatsApp from your team account. You'll get a one-time link that works for 10 minutes.</p>
+      <div class="links"><button class="link back" type="button">Back to sign in</button></div>
+    </section>
+
+    <!-- 4. invite / reset link -->
+    <section id="v-invite" hidden>
+      <p class="who" id="inv-who"></p>
+      <p class="muted" id="inv-what"></p>
+      <form id="f-invite" class="stack">
+        <div><label class="f" for="n-password">Choose a password (12+ characters)</label><input id="n-password" type="password" autocomplete="new-password" minlength="12" required></div>
+        <div><label class="f" for="n-password2">Type it again</label><input id="n-password2" type="password" autocomplete="new-password" minlength="12" required></div>
+        <label class="check"><input type="checkbox" id="n-trust" checked> Trust this device</label>
+        <button class="btn" type="submit">Create my sign-in</button>
+      </form>
+    </section>
+
+    <!-- 5. after setup: codes, passkey, face -->
+    <section id="v-setup" hidden>
+      <p class="who">Save your recovery codes</p>
+      <p class="muted">Each works once if you lose your phone and password. Keep them somewhere safe and offline. They are not shown again.</p>
+      <div class="codes" id="codes"></div>
+      <div class="stack" style="margin-top:14px">
+        <button class="btn ghost" type="button" id="b-copy">Copy codes</button>
+        <button class="btn" type="button" id="b-add-passkey">Add a passkey (recommended)</button>
+        <button class="btn ghost" type="button" id="b-add-face">Set up face sign-in</button>
+        <button class="btn ghost" type="button" id="b-continue">Continue to the command center</button>
+      </div>
+    </section>
+
+    <!-- 6. face consent -->
+    <section id="v-face" hidden>
+      <p class="who">Face sign-in</p>
+      <p class="consent" id="consent-text"></p>
+      <label class="check"><input type="checkbox" id="c-consent"> I agree</label>
+      <div class="stack" style="margin-top:12px">
+        <button class="btn" type="button" id="b-face-start" disabled>Scan my face</button>
+        <button class="btn ghost" type="button" id="b-face-skip">Not now</button>
+      </div>
+      <p class="muted" style="margin-top:10px;font-size:13px">You'll be asked to turn your head left and right. This blocks printed photos and pictures on a screen; a video of you could still fool it, so face sign-in only works on devices you've trusted and gives everyday access. Changing security settings still asks for your passkey or password.</p>
+    </section>
+
+    <p class="msg" id="msg" role="alert"></p>
+    <p class="foot tech">Face and fingerprint data stay on your device or on Anantam's own server. Never sent anywhere else.</p>
+  </main>
+
+  <script src="/login/auth-kit.js"></script>
+  <script>
+  (function () {
+    'use strict';
+    const A = window.AOSAuth;
+    const $ = id => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    const nextRaw = params.get('next') || '/api/v1/ui';
+    const NEXT = /^\/(?!\/)[\w\-\/.?=&]*$/.test(nextRaw) ? nextRaw : '/api/v1/ui';
+    const notch = new A.Notch();
+    new A.FaceMark($('brand-mark'));
+    let status = null;
+
+    function show(view) {
+      ['signin', 'recover', 'chat', 'invite', 'setup', 'face'].forEach(v => { $('v-' + v).hidden = v !== view; });
+      say('');
+    }
+    function say(text, ok) { const m = $('msg'); m.textContent = text || ''; m.className = 'msg' + (ok ? ' ok' : ''); }
+    function busy(btn, on) { if (btn) btn.disabled = on; }
+    function go() { setTimeout(() => { location.replace(NEXT); }, 700); }
+
+    async function boot() {
+      status = await A.api('GET', '/api/v1/auth/status');
+      $('consent-text').textContent = status.consent_text;
+      const invite = params.get('invite');
+      if (invite) return openInvite(invite);
+      if (status.signed_in && !params.get('switch')) { say('You are already signed in.', true); return go(); }
+      show('signin');
+      if (!A.supportsPasskeys()) { $('b-passkey').hidden = true; }
+      const d = status.device;
+      if (d.trusted) {
+        $('device-who').hidden = false; $('device-who').textContent = `Welcome back, ${d.name}`;
+        $('i-account').value = d.account;
+        if (d.face && status.methods.face) { $('b-face').hidden = false; }
+      }
+      // Offer passkeys in the account field's autofill where the browser supports it (conditional UI).
+      try {
+        if (window.PublicKeyCredential && PublicKeyCredential.isConditionalMediationAvailable &&
+            await PublicKeyCredential.isConditionalMediationAvailable()) { /* the explicit button stays primary */ }
+      } catch (_) { /* fine */ }
+    }
+
+    // -- face ---------------------------------------------------------------------------------------------
+    $('b-face').addEventListener('click', async () => {
+      busy($('b-face'), true); $('cam').classList.add('on'); say('');
+      try { await A.faceCeremony('login', notch, $('video')); say('Signed in.', true); go(); }
+      catch (e) { say(e.message + ' You can use your passkey or password instead.'); setTimeout(() => notch.close(), 2600); }
+      finally { busy($('b-face'), false); $('cam').classList.remove('on'); }
+    });
+
+    // -- passkey ---------------------------------------------------------------------------------------------
+    $('b-passkey').addEventListener('click', async () => {
+      busy($('b-passkey'), true); say('');
+      notch.open(); notch.phase('scanning', 'Use Face ID, fingerprint or your device PIN');
+      try {
+        await A.passkeySignIn({ trust_device: $('i-trust').checked, device_label: A.deviceName() });
+        notch.phase('accepted', 'Welcome back'); say('Signed in.', true); go();
+      } catch (e) {
+        notch.phase('rejected', e.name === 'NotAllowedError' ? 'Cancelled' : 'Passkey not accepted');
+        say(e.name === 'NotAllowedError' ? 'The passkey request was cancelled or timed out.' : e.message);
+        setTimeout(() => notch.close(), 2200);
+      } finally { busy($('b-passkey'), false); }
+    });
+
+    // -- password ---------------------------------------------------------------------------------------------
+    $('f-password').addEventListener('submit', async ev => {
+      ev.preventDefault(); const btn = ev.submitter; busy(btn, true); say('');
+      try {
+        await A.api('POST', '/api/v1/auth/password', { account: $('i-account').value, password: $('i-password').value,
+          trust_device: $('i-trust').checked, device_label: A.deviceName() });
+        say('Signed in.', true); go();
+      } catch (e) { say(e.message); $('i-password').select(); }
+      finally { busy(btn, false); }
+    });
+
+    // -- recovery ---------------------------------------------------------------------------------------------
+    $('l-recover').addEventListener('click', () => { show('recover'); $('r-account').value = $('i-account').value; });
+    $('l-chat').addEventListener('click', () => show('chat'));
+    document.querySelectorAll('.back').forEach(b => b.addEventListener('click', () => show('signin')));
+    $('f-recover').addEventListener('submit', async ev => {
+      ev.preventDefault(); const btn = ev.submitter; busy(btn, true);
+      try {
+        await A.api('POST', '/api/v1/auth/recover', { account: $('r-account').value, code: $('r-code').value, password: $('r-password').value });
+        say('Recovered. Your other sessions were signed out. Make new recovery codes in your account settings.', true); go();
+      } catch (e) { say(e.message); } finally { busy(btn, false); }
+    });
+
+    // -- invite and reset links ---------------------------------------------------------------------------------
+    async function openInvite(code) {
+      show('invite');
+      try {
+        const info = await A.api('GET', '/api/v1/auth/invite/' + encodeURIComponent(code));
+        $('subtitle').textContent = info.kind === 'reset' ? 'Reset your sign-in' : 'Set up your account';
+        $('inv-who').textContent = `Hi ${info.name}`;
+        $('inv-what').textContent = info.kind === 'reset'
+          ? `Choose a new password for ${info.account}. Every other session will be signed out.`
+          : `Your account is ${info.account}, role: ${String(info.role).replace(/_/g, ' ')}. Choose a password; next you can add a passkey and, if you want, face sign-in.`;
+      } catch (e) { $('f-invite').hidden = true; say(e.message); return; }
+      $('f-invite').addEventListener('submit', async ev => {
+        ev.preventDefault(); const btn = ev.submitter;
+        if ($('n-password').value !== $('n-password2').value) return say('The two passwords are different.');
+        busy(btn, true);
+        try {
+          const out = await A.api('POST', '/api/v1/auth/invite/accept', { code, password: $('n-password').value,
+            trust_device: $('n-trust').checked, device_label: A.deviceName() });
+          history.replaceState(null, '', '/login');
+          $('codes').innerHTML = out.recovery_codes.map(c => `<span>${c}</span>`).join('');
+          $('b-copy').onclick = () => navigator.clipboard && navigator.clipboard.writeText(out.recovery_codes.join('\n')).then(() => say('Copied.', true));
+          $('b-add-passkey').hidden = !A.supportsPasskeys();
+          $('b-add-face').hidden = !status.methods.face;
+          show('setup');
+        } catch (e) { say(e.message); } finally { busy(btn, false); }
+      });
+    }
+    $('b-add-passkey').addEventListener('click', async () => {
+      busy($('b-add-passkey'), true);
+      try { const pk = await A.passkeyAdd(); say(`Passkey added (${pk.nickname}).`, true); $('b-add-passkey').hidden = true; }
+      catch (e) { say(e.name === 'NotAllowedError' ? 'The passkey request was cancelled.' : e.message); }
+      finally { busy($('b-add-passkey'), false); }
+    });
+    $('b-add-face').addEventListener('click', () => show('face'));
+    $('c-consent').addEventListener('change', () => { $('b-face-start').disabled = !$('c-consent').checked; });
+    $('b-face-skip').addEventListener('click', () => show('setup'));
+    $('b-face-start').addEventListener('click', async () => {
+      busy($('b-face-start'), true); $('cam').classList.add('on');
+      try { await A.faceCeremony('enroll', notch, $('video'), { consent: true }); say('Face sign-in is ready on this device.', true);
+        setTimeout(() => { notch.close(); show('setup'); $('b-add-face').hidden = true; }, 1800); }
+      catch (e) { say(e.message); setTimeout(() => notch.close(), 2600); }
+      finally { busy($('b-face-start'), false); $('cam').classList.remove('on'); }
+    });
+    $('b-continue').addEventListener('click', () => location.replace(NEXT));
+
+    boot().catch(e => say(e.message));
+  })();
+  </script>
+</body>
+</html>

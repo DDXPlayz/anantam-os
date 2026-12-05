@@ -16,13 +16,14 @@ Coexists safely with ongoing Claude Opus backend development:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.access.permissions import PERMISSIONS, TEMPLATES
@@ -50,15 +51,22 @@ class SocialPostRequestPayload(BaseModel):
     brief: str = Field(..., min_length=5, max_length=2000)
 
 
+def _person(state: Any, cookie: str) -> str | None:
+    auth = getattr(state, "auth", None)
+    if auth is not None:                      # server-side sessions (app/identity) when the app is built
+        return auth.person_from_session(cookie)
+    return verify_session(cookie, getattr(state, "dashboard_secret", "") or "")
+
+
 def _require_operator(request: Request, state: Any, check_csrf: bool = False) -> str:
     cookie = request.cookies.get("aos_session", "")
     secret = getattr(state, "dashboard_secret", "") or ""
-    person = verify_session(cookie, secret)
+    person = _person(state, cookie)
     if not person:
         raise HTTPException(status_code=401, detail="Not authenticated")
     if check_csrf:
         supplied = request.headers.get("X-CSRF", "")
-        if not supplied or supplied != csrf_for(cookie, secret):
+        if not supplied or not hmac.compare_digest(supplied, csrf_for(cookie, secret)):
             raise HTTPException(status_code=403, detail="Invalid CSRF token")
     return person
 
@@ -94,6 +102,9 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
 
     @router.get("/ui", response_class=HTMLResponse)
     async def serve_command_center(request: Request) -> HTMLResponse:
+        browser = "text/html" in request.headers.get("accept", "")
+        if browser and not _person(state, request.cookies.get("aos_session", "")):
+            return RedirectResponse("/login?next=/api/v1/ui", status_code=303)
         _require_operator(request, state)
         html_file = ui_html_path or Path(__file__).resolve().parent.parent / "dashboard" / "arthur-command-center.html"
         if not html_file.exists():
@@ -251,8 +262,7 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
         dispatches through Talk -> Dispatcher, and streams TTS frames back.
         """
         cookie = ws.cookies.get("aos_session", "")
-        secret = getattr(state, "dashboard_secret", "") or ""
-        person = verify_session(cookie, secret)
+        person = _person(state, cookie)
         if not person:
             await ws.close(code=4401)
             return
