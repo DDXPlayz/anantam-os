@@ -330,6 +330,7 @@ def render(s: Snapshot, org: str, pa_name: str, csrf: str = "") -> str:
 <header><div class="brand"><span class="dot"><i></i></span><h1>{escape(pa_name)}<small>{escape(org)} command
 center</small></h1></div>{status}
 <a class="btn" href="/api/v1/ui">Open the new command center</a>
+<a class="btn" href="/api/v1/mobile/">Open the phone app</a>
 <div><div class="clock" id="clock">--:--</div>
 <div class="muted">{escape(pa_name)} · {escape(s.person)} · {escape(s.generated_at)}</div></div>
 </header><main>{banner}
