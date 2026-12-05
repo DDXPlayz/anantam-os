@@ -14,3 +14,6 @@ docs/design/references/
 # Face models (fetched by python -m app.identity.face_models) and the identity database
 models/
 *.sqlite
+
+# Graphify knowledge graph (built locally, not committed)
+graphify-out/
