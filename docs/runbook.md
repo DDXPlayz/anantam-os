@@ -58,6 +58,15 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
    and add the two cron lines at the top of `tools/run_lane.sh`. Allowed under your plan
    (docs/research/2026-12-05-claude-lane-on-server.md); it shares your plan's limits, so each run is capped.
 
+Moving your PC's data: stop the PC copy, then `scp data\aos.db <server>:~/` and on the server
+`sudo systemctl stop aos && sudo install -o aos -g aos -m 600 ~/aos.db /var/lib/anantam/aos.db && sudo systemctl start aos`.
+
+Updating the server later: `cd ~/anantam-os && git pull && sudo bash infra/deploy.sh`. It runs the tests first
+(nothing changes if they fail), backs up the database, keeps the running code, restarts, and puts the old code
+back by itself if `/health` does not answer within a minute. `sudo bash infra/deploy.sh --rollback` goes back
+by hand. Rehearsed on Ubuntu 24.04 (5 Dec): a good update, an update that crashes at start (rolled back), failing
+tests (stopped before any change), and a manual rollback.
+
 Rehearsed on 5 Dec 2026 in a fresh Ubuntu 24.04 machine without a domain: the script installs everything, the
 service user starts the app, `/health` answers, the nightly backup works, and a hard kill followed by a restart
 keeps the database. Not rehearsed: Caddy and certificates (needs the domain), systemd itself, and an ARM machine.
