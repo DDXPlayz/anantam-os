@@ -69,6 +69,8 @@ class AppState:
     router: object | None = None
     kill_switches: set[str] = field(default_factory=set)
     org: object | None = None                  # app.wiring.Org when built from the environment
+    identity: object | None = None             # app.identity.service.Identity (accounts and sign-in, ADR-0011)
+    face_engine: object | None = None          # tests and previews swap the face engine; None = OpenCV
     # Every change to the organisation runs on this one worker thread, in order: messages, scheduled jobs,
     # dashboard actions and lane results never interleave, and long jobs never freeze the web server.
     worker: ThreadPoolExecutor = field(default_factory=lambda: ThreadPoolExecutor(max_workers=1,
@@ -320,6 +322,9 @@ def create_app(state: AppState | None = None) -> FastAPI:
     talk = Talk()
 
     from app.api.command_center import build_command_center_router
+    from app.api.identity import attach_identity, build_identity_router
+    attach_identity(state)
+    app.include_router(build_identity_router(state))                   # /login and /api/v1/auth/*
     from app.api.live import build_live_router
     app.include_router(build_live_router(state, talk))                 # real data for the command center
     app.include_router(build_command_center_router(state, talk))       # the command center kit, /api/v1/ui
