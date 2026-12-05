@@ -50,3 +50,11 @@ lane should run there.
 - Local ruff may be newer than the pinned one: use `python -m ruff` (0.14.5).
 - `claude-agent-sdk` wants a newer starlette than FastAPI 0.115 allows: install `requirements-claude.txt`, then
   `requirements.txt` again.
+
+## Departments in the server (ADR-0014, branch claude/project-thread-u8hnso)
+
+- `python -m app.run` now does Claude lane jobs itself (`CLAUDE_LANE_WORKER=auto`): your Claude first, a labelled
+  free model for jobs without web research. Say "lane status" to Arthur to see what is waiting.
+- New: PR stories (blog + press note, "blog" in chat), weekly Claude opportunity research, lead research starting
+  when a mandate is approved.
+- `python -m app.trial` ends with a Departments table: each department's real output, or why there is none.
