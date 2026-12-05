@@ -27,7 +27,7 @@ from app.pa.brief import BriefData, compose
 from app.pa.dispatcher import IST, Dispatcher
 from app.pa.reminders import Activity, ActivityStatus, due_reminders, reminder_text
 from app.router.policy import Router
-from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus, card_buttons, card_text
+from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus, action_label, card_buttons, card_text
 from app.workflows.lane import ClaudeLane, JobStatus, LaneJob
 from app.workflows.scheduler import Job, Scheduler
 
@@ -124,9 +124,9 @@ class Org:
     def brief_data(self, person: str, now: datetime) -> BriefData:
         since = now - timedelta(days=1)
         reqs = list(self.desk.requests.values())
-        decisions = [f"{r.action.kind} for {r.action.channel}: {(r.draft.splitlines() or [''])[0][:70]}" for r in reqs
+        decisions = [f"{action_label(r.action)}: {(r.draft.splitlines() or [''])[0][:70]}" for r in reqs
                      if r.status is ApprovalStatus.PENDING and self.access.can(person, r.needs)]
-        published = [f"{r.action.kind} for {r.action.channel} (approved by {r.decided_by})" for r in reqs
+        published = [f"{action_label(r.action)} (approved by {r.decided_by})" for r in reqs
                      if r.status is ApprovalStatus.APPROVED and r.created_at >= since]
         moved = [f"confirmed {f.kind.replace('_', ' ')}: {f.value}" for f in self.facts.all()
                  if f.status is Status.VERIFIED and f.recorded_at >= since and self.facts.is_current(f.id)

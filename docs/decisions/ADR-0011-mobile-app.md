@@ -29,11 +29,17 @@ switch). It ran on sample data with a fake reply, and loaded Tailwind, three.js,
   fallback when the local one is not running (the page says so). The choice is saved per person
   (`/api/v1/live/prefs`, shared with the command center). The design's Piper entry is left out: no Piper route
   exists. A new approval shows as a card in the chat.
-- **Signing in.** The same `dashboard` link from the PA. `/dashboard/login?next=mobile` returns to the app (only that
-  fixed page). Signed out, the app shows a page to paste the link, which an installed app on an iPhone needs.
-- **Waiting on the accounts work**: "Gaze / login" (face sign-in and passkeys) and "Switch" on Team will use the
-  shared sign-in API from the accounts thread (`/login`, `/api/v1/auth`). Until then they say so, and "Switch"
-  never changes who you are: that comes from your sign-in, never from the page.
+- **Signing in and accounts** use the shared sign-in of ADR-0012, not a copy. Signed out, the app goes to
+  `/login?next=/api/v1/mobile/` (password, passkey or opt-in face, all of which work inside an installed app). The
+  chat's `dashboard` link still works and `/dashboard/login?next=mobile` returns to the app (only that fixed page).
+  The phone's account screens live in their own file, `app/dashboard/mobile-account.js` (served at
+  `/api/v1/mobile/account.js`), on `window.AOSAuth` and `/api/v1/auth/*`: "Gaze / login" opens the account sheet
+  (face sign-in with consent, passkeys, trusting the phone, sessions, sign out, switch person); Team lists the real
+  accounts, and managers can invite, change roles, disable, unlock and make reset links. Security changes ask for a
+  recent passkey or password (HTTP 428), as on the command center. "Switch" signs out here and the other person
+  signs in with their own credentials: who you are never comes from the page.
+- **The sheet's waveform** shows the microphone's real level while it is open (Web Audio, on the phone) and moves
+  with Arthur's voice while he speaks; otherwise it is flat.
 
 ## Consequences
 
