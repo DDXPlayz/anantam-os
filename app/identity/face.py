@@ -1,4 +1,4 @@
-"""Opt-in face sign-in, run on this server only (ADR-0011).
+"""Opt-in face sign-in, run on this server only (ADR-0012).
 
 Why not Gaze's model: Gaze (github.com/OwenCope/Gaze, MIT) uses InsightFace ArcFace weights, which are for
 non-commercial research only, and it is a Swift app for the Mac lock screen. We keep Gaze's ideas (a movement

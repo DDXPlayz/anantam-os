@@ -1,4 +1,4 @@
-"""HTTP side of accounts and sign-in (ADR-0011). The sign-in page is /login; the API is /api/v1/auth/*.
+"""HTTP side of accounts and sign-in (ADR-0012). The sign-in page is /login; the API is /api/v1/auth/*.
 
 Every handler is a plain function (FastAPI runs it on its thread pool); changes to who-can-do-what are
 handed to the organisation's single worker thread through the identity hook built in attach_identity().

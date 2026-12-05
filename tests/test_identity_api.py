@@ -1,4 +1,4 @@
-"""The sign-in page and /api/v1/auth/* through the real app (ADR-0011)."""
+"""The sign-in page and /api/v1/auth/* through the real app (ADR-0012)."""
 import base64
 import os
 import tempfile

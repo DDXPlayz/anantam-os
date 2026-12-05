@@ -1,4 +1,4 @@
-/* Anantam OS sign-in kit: shared by /login, the command center and the mobile pages (ADR-0011).
+/* Anantam OS sign-in kit: shared by /login, the command center and the mobile pages (ADR-0012).
  *
  *   AOSAuth.api(method, url, body)         JSON call with the page's CSRF token; throws Error(detail) with .status
  *   AOSAuth.passkeyGet(options) / passkeyCreate(options)    WebAuthn ceremonies, JSON in and out

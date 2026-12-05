@@ -1,4 +1,4 @@
-"""The rules for accounts and sign-in (ADR-0011).
+"""The rules for accounts and sign-in (ADR-0012).
 
 Sign-in methods and how much they are trusted:
   passkey   strong. Face ID / Touch ID / Windows Hello unlock a key that never leaves the device.

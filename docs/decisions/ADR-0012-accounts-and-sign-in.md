@@ -1,4 +1,4 @@
-# ADR-0011: Accounts, sign-in and access on the dashboard
+# ADR-0012: Accounts, sign-in and access on the dashboard
 
 Date: 5 Dec 2026. Status: proposed (PR on branch `claude/project-thread-1yz47s`).
 

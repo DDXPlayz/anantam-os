@@ -10,7 +10,7 @@ Secrets come from the environment (the server's secret file), never from code:
   LANE_TOKEN                random string shared with the founder's Claude lane connector
   IDENTITY_KEY              optional: 32 random bytes, base64; encrypts face templates (else derived from
                             DASHBOARD_SECRET). Accounts live in IDENTITY_DB_PATH (default: identity.sqlite next
-                            to AOS_DB_PATH). Sign-in page: /login (ADR-0011).
+                            to AOS_DB_PATH). Sign-in page: /login (ADR-0012).
   FACE_MODEL_DIR            where `python -m app.identity.face_models` put the face models (default models/face)
 
 Run locally:  .venv/Scripts/python -m uvicorn app.api.main:app --port 8000
@@ -73,7 +73,7 @@ class AppState:
     router: object | None = None
     kill_switches: set[str] = field(default_factory=set)
     org: object | None = None                  # app.wiring.Org when built from the environment
-    identity: object | None = None             # app.identity.service.Identity (accounts and sign-in, ADR-0011)
+    identity: object | None = None             # app.identity.service.Identity (accounts and sign-in, ADR-0012)
     face_engine: object | None = None          # tests and previews swap the face engine; None = OpenCV
     # Every change to the organisation runs on this one worker thread, in order: messages, scheduled jobs,
     # dashboard actions and lane results never interleave, and long jobs never freeze the web server.

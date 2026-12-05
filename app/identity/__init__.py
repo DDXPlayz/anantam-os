@@ -1,4 +1,4 @@
-"""Accounts, sign-in and access for the dashboard (ADR-0011).
+"""Accounts, sign-in and access for the dashboard (ADR-0012).
 
   store.py     SQLite tables: accounts, sessions, passkeys, sealed face templates, devices, invites, audit
   vault.py     password hashing (scrypt) and sealing biometric templates (AES-256-GCM)

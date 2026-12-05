@@ -1,4 +1,4 @@
-// Browser check of accounts and sign-in (ADR-0011), against tests/e2e/auth_preview.py.
+// Browser check of accounts and sign-in (ADR-0012), against tests/e2e/auth_preview.py.
 // Usage: node tests/e2e/auth_flow.js <setup-link> <screenshot-dir>     (needs Playwright + Chromium)
 // Uses Chrome's virtual authenticator for passkeys (a platform key with user verification, like Face ID or
 // Touch ID) and Chrome's fake camera for the face flow.

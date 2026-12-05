@@ -1,4 +1,4 @@
-"""Accounts, sign-in, access, passkeys and face sign-in (app/identity, ADR-0011)."""
+"""Accounts, sign-in, access, passkeys and face sign-in (app/identity, ADR-0012)."""
 import contextlib
 import tempfile
 import unittest

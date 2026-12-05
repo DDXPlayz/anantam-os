@@ -48,7 +48,7 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
    (or without a domain for now: polling keeps working).
 3. Edit `/etc/anantam/aos.env` (the same values as your `.env`, plus `DASHBOARD_SECRET`, `PUBLIC_BASE_URL`).
 4. `sudo systemctl restart aos && curl -s http://127.0.0.1:8000/health`
-4a. Accounts (ADR-0011): `sudo -u aos /opt/anantam/.venv/bin/python -m app.identity.admin founder <you> "<Your name>"`
+4a. Accounts (ADR-0012): `sudo -u aos /opt/anantam/.venv/bin/python -m app.identity.admin founder <you> "<Your name>"`
    prints a one-time link (24 h). Open it, choose a password, save the recovery codes, add a passkey.
    Optional face sign-in: `python -m app.identity.face_models` once (downloads two small OpenCV models), and
    add `IDENTITY_KEY=$(python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())")` to

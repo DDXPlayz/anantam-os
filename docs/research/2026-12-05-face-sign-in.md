@@ -11,7 +11,7 @@
   - Source files read: Sources/LockScreen/GazeFaceMark.swift, NotchPanelShape.swift, NativeUnlockAnimation.swift.
 - **OpenCV model zoo**: YuNet (face detection, 5 landmarks) and SFace (128-d embedding, cosine threshold 0.363
   suggested), Apache-2.0, run with `cv2.FaceDetectorYN` / `cv2.FaceRecognizerSF` in opencv-python 4.10.
-  Chosen for Anantam (ADR-0011).
+  Chosen for Anantam (ADR-0012).
 - `uniface` (PyPI) and `deepface` download weights at runtime; InsightFace weights are non-commercial.
 - **py_webauthn 3.0.1** (Duo Labs, BSD-3): registration/authentication verification; Chrome's virtual
   authenticator (CDP `WebAuthn.addVirtualAuthenticator`) is enough for automated browser checks.

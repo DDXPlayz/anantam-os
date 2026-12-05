@@ -267,7 +267,7 @@
     <div id="dialog-panel" class="relative w-full max-w-lg rounded-2xl hud-glass p-6 shadow-2xl max-h-[90vh] overflow-y-auto scrollbar-thin"></div>
   </div>
 
-  <!-- Account & security: real passkeys, opt-in face sign-in, sessions (app/api/identity.py, ADR-0011) -->
+  <!-- Account & security: real passkeys, opt-in face sign-in, sessions (app/api/identity.py, ADR-0012) -->
   <div id="auth-overlay" class="hidden fixed inset-0 z-50 bg-[#000000]/95 backdrop-blur-3xl flex items-center justify-center p-4">
     <div class="w-full max-w-xl rounded-2xl hud-card p-6 sm:p-7 space-y-5 shadow-[0_0_110px_rgba(208,0,24,0.25)] max-h-[92vh] overflow-y-auto scrollbar-thin">
       <div class="flex items-center justify-between">
@@ -1062,7 +1062,7 @@
       }
 
       // =========================================================================
-      // 4. ACCOUNT, PASSKEYS AND FACE SIGN-IN (real backend: /api/v1/auth, ADR-0011)
+      // 4. ACCOUNT, PASSKEYS AND FACE SIGN-IN (real backend: /api/v1/auth, ADR-0012)
       // =========================================================================
       // Face templates are made and kept on Anantam's own server (OpenCV YuNet + SFace, AES-GCM sealed);
       // the page only shows the status. Security changes ask for a recent passkey or password (HTTP 428).
