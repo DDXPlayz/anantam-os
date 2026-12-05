@@ -122,7 +122,8 @@ class TestMobileVoice(unittest.TestCase):
         orig = test_voice_wake.PAGE
         try:
             test_voice_wake.PAGE = Path(mobile.PAGE)
-            out = test_voice_wake.run([("detectWakePhrase", "good morning, Arthur"), ("detectWakePhrase", "another one"),
+            out = test_voice_wake.run([("detectWakePhrase", "good morning, Arthur"),
+                                       ("detectWakePhrase", "another one"),
                                        ("stripWake", "hey Arthur, post about robots")])
         finally:
             test_voice_wake.PAGE = orig

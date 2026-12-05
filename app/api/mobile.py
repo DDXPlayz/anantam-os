@@ -51,7 +51,8 @@ SERVICE_WORKER = """'use strict';
 const KEEP = 'arthur-mobile-v1';
 const OFFLINE = '/api/v1/mobile/offline.html';
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(KEEP).then(c => c.addAll([OFFLINE, '/api/v1/mobile/icon-192.png'])).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(KEEP).then(c => c.addAll([OFFLINE, '/api/v1/mobile/icon-192.png']))
+    .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== KEEP).map(k => caches.delete(k))))
@@ -80,7 +81,8 @@ SHELL = """<!DOCTYPE html>
     background:#000;color:#fff;padding:0 12px;font-size:14px}
   button{margin-top:10px;width:100%;height:44px;border:0;border-radius:12px;background:#E11D38;color:#fff;
     font-weight:700;letter-spacing:.14em}
-  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#FF2A47;box-shadow:0 0 10px #FF2A47;margin-right:8px}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#FF2A47;
+    box-shadow:0 0 10px #FF2A47;margin-right:8px}
 </style></head>
 <body><main>
 <h1><span class="dot"></span>A.R.T.H.U.R.</h1>
@@ -89,8 +91,8 @@ __BODY__
 __SCRIPT__
 </body></html>"""
 
-SIGN_IN_BODY = """<p>Send <b>dashboard</b> to Arthur on Telegram or WhatsApp. Open the link on this phone, or paste it here
-(an installed app on an iPhone needs the paste).</p>
+SIGN_IN_BODY = """<p>Send <b>dashboard</b> to Arthur on Telegram or WhatsApp. Open the link on this phone, or paste it
+here (an installed app on an iPhone needs the paste).</p>
 <form id="f"><input id="link" type="url" placeholder="Paste your sign-in link" autocomplete="off" required />
 <button type="submit">SIGN IN</button></form><p id="err" style="color:#FF6B81"></p>"""
 
@@ -98,8 +100,13 @@ SIGN_IN_SCRIPT = """<script>
 document.getElementById('f').addEventListener('submit', function (e) {
   e.preventDefault();
   var t = '';
-  try { t = new URL(document.getElementById('link').value.trim(), location.href).searchParams.get('t') || ''; } catch (_) {}
-  if (!t) { document.getElementById('err').textContent = 'That is not a sign-in link. Ask Arthur for a new one.'; return; }
+  try {
+    t = new URL(document.getElementById('link').value.trim(), location.href).searchParams.get('t') || '';
+  } catch (_) {}
+  if (!t) {
+    document.getElementById('err').textContent = 'That is not a sign-in link. Ask Arthur for a new one.';
+    return;
+  }
   location.href = '/dashboard/login?next=mobile&t=' + encodeURIComponent(t);
 });
 </script>"""
