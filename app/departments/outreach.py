@@ -398,6 +398,7 @@ class Outreach:
                 continue
             if OPT_OUT.search(m.body) or OPT_OUT.search(m.subject):
                 lead.stage, lead.reply_kind, lead.promising = Stage.OPTED_OUT, "declined", False
+                lead.touches[-1]["sorted"] = "declined"
                 self.gate.do_not_contact.add(lead.email)
                 counts["opted_out"] += 1
                 continue
