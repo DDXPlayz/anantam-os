@@ -70,7 +70,7 @@ def _require_perm(state: Any, person: str, perm: str) -> None:
 
 
 VENDOR = Path(__file__).resolve().parent.parent / "dashboard" / "vendor"
-VENDOR_FILES = {"fonts.css", "tailwind.css", "three.min.js", "lucide.min.js"}
+VENDOR_FILES = {"fonts.css", "tailwind.css", "tailwind.mobile.css", "three.min.js", "lucide.min.js"}
 VENDOR_TYPES = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}
 PAGE_CSP = ("default-src 'self'; img-src 'self' data: blob:; font-src 'self'; style-src 'self' 'unsafe-inline'; "
             "script-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob: mediastream:; "

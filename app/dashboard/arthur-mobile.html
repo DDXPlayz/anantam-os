@@ -1,0 +1,1423 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>A.R.T.H.U.R. Mobile — Anantam OS</title>
+  <!-- Installable on a phone (ADR-0011): manifest, icons and a small service worker served by this app. -->
+  <link rel="manifest" href="/api/v1/mobile/manifest.webmanifest" />
+  <meta name="theme-color" content="#030306" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ARTHUR" />
+  <link rel="icon" href="/api/v1/mobile/icon-192.png" />
+  <link rel="apple-touch-icon" href="/api/v1/mobile/icon-192.png" />
+  <!-- Served from this server (app/dashboard/vendor): the same fonts and libraries the design loaded from CDNs. -->
+  <link href="/api/v1/ui/vendor/fonts.css" rel="stylesheet" />
+  <link href="/api/v1/ui/vendor/tailwind.mobile.css" rel="stylesheet" />
+  <script src="/api/v1/ui/vendor/three.min.js"></script>
+  <script src="/api/v1/ui/vendor/lucide.min.js"></script>
+  <!-- tailwind.config now lives in app/dashboard/vendor/tailwind.mobile.config.js -->
+  <style>
+    :root {
+      --void: #030306;
+      --crimson: #E11D38;
+      --crimson-bright: #FF2A47;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #020204;
+      color: #F2F4F8;
+      font-family: 'Rajdhani', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    .font-hud { font-family: 'Orbitron', sans-serif; }
+    .font-tech { font-family: 'Share Tech Mono', monospace; }
+
+    .mobile-bg {
+      background-color: #030306;
+      background-image:
+        radial-gradient(ellipse 85% 42% at 50% 24%, rgba(225, 29, 56, 0.16) 0%, rgba(94, 11, 24, 0.05) 48%, transparent 76%),
+        linear-gradient(rgba(255, 42, 71, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 42, 71, 0.03) 1px, transparent 1px);
+      background-size: 100% 100%, 34px 34px, 34px 34px;
+    }
+
+    .hud-card {
+      position: relative;
+      background: linear-gradient(180deg, rgba(14, 15, 22, 0.84) 0%, rgba(7, 8, 13, 0.90) 100%);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 42, 71, 0.18);
+      box-shadow: 0 14px 36px -16px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+    .hud-card::before, .hud-card::after {
+      content: '';
+      position: absolute;
+      width: 9px;
+      height: 9px;
+      pointer-events: none;
+    }
+    .hud-card::before {
+      top: -1px; left: -1px;
+      border-top: 2px solid rgba(255, 42, 71, 0.65);
+      border-left: 2px solid rgba(255, 42, 71, 0.65);
+      border-top-left-radius: 6px;
+    }
+    .hud-card::after {
+      bottom: -1px; right: -1px;
+      border-bottom: 2px solid rgba(255, 42, 71, 0.65);
+      border-right: 2px solid rgba(255, 42, 71, 0.65);
+      border-bottom-right-radius: 6px;
+    }
+
+    .sheet-glass {
+      background: rgba(8, 9, 15, 0.96);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      border-top: 1px solid rgba(255, 42, 71, 0.35);
+      box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.92), 0 -4px 30px rgba(225, 29, 56, 0.14);
+    }
+
+    .nav-bar-glass {
+      background: rgba(5, 6, 10, 0.92);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border-top: 1px solid rgba(255, 42, 71, 0.22);
+    }
+
+    .core-glow { text-shadow: 0 0 22px rgba(255, 42, 71, 0.78), 0 0 42px rgba(225, 29, 56, 0.35); }
+    .clock-glow { text-shadow: 0 0 14px rgba(255, 42, 71, 0.55); }
+
+    .floating-orb-btn {
+      background: radial-gradient(circle at 38% 35%, #FF6B81 0%, #E11D38 48%, #4C0814 100%);
+      box-shadow: 0 0 26px rgba(255, 42, 71, 0.65), inset 0 0 10px rgba(255, 255, 255, 0.35);
+      border: 1.5px solid rgba(255, 130, 148, 0.75);
+    }
+
+    .view-enter { animation: slideUp 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+    .scrollbar-none::-webkit-scrollbar { display: none; }
+    .scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="min-h-screen flex justify-center bg-[#010103]">
+  <!-- Mobile Shell Container (Full-screen natively on phone, crisp 430px device frame on desktop preview) -->
+  <div id="mobile-frame" class="w-full max-w-[430px] min-h-screen mobile-bg relative flex flex-col sm:border-x sm:border-crimson/20 sm:shadow-[0_0_90px_rgba(225,29,56,0.14)] overflow-x-hidden">
+
+    <!-- Top Mobile HUD Status Bar -->
+    <header class="sticky top-0 z-30 px-4 pt-3 pb-2.5 bg-[#040509]/85 backdrop-blur-2xl border-b border-crimson/15 flex items-center justify-between gap-2">
+      <button id="btn-home-top" type="button" class="flex items-center gap-2 text-left">
+        <span class="w-2.5 h-2.5 rounded-full bg-crimson-bright shadow-[0_0_10px_#FF2A47]"></span>
+        <div>
+          <div class="font-hud text-[11px] font-bold tracking-[0.22em] text-white leading-none">A.R.T.H.U.R.</div>
+          <div class="font-tech text-[9px] text-crimson-hot/85 tracking-widest mt-0.5">MOBILE OS · v0.2</div>
+        </div>
+      </button>
+
+      <!-- Center Digital Clock -->
+      <div class="text-center">
+        <div id="mob-clock" class="font-hud text-xs font-bold tracking-[0.14em] text-crimson-hot clock-glow">--:--:--</div>
+        <div id="mob-status-pill" class="font-tech text-[9px] text-emerald-400 tracking-widest">● OPTIMAL</div>
+      </div>
+
+      <!-- Right: Auth / Operator Button -->
+      <button id="btn-mob-auth" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-black/60 border border-crimson/35 active:scale-95 transition-transform" aria-label="Operator Auth">
+        <i data-lucide="scan-face" class="w-3.5 h-3.5 text-crimson-hot"></i>
+        <span id="mob-operator" class="font-tech text-[10px] text-white">···</span>
+      </button>
+    </header>
+
+    <!-- Kill Switch Alert Strip -->
+    <div id="mob-alert-strip" class="hidden px-4 py-2 bg-crimson/25 border-b border-crimson-bright/60 flex items-center justify-between gap-2 text-[11px] font-tech">
+      <span class="text-red-100">KILL SWITCH ACTIVE · OUTBOUND HALTED</span>
+      <button id="btn-mob-restore" type="button" class="px-2.5 py-1 rounded bg-crimson text-white font-hud text-[9px] tracking-widest">RESTORE</button>
+    </div>
+
+    <!-- Scrollable Main Viewport -->
+    <main id="mob-root" class="flex-1 overflow-y-auto scrollbar-none px-4 pt-3 pb-28"></main>
+
+    <!-- Persistent Floating Arthur Orb Action Button (Always accessible on every tab outside Core!) -->
+    <button id="btn-floating-arthur" type="button" class="hidden fixed bottom-20 right-4 sm:right-[calc(50%-198px)] z-30 w-14 h-14 rounded-full floating-orb-btn flex items-center justify-center active:scale-90 transition-transform" aria-label="Interact with Arthur">
+      <i data-lucide="mic" class="w-6 h-6 text-white"></i>
+    </button>
+
+    <!-- Proper Mobile Bottom Navigation Bar (5 Thumb-Sized Tabs) -->
+    <nav id="mob-bottom-nav" class="fixed bottom-0 w-full max-w-[430px] z-30 nav-bar-glass px-2 pt-1.5 pb-3 grid grid-cols-5 items-center" aria-label="Mobile Navigation"></nav>
+
+    <!-- Global Slide-Up "Interact with Arthur" Sheet (Accessible from ANYWHERE in the app) -->
+    <div id="arthur-sheet-root" class="hidden fixed inset-0 z-50 flex items-end justify-center">
+      <div id="arthur-sheet-backdrop" class="absolute inset-0 bg-black/75 backdrop-blur-sm"></div>
+      <div class="relative w-full max-w-[430px] rounded-t-3xl sheet-glass p-5 pb-7 space-y-4 max-h-[82vh] overflow-y-auto scrollbar-none">
+        <div class="w-10 h-1 rounded-full bg-white/20 mx-auto"></div>
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <span id="sheet-orb-dot" class="w-3 h-3 rounded-full bg-crimson-bright shadow-[0_0_12px_#FF2A47]"></span>
+            <div>
+              <div class="font-hud text-xs font-bold tracking-[0.2em] text-white">ARTHUR · ANYWHERE</div>
+              <div id="sheet-orb-state" class="font-tech text-[10px] text-crimson-hot">LISTENING · READY FOR COMMAND</div>
+            </div>
+          </div>
+          <button id="btn-sheet-close" type="button" class="p-2 rounded-full bg-white/[0.06] text-[#9AA0B4]"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+
+        <!-- Live Mini Waveform -->
+        <canvas id="sheet-waveform" width="360" height="36" class="w-full h-9 rounded-xl bg-black/55 border border-crimson/20"></canvas>
+
+        <!-- Latest Exchange -->
+        <div id="sheet-last-reply" class="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 text-xs font-tech text-[#E8EAF2] leading-relaxed whitespace-pre-line max-h-40 overflow-y-auto scrollbar-none"></div>
+
+        <!-- Quick Tap Voice Prompts -->
+        <div class="flex gap-1.5 overflow-x-auto scrollbar-none pb-1">
+          <button type="button" data-quick-cmd="Show posts waiting for approval" class="shrink-0 px-3 py-1.5 rounded-full bg-crimson/15 border border-crimson/40 font-tech text-[11px] text-white">Approvals</button>
+          <button type="button" data-quick-cmd="What deadlines are coming up?" class="shrink-0 px-3 py-1.5 rounded-full bg-white/[0.05] border border-white/10 font-tech text-[11px] text-[#D8DCE8]">Deadlines</button>
+          <button type="button" data-quick-lane="post:instagram" class="shrink-0 px-3 py-1.5 rounded-full bg-white/[0.05] border border-white/10 font-tech text-[11px] text-[#D8DCE8]">Pause IG</button>
+          <button type="button" id="btn-sheet-interrupt" class="shrink-0 px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 font-tech text-[11px] text-amber-200">Interrupt</button>
+        </div>
+
+        <!-- Direct Command Input + Mic -->
+        <form id="sheet-cmd-form" class="flex items-center gap-2">
+          <button id="btn-sheet-mic" type="button" class="w-11 h-11 rounded-xl bg-crimson/20 border border-crimson-bright/60 flex items-center justify-center shrink-0 active:scale-95">
+            <i data-lucide="mic" class="w-5 h-5 text-crimson-hot"></i>
+          </button>
+          <input id="sheet-cmd-input" type="text" placeholder='Ask Arthur anything...' class="flex-1 h-11 bg-black/70 border border-white/15 focus:border-crimson-bright rounded-xl px-3.5 text-sm font-tech text-white placeholder-[#6E7488] outline-none" />
+          <button type="submit" class="h-11 px-4 rounded-xl bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest shrink-0">SEND</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Bottom Menu Drawer ("More" Menu Sheet) -->
+    <div id="menu-sheet-root" class="hidden fixed inset-0 z-50 flex items-end justify-center">
+      <div id="menu-sheet-backdrop" class="absolute inset-0 bg-black/75 backdrop-blur-sm"></div>
+      <div class="relative w-full max-w-[430px] rounded-t-3xl sheet-glass p-5 pb-8 space-y-4">
+        <div class="w-10 h-1 rounded-full bg-white/20 mx-auto"></div>
+        <div class="flex items-center justify-between">
+          <div class="font-hud text-xs font-bold tracking-[0.2em] text-white">ANANTAM OS · MENU</div>
+          <button id="btn-menu-close" type="button" class="p-1.5 rounded-full bg-white/[0.06] text-[#9AA0B4]"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button type="button" data-menu-go="departments" class="p-3.5 rounded-xl bg-white/[0.035] active:bg-crimson/20 border border-white/10 text-left space-y-1.5">
+            <i data-lucide="cpu" class="w-5 h-5 text-crimson-hot"></i>
+            <div class="text-sm font-bold text-white">Departments</div>
+            <div class="font-tech text-[10px] text-[#8E95A8]">6 AI modules</div>
+          </button>
+          <button type="button" data-menu-go="operations" class="p-3.5 rounded-xl bg-white/[0.035] active:bg-crimson/20 border border-white/10 text-left space-y-1.5">
+            <i data-lucide="activity" class="w-5 h-5 text-crimson-hot"></i>
+            <div class="text-sm font-bold text-white">Operations</div>
+            <div class="font-tech text-[10px] text-[#8E95A8]">Jobs & Hand-offs</div>
+          </button>
+          <button type="button" data-menu-go="team" class="p-3.5 rounded-xl bg-white/[0.035] active:bg-crimson/20 border border-white/10 text-left space-y-1.5">
+            <i data-lucide="users" class="w-5 h-5 text-crimson-hot"></i>
+            <div class="text-sm font-bold text-white">Team & RBAC</div>
+            <div class="font-tech text-[10px] text-[#8E95A8]">Roles & Grants</div>
+          </button>
+          <button type="button" data-menu-go="settings" class="p-3.5 rounded-xl bg-white/[0.035] active:bg-crimson/20 border border-white/10 text-left space-y-1.5">
+            <i data-lucide="sliders" class="w-5 h-5 text-crimson-hot"></i>
+            <div class="text-sm font-bold text-white">Voice & Autonomy</div>
+            <div class="font-tech text-[10px] text-[#8E95A8]">Models & Lanes</div>
+          </button>
+        </div>
+
+        <div class="pt-2 border-t border-white/10 flex gap-2">
+          <button id="btn-menu-gaze" type="button" class="flex-1 py-3 rounded-xl bg-white/[0.05] border border-white/10 font-hud text-[10px] tracking-widest text-white">GAZE / LOGIN</button>
+          <button id="btn-menu-kill" type="button" class="flex-1 py-3 rounded-xl bg-crimson/20 border border-crimson-bright/60 font-hud text-[10px] tracking-widest text-crimson-hot">KILL SWITCH</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mobile Post / Item Detail Sheet -->
+    <div id="detail-sheet-root" class="hidden fixed inset-0 z-50 flex items-end justify-center">
+      <div id="detail-sheet-backdrop" class="absolute inset-0 bg-black/75 backdrop-blur-sm"></div>
+      <div id="detail-sheet-panel" class="relative w-full max-w-[430px] rounded-t-3xl sheet-glass p-5 pb-8 max-h-[85vh] overflow-y-auto scrollbar-none space-y-4"></div>
+    </div>
+
+    <!-- Mobile Toast -->
+    <div id="mob-toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-[390px] px-4 py-2.5 rounded-xl bg-[#0B0C14]/95 border border-crimson/50 font-tech text-xs text-white text-center shadow-2xl"></div>
+  </div>
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. UI STATE (filled from the live Anantam OS picture, never from sample data)
+      // =========================================================================
+      const state = {
+        tab: 'core', // core | chat | approvals | social | departments | operations | team | settings
+        socialFilter: 'ALL',
+        killSwitch: false,
+        connected: true,
+        orbState: 'IDLE', // IDLE | WAKE_DETECTED | LISTENING | PROCESSING | SPEAKING | INTERRUPTED | ERROR
+        orbDetail: 'STANDING BY · TAP CORE TO TALK',
+        operator: { name: '', role: '' },
+        grants: [],
+        messages: [],
+        approvals: [],
+        posts: [],
+        departments: [],
+        operations: [],
+        jobs: [],
+        autonomyLanes: [],
+        team: [],
+        voice: {
+          armed: false, wakePhrase: 'arthur', awakeUntil: 0, isSpeaking: false, speechTimer: null,
+          echoText: '', echoUntil: 0, backchannelFilter: true, endpointSilenceMs: 1000,
+          recording: false, voiceName: '', speechRate: 1.0, speechPitch: 0.92
+        }
+      };
+
+      // =========================================================================
+      // LIVE ANANTAM OS DATA (ADR-0011, same feed as the command center, ADR-0009):
+      // /api/v1/live/state fills the lists above; /api/v1/live/events says when to fetch again.
+      // =========================================================================
+      const LIVE = { csrf: '', picture: null, es: null, poll: null, soon: null };
+      const DEPT_INFO = {
+        social: 'Social Media', opportunities: 'Opportunities', outreach: 'Outreach & Partners',
+        strategist: 'Strategist', critic: 'Critic / Advisor', developer: 'Developer'
+      };
+      const KIND_DEPT = { post: 'social', reel: 'social', story: 'social', email: 'outreach', email_batch: 'outreach', reply: 'outreach', campaign: 'outreach', submission: 'opportunities', opportunity: 'opportunities', application: 'opportunities', pipeline: 'developer', mandate: 'strategist', autonomy: 'strategist' };
+      const cap = s => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
+      const words = s => String(s || '').replace(/[_.]/g, ' ');
+      function nowIst() { return new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }) + ' IST'; }
+      function firstLine(t) { return (String(t || '').split('\n').map(x => x.trim()).find(Boolean) || '').replace(/^subject:\s*/i, ''); }
+      function userCan(perm) { return state.grants.includes(perm); }
+
+      async function livePost(url, body, method = 'POST') {
+        const r = await fetch(url, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF': LIVE.csrf }, body: JSON.stringify(body || {}) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || (r.status === 401 ? 'Signed out. Send "dashboard" to Arthur for a new link.' : 'That did not go through.'));
+        return j;
+      }
+      function liveTalk(body) { return livePost('/dashboard/talk', body); }
+      function liveDecide(id, verb) {
+        return livePost(`/api/v1/live/approvals/${encodeURIComponent(id)}/${verb}`, {}).then(j => {
+          if (j.state) applyPicture(j.state);
+          showToast(verb === 'approve' ? 'Approved.' : 'Rejected.');
+        }).catch(e => showToast(e.message));
+      }
+      function liveChanges(id, note) {
+        return livePost(`/api/v1/approvals/${encodeURIComponent(id)}/action`, { action: 'changes', note })
+          .then(j => { showToast(j.reply || 'Sent back with your changes.'); refreshLive(); })
+          .catch(e => showToast(e.message));
+      }
+      function liveLane(id, patch) {
+        return livePost(`/api/v1/autonomy/lanes/${encodeURIComponent(id)}`, patch, 'PATCH')
+          .then(j => { showToast(j.message || 'Updated.'); refreshLive(); })
+          .catch(e => showToast(e.message));
+      }
+      function liveVeto(postId) {
+        return liveTalk({ text: 'veto:' + postId }).then(j => { showToast((j.messages || ['Stopped.'])[0]); refreshLive(); })
+          .catch(e => showToast(e.message));
+      }
+
+      function hydrate(p) {
+        LIVE.picture = p;
+        state.operator = { name: cap(p.person), role: p.founder ? 'FOUNDER' : 'MEMBER' };
+        state.grants = p.grants || [];
+        const reqs = p.requests || [];
+        state.approvals = reqs.map(r => ({
+          id: r.id, title: `${cap(words(r.kind))} for ${cap(r.channel)}: ${firstLine(r.draft).slice(0, 80)}`,
+          dept: DEPT_INFO[KIND_DEPT[r.kind]] || 'Operations', risk: r.tier >= 3 ? 'HIGH' : r.tier === 2 ? 'MED' : 'LOW',
+          status: r.status === 'pending' ? 'PENDING' : r.status === 'approved' ? 'APPROVED' : 'REJECTED',
+          summary: (r.status === 'changes_requested' || r.status === 'changes') && r.note ? `Changes asked: ${r.note}` : String(r.draft).slice(0, 280),
+          postId: r.kind === 'post' ? r.id : null, canApprove: r.can_approve !== false
+        }));
+        state.posts = reqs.filter(r => r.kind === 'post' && r.status !== 'rejected' && r.status !== 'blocked').map(r => ({
+          id: r.id, title: firstLine(r.draft).slice(0, 70) || 'Untitled post', platform: cap(r.channel),
+          format: r.media.length ? `${r.media.length} photo${r.media.length === 1 ? '' : 's'}` : 'Text post',
+          status: r.status === 'pending' ? 'AWAITING_APPROVAL' : r.status === 'approved' ? (r.note === 'standing approval' ? 'SCHEDULED' : 'PUBLISHED') : 'DRAFT',
+          caption: String(r.draft), veto: r.note === 'standing approval' ? 'Veto window open' : null, canApprove: r.can_approve !== false
+        }));
+        const pendingBy = {}; reqs.filter(r => r.status === 'pending').forEach(r => { const d = KIND_DEPT[r.kind] || 'strategist'; pendingBy[d] = (pendingBy[d] || 0) + 1; });
+        const tasksBy = {}; (p.backlog || []).forEach(b => { const m = /^\[([^\]]+)\]/.exec(b); const d = m ? m[1].toLowerCase() : 'strategist'; const k = Object.keys(DEPT_INFO).find(x => d.startsWith(x.slice(0, 5))) || 'strategist'; tasksBy[k] = (tasksBy[k] || 0) + 1; });
+        state.departments = Object.entries(DEPT_INFO).map(([id, name]) => ({ name, status: (tasksBy[id] || pendingBy[id]) ? 'ACTIVE' : 'STANDBY', meta: `${tasksBy[id] || 0} active · ${pendingBy[id] || 0} pending` }));
+        const ops = [];
+        if (p.leads) {
+          const f = p.leads.total;
+          ops.push({ title: 'Outreach funnel', dept: `Outreach & Partners · ${p.leads.words}`, progress: f.sent ? Math.round(100 * f.replied / f.sent) : 0, status: f.leads ? 'ACTIVE' : 'IDLE' });
+          (p.leads.departments || []).forEach(d => ops.push({ title: `${cap(d.name)} outreach`, dept: d.words, progress: d.funnel.leads ? Math.round(100 * d.funnel.sent / d.funnel.leads) : 0, status: d.funnel.sent ? 'ACTIVE' : 'IDLE' }));
+        }
+        const pctOf = st => ({ proposed: 15, approved: 35, building: 55, testing: 75, live: 100, done: 100 })[String(st).toLowerCase()] || 25;
+        (p.pipelines || []).forEach(line => { const m = /^(.*) \((.*)\): (.*)$/.exec(line) || [null, line, '', '']; ops.push({ title: m[1], dept: cap(m[2]), progress: pctOf(m[3]), status: /live|done/i.test(m[3]) ? 'COMPLETED' : 'ACTIVE' }); });
+        state.operations = ops;
+        state.jobs = (p.jobs || []).map(j => ({ id: j.id, title: j.title, claimed: !!j.claimed, due: j.due || '' }));
+        state.autonomyLanes = (p.lanes || []).map(l => ({ id: l.id, label: cap(l.label), streak: `${l.streak}/${l.threshold}`, grant: !!l.standing, paused: !l.standing }));
+        state.team = (p.team || []).slice().sort((a, b) => (b.name === p.person) - (a.name === p.person))
+          .map(m => ({ id: m.name, name: cap(m.name), role: m.founder ? 'FOUNDER' : 'MEMBER', grants: m.permissions.length }));
+        if (!state.team.length) state.team = [{ id: p.person, name: state.operator.name, role: state.operator.role, grants: state.grants.length }];
+        if (!state.messages.length) {
+          let saved = []; try { saved = JSON.parse(sessionStorage.getItem('arthur_mobile_conv') || '[]'); } catch (_) {}
+          state.messages = saved.length ? saved : [{ role: 'arthur', time: nowIst(), text: p.brief ? p.brief.text : `Arthur Mobile online. ${state.approvals.filter(a => a.status === 'PENDING').length} approvals waiting.` }];
+        }
+        state.killSwitch = (p.kill_switches || []).length > 0;
+        const op = document.getElementById('mob-operator');
+        if (op) op.textContent = (state.operator.name.split(' ')[0] || '···').toUpperCase();
+        applyStatus(p.status);
+      }
+
+      function applyStatus(status) {
+        document.getElementById('mob-alert-strip').classList.toggle('hidden', !state.killSwitch);
+        const st = document.getElementById('mob-status-pill');
+        const label = state.killSwitch ? 'HALTED' : !state.connected ? 'OFFLINE' : status === 'attention' ? 'ATTENTION' : status === 'basic' ? 'BASIC' : 'OPTIMAL';
+        st.textContent = '● ' + label;
+        st.className = 'font-tech text-[9px] tracking-widest ' + (state.killSwitch ? 'text-crimson-bright' : label === 'OPTIMAL' ? 'text-emerald-400' : 'text-amber-300');
+        if (state.killSwitch && state.orbState !== 'ERROR') setOrb('ERROR');
+        else if (!state.killSwitch && state.orbState === 'ERROR') setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK');
+      }
+
+      function saveConversation() {
+        try { sessionStorage.setItem('arthur_mobile_conv', JSON.stringify(state.messages.slice(-60))); } catch (_) {}
+      }
+
+      function busyTyping() {
+        const a = document.activeElement;
+        return a && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) && (a.value || a.tagName === 'SELECT');
+      }
+      function sheetOpen() {
+        return ['detail-sheet-root', 'menu-sheet-root'].some(id => !document.getElementById(id).classList.contains('hidden'));
+      }
+      let liveHeld = false;
+      function orbBusy() { return state.tab === 'core' && ['SPEAKING', 'LISTENING', 'WAKE_DETECTED'].includes(state.orbState); }
+      function applyPicture(j) {
+        if (j.csrf) LIVE.csrf = j.csrf;
+        state.connected = true;
+        hydrate(j); renderNav(); updateSheetReply();
+        // Don't wipe what someone is typing, an open sheet, or the core's orb while it is talking or listening.
+        if (busyTyping() || sheetOpen() || orbBusy()) { liveHeld = true; return; }
+        liveHeld = false; renderView();
+      }
+      async function refreshLive() {
+        try {
+          const r = await fetch('/api/v1/live/state', { credentials: 'same-origin', cache: 'no-store' });
+          if (r.status === 401) { state.connected = false; applyStatus(); showToast('Signed out. Send "dashboard" to Arthur for a new link.'); return; }
+          if (!r.ok) throw new Error('offline');
+          applyPicture(await r.json());
+        } catch (_) { state.connected = false; applyStatus(); }
+      }
+      function liveChanged() { clearTimeout(LIVE.soon); LIVE.soon = setTimeout(refreshLive, 250); }
+      function liveConnect() {
+        if (!window.EventSource) { LIVE.poll = setInterval(refreshLive, 20000); return; }
+        const es = new EventSource('/api/v1/live/events'); LIVE.es = es;
+        es.addEventListener('hello', () => { if (LIVE.poll) { clearInterval(LIVE.poll); LIVE.poll = null; } });
+        es.addEventListener('changed', liveChanged);
+        es.onerror = () => { if (!LIVE.poll) LIVE.poll = setInterval(refreshLive, 20000); };
+      }
+      document.addEventListener('focusout', () => setTimeout(() => { if (liveHeld && !busyTyping() && !sheetOpen()) refreshLive(); }, 80));
+      // A phone wakes the page from the background: catch up straight away.
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshLive(); });
+
+      // =========================================================================
+      // 2. THREE.JS MOBILE CENTRAL ARTHUR ORB (Optimized 60fps Shader + Particles)
+      // =========================================================================
+      const ORB_CFG = {
+        IDLE:          { speed: 0.48, amp: 0.055, glow: 0.96, color: [0.90, 0.11, 0.22], ring: 0.30, label: 'STANDING BY' },
+        WAKE_DETECTED: { speed: 2.50, amp: 0.250, glow: 1.70, color: [1.00, 0.22, 0.34], ring: 2.10, label: 'WAKE DETECTED' },
+        LISTENING:     { speed: 1.30, amp: 0.170, glow: 1.40, color: [1.00, 0.18, 0.30], ring: 1.10, label: 'LISTENING' },
+        PROCESSING:    { speed: 2.15, amp: 0.190, glow: 1.30, color: [0.98, 0.16, 0.28], ring: 2.40, label: 'PROCESSING' },
+        SPEAKING:      { speed: 1.55, amp: 0.240, glow: 1.58, color: [1.00, 0.20, 0.32], ring: 1.25, label: 'SPEAKING' },
+        INTERRUPTED:   { speed: 2.60, amp: 0.085, glow: 1.00, color: [1.00, 0.48, 0.22], ring: 0.35, label: 'INTERRUPTED' },
+        ERROR:         { speed: 0.16, amp: 0.020, glow: 0.45, color: [0.64, 0.20, 0.14], ring: 0.04, label: 'HALTED' }
+      };
+
+      let orbRt = { raf: null, renderer: null, t: 0, speed: 0.48, amp: 0.055, glow: 0.96, col: [0.90, 0.11, 0.22] };
+
+      function destroyOrb() {
+        if (orbRt.raf) { cancelAnimationFrame(orbRt.raf); orbRt.raf = null; }
+        if (orbRt.renderer) { orbRt.renderer.dispose(); orbRt.renderer = null; }
+      }
+
+      function mountMobileOrb(host) {
+        destroyOrb();
+        if (!host) return;
+        host.innerHTML = '';
+        const w = host.clientWidth || 280, h = host.clientHeight || 280;
+        let ok = false;
+
+        if (window.THREE) {
+          try {
+            const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setSize(w, h);
+            host.appendChild(renderer.domElement);
+
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 100);
+            camera.position.z = 4.35;
+
+            const uniforms = { uTime: { value: 0 }, uAmp: { value: 0.055 }, uAudio: { value: 0 }, uGlow: { value: 0.96 }, uColor: { value: new THREE.Vector3(0.90, 0.11, 0.22) } };
+            const vs = `
+              uniform float uTime; uniform float uAmp; uniform float uAudio;
+              varying vec3 vNormal; varying float vDisp; varying vec3 vViewPos;
+              float hash(vec3 p){p=fract(p*0.3183099+0.1);p*=17.0;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+              float noise(vec3 x){vec3 i=floor(x);vec3 f=fract(x);f=f*f*(3.0-2.0*f);
+                return mix(mix(mix(hash(i+vec3(0,0,0)),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+                           mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
+              void main(){
+                vNormal=normalize(normalMatrix*normal);
+                float n1=noise(position*2.2+vec3(uTime*0.6,uTime*0.4,-uTime*0.5));
+                float n2=noise(position*4.5-vec3(uTime*0.8,-uTime*0.5,uTime*0.4));
+                float disp=(n1*0.65+n2*0.35-0.5)*2.0*(uAmp+uAudio*0.30);
+                vDisp=disp;
+                vec4 mv=modelViewMatrix*vec4(position+normal*disp,1.0);
+                vViewPos=-mv.xyz;
+                gl_Position=projectionMatrix*mv;
+              }
+            `;
+            const fs = `
+              uniform float uGlow; uniform float uAudio; uniform vec3 uColor;
+              varying vec3 vNormal; varying float vDisp; varying vec3 vViewPos;
+              void main(){
+                float ndotv=max(dot(normalize(vNormal),normalize(vViewPos)),0.0);
+                float fresnel=pow(1.0-ndotv,2.3);
+                vec3 col=mix(vec3(0.03,0.008,0.014),uColor*(1.15+uAudio*0.9),smoothstep(-0.2,0.35,vDisp)*0.45+fresnel*0.95)*uGlow;
+                col+=vec3(1.0,0.65,0.72)*pow(fresnel,4.0)*(0.8+uAudio*0.9);
+                gl_FragColor=vec4(col,0.90);
+              }
+            `;
+            const sphere = new THREE.Mesh(new THREE.IcosahedronGeometry(0.92, 5), new THREE.ShaderMaterial({ vertexShader: vs, fragmentShader: fs, uniforms, transparent: true }));
+            scene.add(sphere);
+
+            const lattice = new THREE.Mesh(new THREE.IcosahedronGeometry(1.08, 2), new THREE.MeshBasicMaterial({ color: 0xff2a47, wireframe: true, transparent: true, opacity: 0.25 }));
+            scene.add(lattice);
+
+            // 900 mobile-optimized neural particles
+            const pCount = 900, pPos = new Float32Array(pCount * 3), pSeed = new Float32Array(pCount);
+            for (let i = 0; i < pCount; i++) {
+              const th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1), r = 1.12 + Math.random() * 0.62;
+              pPos[i * 3] = r * Math.sin(ph) * Math.cos(th); pPos[i * 3 + 1] = r * Math.sin(ph) * Math.sin(th); pPos[i * 3 + 2] = r * Math.cos(ph);
+              pSeed[i] = Math.random();
+            }
+            const pGeo = new THREE.BufferGeometry();
+            pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+            pGeo.setAttribute('aSeed', new THREE.BufferAttribute(pSeed, 1));
+            const particles = new THREE.Points(pGeo, new THREE.ShaderMaterial({
+              uniforms: { uTime: uniforms.uTime, uAudio: uniforms.uAudio, uColor: uniforms.uColor },
+              vertexShader: `attribute float aSeed; uniform float uTime; uniform float uAudio; varying float vA;
+                void main(){ float a=uTime*(0.24+aSeed*0.5)*(aSeed>0.5?1.0:-1.0); vec3 p=position; p.xz=mat2(cos(a),-sin(a),sin(a),cos(a))*p.xz; p*=(1.0+uAudio*0.22*aSeed);
+                vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=(1.6+aSeed*2.1+uAudio*1.8)*(4.0/-mv.z); vA=0.25+0.55*aSeed; }`,
+              fragmentShader: `uniform vec3 uColor; varying float vA; void main(){ float d=length(gl_PointCoord-vec2(0.5)); if(d>0.5)discard; gl_FragColor=vec4(mix(uColor,vec3(1.0,0.75,0.8),0.35),smoothstep(0.5,0.05,d)*vA); }`,
+              transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+            }));
+            scene.add(particles);
+
+            const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.40, 0.007, 8, 96), new THREE.MeshBasicMaterial({ color: 0xff2a47, transparent: true, opacity: 0.48 }));
+            ring1.rotation.x = Math.PI * 0.42; scene.add(ring1);
+            const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.58, 0.005, 8, 96, Math.PI * 1.35), new THREE.MeshBasicMaterial({ color: 0xff6b81, transparent: true, opacity: 0.30 }));
+            ring2.rotation.x = -Math.PI * 0.34; ring2.rotation.y = Math.PI * 0.18; scene.add(ring2);
+
+            orbRt.renderer = renderer; ok = true;
+            const anim = () => {
+              orbRt.raf = requestAnimationFrame(anim);
+              const cfg = ORB_CFG[state.orbState] || ORB_CFG.IDLE;
+              orbRt.speed += (cfg.speed - orbRt.speed) * 0.08;
+              orbRt.amp += (cfg.amp - orbRt.amp) * 0.08;
+              orbRt.glow += (cfg.glow - orbRt.glow) * 0.08;
+              for (let i = 0; i < 3; i++) orbRt.col[i] += (cfg.color[i] - orbRt.col[i]) * 0.08;
+              orbRt.t += 0.016 * orbRt.speed;
+
+              let aud = 0;
+              if (state.orbState === 'LISTENING') aud = 0.22 + Math.abs(Math.sin(orbRt.t * 4.8)) * 0.30;
+              else if (state.orbState === 'SPEAKING') aud = 0.26 + Math.abs(Math.sin(orbRt.t * 7.2) * Math.cos(orbRt.t * 3.2)) * 0.58;
+              else if (state.orbState === 'WAKE_DETECTED') aud = 0.80;
+
+              uniforms.uTime.value = orbRt.t; uniforms.uAmp.value = orbRt.amp; uniforms.uAudio.value = aud; uniforms.uGlow.value = orbRt.glow;
+              uniforms.uColor.value.set(orbRt.col[0], orbRt.col[1], orbRt.col[2]);
+              sphere.scale.setScalar(1.0 + Math.sin(orbRt.t * 1.4) * 0.02 + aud * 0.08);
+              lattice.rotation.y += 0.0045 * orbRt.speed; lattice.rotation.x += 0.002 * orbRt.speed;
+              particles.rotation.y -= 0.0022 * orbRt.speed; ring1.rotation.z += 0.008 * cfg.ring; ring2.rotation.z -= 0.010 * cfg.ring;
+              renderer.render(scene, camera);
+            };
+            anim();
+          } catch (_) { ok = false; }
+        }
+        if (!ok) {
+          const c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; c.style.width = '100%'; c.style.height = '100%';
+          host.appendChild(c);
+          const ctx = c.getContext('2d');
+          const cx = c.width / 2, cy = c.height / 2, r = Math.min(cx, cy) * 0.46;
+          const g = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r * 1.4);
+          g.addColorStop(0, 'rgba(255,42,71,0.95)'); g.addColorStop(0.55, 'rgba(225,29,56,0.42)'); g.addColorStop(1, 'rgba(3,3,6,0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r * 1.4, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      // Sheet Waveform Animation
+      let sheetWaveRaf = null;
+      function startSheetWaveform() {
+        if (sheetWaveRaf) cancelAnimationFrame(sheetWaveRaf);
+        const draw = () => {
+          sheetWaveRaf = requestAnimationFrame(draw);
+          const c = document.getElementById('sheet-waveform');
+          if (!c || document.getElementById('arthur-sheet-root').classList.contains('hidden')) return;
+          const ctx = c.getContext('2d'), w = c.width, h = c.height;
+          ctx.clearRect(0, 0, w, h);
+          const bars = 36, bw = (w / bars) - 2, t = performance.now() * 0.005;
+          for (let i = 0; i < bars; i++) {
+            const amp = state.orbState === 'SPEAKING' || state.orbState === 'LISTENING'
+              ? (0.22 + Math.abs(Math.sin(t * 2.1 + i * 0.45)) * 0.72)
+              : (0.08 + Math.abs(Math.sin(t * 0.8 + i * 0.3)) * 0.12);
+            const bh = Math.max(4, amp * (h - 6));
+            ctx.fillStyle = amp > 0.5 ? '#FF6B81' : '#E11D38';
+            ctx.fillRect(i * (bw + 2) + 1, (h - bh) / 2, bw, bh);
+          }
+        };
+        draw();
+      }
+      // Levenshtein-assisted phonetic wake-word matcher so "Arthur" is detected reliably
+      function editDist(a, b) {
+        const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+        for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+        for (let i = 1; i <= a.length; i++) {
+          for (let j = 1; j <= b.length; j++) {
+            dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+          }
+        }
+        return dp[a.length][b.length];
+      }
+
+      // Wake word: whole words only, so "another", "mother" or "authority" never wake Arthur.
+      const WAKE_STRONG = ['arthur', 'arther', 'arthor', 'arter', 'aurthur', 'arthurs', 'arthr'];
+      const WAKE_WEAK = ['author', 'other', 'otha', 'artha', 'ather', 'auther', 'arto'];   // only first, or after hey/ok
+      const WAKE_LEAD = new Set(['hey', 'hi', 'ok', 'okay', 'yo', 'hello', 'oi']);
+      function wakeTokens(text) { return String(text || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean); }
+
+      function detectWakePhrase(text) {
+        const tokens = wakeTokens(text);
+        const target = state.voice.wakePhrase.toLowerCase().trim();
+        const tt = wakeTokens(target);
+        if (tt.length > 1) {   // a custom wake phrase of several words
+          for (let i = 0; i + tt.length <= tokens.length; i++) {
+            if (tt.every((w, k) => tokens[i + k] === w)) return { matched: true, score: 0.98, index: i + tt.length - 1, remainder: tokens.slice(i + tt.length).join(' ') };
+          }
+          return { matched: false, score: 0.12, index: -1, remainder: '' };
+        }
+        const strong = new Set([target, ...(target === 'arthur' ? WAKE_STRONG : [])]);
+        for (let i = 0; i < tokens.length; i++) {
+          const t = tokens[i];
+          const lead = i === 0 || WAKE_LEAD.has(tokens[i - 1]);
+          let score = 0;
+          if (strong.has(t)) score = 0.98;
+          else if (t.length >= 5 && t.length <= 8 && editDist(t, target) <= 1) score = 0.86;
+          else if (lead && target === 'arthur' && WAKE_WEAK.includes(t)) score = 0.8;
+          if (score) return { matched: true, score, index: i, remainder: tokens.slice(i + 1).join(' ') };
+        }
+        return { matched: false, score: 0.12, index: -1, remainder: '' };
+      }
+
+      // The words said to Arthur, without his name: "good morning, Arthur" -> "good morning",
+      // "hey Arthur, post about X" -> "post about X". Punctuation and the speaker's own words stay.
+      function stripWake(text) {
+        const w = detectWakePhrase(text);
+        if (!w.matched) return String(text || '').trim();
+        const words = String(text).trim().split(/\s+/);
+        const nWake = Math.max(1, wakeTokens(state.voice.wakePhrase).length);
+        let seen = -1, at = -1;
+        for (let k = 0; k < words.length; k++) { seen += wakeTokens(words[k]).length; if (seen >= w.index) { at = k; break; } }
+        if (at < 0) return String(text).trim();
+        let from = at - (nWake - 1);
+        if (from > 0 && WAKE_LEAD.has(wakeTokens(words[from - 1])[0])) from -= 1;
+        const kept = words.slice(0, from).concat(words.slice(at + 1)).join(' ');
+        return kept.replace(/^[\s,.;:!?-]+/, '').replace(/[\s,;:-]+$/, '').replace(/\s+([,.!?])/g, '$1').trim();
+      }
+
+      // Arthur hearing his own voice through the speakers.
+      function isEcho(text) {
+        const spoken = state.voice.echoText;
+        if (!spoken || Date.now() > state.voice.echoUntil) return false;
+        const said = new Set(wakeTokens(spoken));
+        const heard = wakeTokens(text);
+        if (!heard.length) return true;
+        return heard.filter(w => said.has(w)).length / heard.length >= 0.6;
+      }
+
+      const ONLY_CUE = /^(stop|wait|hold on|cancel|shut up|quiet|enough|never ?mind|ok|okay|hmm|hm)[\s.!,]*$/i;
+
+      // Two-Stage Interruption Classifier (Noise vs Backchannel vs True Barge-In)
+      const BACKCHANNELS = new Set(['hmm', 'hm', 'okay', 'ok', 'right', 'yeah', 'yep', 'uh huh', 'mm hmm', 'got it', 'sure']);
+      const INTERRUPT_CUES = ['wait', 'stop', 'hold on', 'actually', 'cancel', 'no ', 'only ', 'skip', 'arthur'];
+
+      function classifyDuringSpeech(transcript, durationMs) {
+        const norm = transcript.toLowerCase().replace(/[^a-z\s]/g, '').trim();
+        if (durationMs < 200 && norm.length < 3) return 'NOISE';
+        if (state.voice.backchannelFilter && BACKCHANNELS.has(norm)) return 'BACKCHANNEL';
+        if (INTERRUPT_CUES.some(c => norm.startsWith(c) || norm.includes(' ' + c)) || norm.split(' ').length >= 3 || durationMs >= 380) {
+          return 'BARGE_IN';
+        }
+        return 'BACKCHANNEL';
+      }
+
+
+      // =========================================================================
+      // 3. ARTHUR MOBILE INTERACTION BRIDGE (real: /dashboard/talk, browser voice, wake word)
+      // =========================================================================
+      let availableVoices = [];
+      function loadVoices() {
+        try {
+          availableVoices = window.speechSynthesis.getVoices() || [];
+          if (!state.voice.voiceName && availableVoices.length) {
+            const pick = availableVoices.find(v => /en-(IN|GB)/i.test(v.lang) && /male|daniel|rishi|google uk english male/i.test(v.name)) || availableVoices.find(v => /^en/i.test(v.lang));
+            if (pick) state.voice.voiceName = pick.name;
+          }
+        } catch (_) {}
+      }
+      if (window.speechSynthesis) { loadVoices(); window.speechSynthesis.onvoiceschanged = loadVoices; }
+
+      function setOrb(next, detail) {
+        state.orbState = state.killSwitch ? 'ERROR' : next;
+        state.orbDetail = state.killSwitch ? 'KILL SWITCH ACTIVE' : (detail || ORB_CFG[state.orbState].label);
+        const b = document.getElementById('mob-orb-badge');
+        const d = document.getElementById('mob-orb-detail');
+        const s = document.getElementById('sheet-orb-state');
+        if (b) b.textContent = ORB_CFG[state.orbState].label;
+        if (d) d.textContent = state.orbDetail;
+        if (s) s.textContent = state.orbDetail;
+      }
+
+      // What Arthur says aloud: the first sentences, not a whole brief.
+      function speechText(text) {
+        const flat = String(text || '').replace(/\s+/g, ' ').trim();
+        if (flat.length <= 260) return flat;
+        const parts = flat.match(/[^.!?]+[.!?]+/g) || [flat];
+        let out = '';
+        for (const p of parts) { if ((out + p).length > 260) break; out += p; }
+        return (out || flat.slice(0, 240)).trim() + ' The rest is on screen.';
+      }
+      function cancelSpeech() {
+        if (state.voice.speechTimer) { clearTimeout(state.voice.speechTimer); state.voice.speechTimer = null; }
+        state.voice.isSpeaking = false;
+        state.voice.echoUntil = Date.now() + 1500;
+        try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+      }
+      function finishSpeaking() {
+        if (!state.voice.isSpeaking) return;
+        state.voice.isSpeaking = false;
+        if (state.voice.speechTimer) { clearTimeout(state.voice.speechTimer); state.voice.speechTimer = null; }
+        state.voice.echoUntil = Date.now() + 2500;
+        if (state.orbState !== 'SPEAKING') return;
+        if (state.voice.armed) {   // follow-up window: answer without the wake word
+          state.voice.awakeUntil = Date.now() + 8000;
+          setOrb('LISTENING', 'GO AHEAD · OR SAY "ARTHUR" LATER');
+        } else setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK');
+        if (liveHeld) refreshLive();
+      }
+      function speakArthur(text) {
+        cancelSpeech();
+        if (state.killSwitch || !state.connected) return;
+        const say = speechText(text);
+        if (!say) return;
+        state.voice.isSpeaking = true;
+        state.voice.echoText = say; state.voice.echoUntil = Infinity;
+        setOrb('SPEAKING', 'SPEAKING · TAP ORB TO INTERRUPT');
+        state.voice.speechTimer = setTimeout(finishSpeaking, Math.max(3000, say.length * 85) + 2500);   // some phones never fire onend
+        try {
+          if (window.speechSynthesis) {
+            const utt = new SpeechSynthesisUtterance(say);
+            const chosen = availableVoices.find(v => v.name === state.voice.voiceName);
+            if (chosen) utt.voice = chosen;
+            utt.rate = state.voice.speechRate; utt.pitch = state.voice.speechPitch;
+            utt.onend = finishSpeaking; utt.onerror = finishSpeaking;
+            window.speechSynthesis.speak(utt);
+          }
+        } catch (_) {}
+      }
+      function interruptArthur(detail) {
+        cancelSpeech();
+        setOrb('INTERRUPTED', detail || 'INTERRUPTED · LISTENING...');
+        setTimeout(() => {
+          if (state.orbState !== 'INTERRUPTED') return;
+          if (state.voice.armed) { state.voice.awakeUntil = Date.now() + 10000; setOrb('LISTENING', 'LISTENING FOR REFINED COMMAND...'); }
+          else setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK');
+        }, 350);
+      }
+
+      // Sends what was typed or said to the Dispatcher, the same path as Telegram and the command center.
+      function dispatchMobileCommand(raw, source = 'text') {
+        const text = (raw || '').trim();
+        if (!text) return;
+        if (state.killSwitch) { showToast('Blocked: Kill switch is active.'); return; }
+        if (!state.connected) { showToast('Offline: could not reach Arthur.'); return; }
+        if (state.voice.isSpeaking) {
+          if (classifyDuringSpeech(text, text.length * 45) === 'BACKCHANNEL') return;
+          cancelSpeech();
+        }
+        state.messages.push({ role: 'user', time: nowIst(), text, source });
+        setOrb('PROCESSING', 'ROUTING TO ANANTAM DISPATCHER...');
+        saveConversation(); updateSheetReply();
+        if (state.tab === 'chat') renderView();
+        const before = new Set(state.approvals.filter(a => a.status === 'PENDING').map(a => a.id));
+        liveTalk({ text }).then(j => afterReply(j, before)).catch(err => {
+          state.messages.push({ role: 'arthur', time: nowIst(), text: err.message });
+          setOrb('ERROR', 'COULD NOT REACH THE SERVER'); saveConversation(); updateSheetReply(); renderView();
+          setTimeout(() => { if (state.orbState === 'ERROR' && !state.killSwitch) setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); }, 2500);
+        });
+      }
+      async function afterReply(j, before) {
+        const msgs = j.messages || [];
+        const reply = msgs.join('\n\n') || 'Done.';
+        if (j.heard) state.messages.push({ role: 'user', time: nowIst(), text: j.heard, source: 'voice' });
+        await refreshLive();
+        // A request that produced something to approve shows its card right in the conversation.
+        const fresh = state.approvals.filter(a => a.status === 'PENDING' && !before.has(a.id)).map(a => a.id);
+        state.messages.push({ role: 'arthur', time: nowIst(), text: reply, approvals: fresh });
+        saveConversation(); updateSheetReply();
+        if (state.tab === 'chat' || state.tab === 'core') renderView();
+        let say = msgs[0] || reply;
+        if (fresh.length && !/approv/i.test(say)) say += ' It is waiting for your approval.';
+        speakArthur(say);
+      }
+
+      // ---- the microphone: wake word with the browser's speech recognition, or a recording sent to the server ----
+      let speechRec = null, srBase = 0, srLen = 0, srRestarts = 0, srDropAt = 0, srDropLen = 0, pendingTurn = '', endpointTimer = null;
+      let recorder = null, recChunks = [], recStream = null;
+      const SR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+
+      function resultsText(results, from) {
+        let s = '';
+        for (let i = from; i < results.length; i++) s += results[i][0].transcript + ' ';
+        return s.replace(/\s+/g, ' ').trim();
+      }
+      function startRecognition() {
+        const Rec = SR(); if (!Rec) return false;
+        try {
+          if (speechRec) { try { speechRec.onend = null; speechRec.abort(); } catch (_) {} }
+          speechRec = new Rec();
+          speechRec.continuous = true; speechRec.interimResults = true; speechRec.maxAlternatives = 1; speechRec.lang = 'en-IN';
+          srBase = 0; srLen = 0; srDropAt = 0;
+          speechRec.onresult = (event) => { srRestarts = 0; handleSpeech(event.results); };
+          speechRec.onerror = (e) => {
+            if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { stopVoice(); showToast('Microphone blocked. Allow the mic for this site, then tap the core again.'); }
+            else if (e.error === 'audio-capture') { stopVoice(); showToast('No microphone found.'); }
+          };
+          // Phones end a listening session after silence: send what was heard, then reopen.
+          speechRec.onend = () => {
+            if (pendingTurn) flushTurn();
+            if (!state.voice.armed) return;
+            srRestarts++;
+            setTimeout(() => { if (state.voice.armed && speechRec) startRecognition(); }, Math.min(4000, 150 * srRestarts));
+          };
+          speechRec.start();
+          return true;
+        } catch (_) { return false; }
+      }
+      function handleSpeech(results) {
+        if (!state.voice.armed) return;
+        srLen = results.length;
+        if (srDropAt && Date.now() > srDropAt) { srBase = Math.max(srBase, srDropLen); srDropAt = 0; }
+        const lastIsFinal = results.length && results[results.length - 1].isFinal;
+        const fresh = resultsText(results, srBase);
+        if (!fresh) return;
+        if (isEcho(fresh)) { if (lastIsFinal) srBase = srLen; return; }
+        const now = Date.now();
+        if (state.voice.isSpeaking) {      // talking over Arthur: "hmm" is ignored, anything else makes him stop and listen
+          const cls = classifyDuringSpeech(fresh, fresh.length * 45);
+          if (cls === 'NOISE') return;
+          if (cls === 'BACKCHANNEL') { if (lastIsFinal) srBase = srLen; return; }
+          cancelSpeech(); state.voice.awakeUntil = now + 10000;
+        }
+        const awake = now < state.voice.awakeUntil || !!pendingTurn;
+        if (!awake) {
+          const w = detectWakePhrase(fresh);
+          if (!w.matched) { if (lastIsFinal && !srDropAt) { srDropAt = now + 3000; srDropLen = srLen; } return; }
+          srDropAt = 0;
+          setOrb('WAKE_DETECTED', 'WAKE WORD "ARTHUR" DETECTED');
+        }
+        pendingTurn = stripWake(fresh);
+        state.voice.awakeUntil = Math.max(state.voice.awakeUntil, now + 8000);
+        if (state.orbState !== 'WAKE_DETECTED' || pendingTurn) setOrb('LISTENING', pendingTurn ? `HEARING · "${pendingTurn.slice(-60)}"` : 'LISTENING FOR COMMAND...');
+        if (endpointTimer) clearTimeout(endpointTimer);
+        endpointTimer = setTimeout(flushTurn, state.voice.endpointSilenceMs);
+      }
+      function flushTurn() {
+        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
+        const text = (pendingTurn || '').trim();
+        pendingTurn = ''; srBase = srLen; srDropAt = 0;
+        if (text.length < 2 || ONLY_CUE.test(text)) { if (state.voice.armed && !state.voice.isSpeaking) setOrb('LISTENING', 'LISTENING...'); return; }
+        dispatchMobileCommand(text, 'voice');
+      }
+      // Drop back to wake-word standby once the follow-up window closes.
+      setInterval(() => {
+        if (!state.voice.armed || state.voice.recording || pendingTurn || state.voice.isSpeaking) return;
+        if (['LISTENING', 'WAKE_DETECTED'].includes(state.orbState) && Date.now() > state.voice.awakeUntil) {
+          setOrb('IDLE', 'MIC ARMED · SAY "ARTHUR"');
+          if (liveHeld) refreshLive();
+        }
+      }, 500);
+
+      // No speech recognition in this browser (e.g. some iPhones): record, then the server transcribes through the router.
+      async function startRecording() {
+        if (!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { showToast('This browser cannot listen. Type to Arthur instead.'); return; }
+        try { recStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+        catch (_) { showToast('Microphone blocked. Allow the mic for this site, then tap again.'); return; }
+        recChunks = [];
+        recorder = new MediaRecorder(recStream);
+        recorder.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
+        recorder.onstop = sendRecording;
+        recorder.start();
+        state.voice.recording = true; state.voice.armed = true;
+        setOrb('LISTENING', 'RECORDING · TAP AGAIN TO SEND');
+        setTimeout(() => { if (recorder && recorder.state === 'recording') recorder.stop(); }, 55000);
+      }
+      function sendRecording() {
+        const blob = new Blob(recChunks, { type: (recorder && recorder.mimeType) || 'audio/webm' });
+        if (recStream) recStream.getTracks().forEach(t => t.stop());
+        recorder = null; recStream = null; state.voice.recording = false; state.voice.armed = false;
+        if (!blob.size) { setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); return; }
+        setOrb('PROCESSING', 'TRANSCRIBING...');
+        const before = new Set(state.approvals.filter(a => a.status === 'PENDING').map(a => a.id));
+        fetch('/dashboard/talk/voice', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': blob.type, 'X-CSRF': LIVE.csrf }, body: blob })
+          .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.detail || 'That did not go through.'); return j; })
+          .then(j => afterReply(j, before))
+          .catch(err => { showToast(err.message); setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); });
+      }
+
+      function stopVoice() {
+        state.voice.armed = false; state.voice.awakeUntil = 0; pendingTurn = '';
+        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
+        if (speechRec) { try { speechRec.onend = null; speechRec.abort(); } catch (_) {} speechRec = null; }
+        if (recorder && recorder.state === 'recording') { recorder.onstop = null; recorder.stop(); }
+        if (recStream) recStream.getTracks().forEach(t => t.stop());
+        recorder = null; recStream = null; state.voice.recording = false;
+        setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK');
+      }
+
+      // Tap the core (or the sheet's mic): interrupt Arthur, start listening, or stop.
+      function toggleVoiceArm() {
+        if (state.killSwitch) { showToast('Blocked: Kill switch is active.'); return; }
+        if (state.voice.isSpeaking || state.orbState === 'SPEAKING') { interruptArthur(); showToast('Speech interrupted cleanly.'); return; }
+        if (state.voice.recording) { if (recorder && recorder.state === 'recording') recorder.stop(); return; }
+        if (state.voice.armed) {
+          const listening = state.orbState === 'LISTENING' || state.orbState === 'WAKE_DETECTED' || pendingTurn;
+          if (!listening) { state.voice.awakeUntil = Date.now() + 10000; setOrb('LISTENING', 'LISTENING · SPEAK NOW'); return; }
+          stopVoice(); showToast('Voice listener muted.'); return;
+        }
+        if (SR()) {
+          state.voice.armed = true;
+          if (!startRecognition()) { state.voice.armed = false; startRecording(); return; }
+          state.voice.awakeUntil = Date.now() + 10000;
+          setOrb('LISTENING', 'MIC ARMED · SPEAK NOW (SAY "ARTHUR" ANY TIME LATER)');
+          showToast('Voice listener armed.');
+        } else startRecording();
+      }
+
+      function openArthurSheet() {
+        updateSheetReply();
+        document.getElementById('sheet-orb-state').textContent = state.orbDetail;
+        document.getElementById('arthur-sheet-root').classList.remove('hidden');
+        startSheetWaveform();
+        if (window.lucide) lucide.createIcons();
+      }
+      function closeArthurSheet() { document.getElementById('arthur-sheet-root').classList.add('hidden'); }
+      function updateSheetReply() {
+        const last = state.messages[state.messages.length - 1];
+        const el = document.getElementById('sheet-last-reply');
+        if (el && last) el.innerHTML = `<span class="text-crimson-hot">${last.role === 'user' ? 'YOU:' : 'ARTHUR:'}</span> ${escapeHtml(last.text)}`;
+      }
+
+      // =========================================================================
+      // 4. BOTTOM NAVIGATION & VIEW RENDERERS
+      // =========================================================================
+      const BOTTOM_TABS = [
+        { id: 'core', label: 'Core', icon: 'radar' },
+        { id: 'chat', label: 'Chat', icon: 'message-square' },
+        { id: 'approvals', label: 'Approvals', icon: 'shield-check' },
+        { id: 'social', label: 'Social', icon: 'share-2' },
+        { id: 'menu', label: 'Menu', icon: 'grid' }
+      ];
+
+      function renderNav() {
+        const pending = state.approvals.filter(a => a.status === 'PENDING').length;
+        const nav = document.getElementById('mob-bottom-nav');
+        nav.innerHTML = BOTTOM_TABS.map(t => {
+          const isMenuActive = t.id === 'menu' && ['departments', 'operations', 'team', 'settings'].includes(state.tab);
+          const active = state.tab === t.id || isMenuActive;
+          const badge = t.id === 'approvals' && pending > 0 ? `<span class="absolute -top-1 right-2.5 w-4 h-4 rounded-full bg-crimson text-white font-tech text-[9px] flex items-center justify-center">${pending}</span>` : '';
+          return `
+            <button type="button" data-mtab="${t.id}" class="relative flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors ${active ? 'text-white' : 'text-[#7E859A]'}">
+              ${badge}
+              <i data-lucide="${t.icon}" class="w-5 h-5 ${active ? 'text-crimson-bright' : ''}"></i>
+              <span class="font-hud text-[9px] tracking-wider mt-1 ${active ? 'text-crimson-hot' : ''}">${t.label}</span>
+            </button>
+          `;
+        }).join('');
+
+        nav.querySelectorAll('[data-mtab]').forEach(b => b.addEventListener('click', () => {
+          if (b.dataset.mtab === 'menu') {
+            document.getElementById('menu-sheet-root').classList.remove('hidden');
+            if (window.lucide) lucide.createIcons();
+            return;
+          }
+          go(b.dataset.mtab);
+        }));
+
+        // Show persistent floating Arthur orb on every screen EXCEPT Core (where full orb is centered) and Chat
+        // (its own message bar sits where the orb floats, and the orb would cover SEND)
+        const fab = document.getElementById('btn-floating-arthur');
+        const noFab = state.tab === 'core' || state.tab === 'chat';
+        if (fab) {
+          fab.classList.toggle('hidden', noFab);
+          fab.classList.toggle('flex', !noFab);
+        }
+        if (window.lucide) lucide.createIcons();
+      }
+      function go(tab) { state.tab = tab; renderNav(); renderView(); }
+
+      function renderView() {
+        const root = document.getElementById('mob-root');
+        if (state.tab !== 'core') destroyOrb();
+        const same = root.dataset.tab === state.tab;
+        root.dataset.tab = state.tab;
+        const keep = same ? window.scrollY : 0;
+        if (!same) { root.classList.remove('view-enter'); void root.offsetWidth; root.classList.add('view-enter'); }
+
+        switch (state.tab) {
+          case 'core': renderCoreView(root); break;
+          case 'chat': renderChatView(root); break;
+          case 'approvals': renderApprovalsView(root); break;
+          case 'social': renderSocialView(root); break;
+          case 'departments': renderDepartmentsView(root); break;
+          case 'operations': renderOperationsView(root); break;
+          case 'team': renderTeamView(root); break;
+          case 'settings': renderSettingsView(root); break;
+        }
+        root.scrollTop = 0; window.scrollTo(0, keep);
+        if (window.lucide) lucide.createIcons();
+      }
+
+      // --- 1. MOBILE CORE HOME (Arthur Orb Centered + Scrollable HUD Feed Below) ---
+      function renderCoreView(root) {
+        const pending = state.approvals.filter(a => a.status === 'PENDING');
+        const vetoPost = state.posts.find(p => p.status === 'SCHEDULED');
+        const lastMsg = state.messages[state.messages.length - 1];
+        const deptsLive = state.departments.filter(d => d.status === 'ACTIVE').length;
+        const ops = state.operations.slice(0, 3);
+
+        root.innerHTML = `
+          <div class="space-y-4">
+            <!-- Hero Section: Arthur Orb Centered on Open -->
+            <section class="min-h-[66vh] flex flex-col items-center justify-center text-center pt-2 pb-1">
+              <div id="mob-orb-badge" class="px-3 py-0.5 rounded-full bg-crimson/20 border border-crimson-bright/50 font-hud text-[9px] tracking-[0.24em] text-white">${ORB_CFG[state.orbState].label}</div>
+
+              <div class="relative flex items-center justify-center my-2">
+                <div id="mob-orb-host" class="w-64 h-64 cursor-pointer active:scale-95 transition-transform" title="Tap Arthur Orb to speak or interrupt"></div>
+                <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                  <div class="font-hud text-lg font-extrabold tracking-[0.26em] text-white core-glow">A.R.T.H.U.R.</div>
+                  <div class="font-tech text-[9px] tracking-[0.22em] text-crimson-hot mt-0.5">TAP CORE TO SPEAK</div>
+                </div>
+              </div>
+
+              <div id="mob-orb-detail" class="font-tech text-[11px] text-[#C8CEE0] tracking-wider">${escapeHtml(state.orbDetail)}</div>
+
+              <!-- Quick Inline Command Bar -->
+              <form id="mob-home-cmd" class="w-full mt-4 flex items-center gap-2">
+                <input id="mob-home-input" type="text" placeholder='Ask Arthur or say "Arthur"...' class="flex-1 h-11 bg-black/70 border border-crimson/35 focus:border-crimson-bright rounded-xl px-3.5 text-sm font-tech text-white placeholder-[#6D7386] outline-none" />
+                <button type="submit" class="h-11 px-4 rounded-xl bg-crimson active:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">SEND</button>
+              </form>
+
+              <!-- Tactile Quick Prompts -->
+              <div class="w-full mt-3 flex gap-2 overflow-x-auto scrollbar-none pb-1">
+                <button type="button" data-go="approvals" class="shrink-0 px-3 py-1.5 rounded-full bg-crimson/15 border border-crimson/40 font-tech text-[11px] text-white">Approvals (${pending.length})</button>
+                <button type="button" data-q="What deadlines are coming up?" class="shrink-0 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 font-tech text-[11px] text-[#D8DCE8]">Deadlines</button>
+                <button type="button" id="btn-mob-wake-test" class="shrink-0 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 font-tech text-[11px] text-crimson-hot">Test "Arthur"</button>
+              </div>
+            </section>
+
+            <!-- Scrollable Telemetry Below the Fold -->
+            <div class="hud-card rounded-2xl p-4 space-y-2">
+              <div class="flex items-center justify-between font-hud text-[9px] tracking-[0.2em] text-crimson-hot">
+                <span>LATEST RESPONSE</span>
+                <span class="font-tech text-[#7E859A]">${lastMsg ? escapeHtml(lastMsg.time) : ''}</span>
+              </div>
+              <p class="text-xs font-tech text-[#E4E7F0] leading-relaxed whitespace-pre-line max-h-64 overflow-y-auto scrollbar-none">${lastMsg ? escapeHtml(lastMsg.text) : ''}</p>
+            </div>
+
+            <!-- Quick KPI Row -->
+            <div class="grid grid-cols-3 gap-2.5">
+              <button type="button" data-go="approvals" class="hud-card rounded-xl p-3 text-left">
+                <div class="font-tech text-[9px] text-[#8E95A8]">APPROVALS</div>
+                <div class="font-hud text-lg font-bold text-amber-300 mt-0.5">${pending.length}</div>
+              </button>
+              <button type="button" data-go="social" class="hud-card rounded-xl p-3 text-left">
+                <div class="font-tech text-[9px] text-[#8E95A8]">SCHEDULED</div>
+                <div class="font-hud text-lg font-bold text-crimson-hot mt-0.5">${state.posts.filter(p => p.status === 'SCHEDULED').length}</div>
+              </button>
+              <button type="button" data-go="departments" class="hud-card rounded-xl p-3 text-left">
+                <div class="font-tech text-[9px] text-[#8E95A8]">DEPTS LIVE</div>
+                <div class="font-hud text-lg font-bold text-emerald-400 mt-0.5">${deptsLive}</div>
+              </button>
+            </div>
+
+            <!-- Autonomy Veto Card (Scrollable) -->
+            ${vetoPost ? `
+              <div class="hud-card rounded-2xl p-4 space-y-2.5 border-amber-500/35">
+                <div class="flex items-center justify-between">
+                  <span class="font-hud text-[9px] tracking-[0.2em] text-amber-300">AUTONOMY VETO WINDOW</span>
+                  <span class="font-tech text-[10px] text-amber-200">${escapeHtml(vetoPost.veto || '')}</span>
+                </div>
+                <div class="text-sm font-bold text-white">${escapeHtml(vetoPost.title)}</div>
+                <div class="flex gap-2 pt-1">
+                  <button type="button" data-stop-p="${escapeHtml(vetoPost.id)}" class="flex-1 py-2 rounded-xl bg-crimson/25 border border-crimson-bright/60 font-hud text-[10px] tracking-widest text-white">STOP PUBLISH</button>
+                  <button type="button" data-insp-p="${escapeHtml(vetoPost.id)}" class="px-4 py-2 rounded-xl bg-white/[0.06] font-tech text-xs text-[#D8DCE8]">Inspect</button>
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- Active Operations Preview -->
+            <div class="hud-card rounded-2xl p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="font-hud text-[9px] tracking-[0.2em] text-crimson-hot">ACTIVE OPERATIONS</span>
+                <button type="button" data-go="operations" class="font-tech text-[10px] text-[#9AA0B4]">VIEW ALL →</button>
+              </div>
+              ${ops.map(op => `
+                <div class="space-y-1">
+                  <div class="flex justify-between text-xs"><span class="font-semibold text-white truncate">${escapeHtml(op.title)}</span><span class="font-tech text-crimson-hot">${op.progress}%</span></div>
+                  <div class="h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-crimson-bright" style="width:${op.progress}%"></div></div>
+                </div>
+              `).join('') || '<div class="font-tech text-[11px] text-[#8E95A8]">Nothing running right now.</div>'}
+            </div>
+          </div>
+        `;
+
+        mountMobileOrb(document.getElementById('mob-orb-host'));
+        document.getElementById('mob-orb-host').addEventListener('click', toggleVoiceArm);
+        document.getElementById('mob-home-cmd').addEventListener('submit', (e) => { e.preventDefault(); const i = document.getElementById('mob-home-input'); dispatchMobileCommand(i.value); i.value = ''; });
+        document.getElementById('btn-mob-wake-test').addEventListener('click', () => {
+          if (!state.voice.armed) { toggleVoiceArm(); return; }
+          setOrb('WAKE_DETECTED', 'WAKE WORD "ARTHUR" DETECTED');
+          state.voice.awakeUntil = Date.now() + 10000;
+          setTimeout(() => { if (state.orbState === 'WAKE_DETECTED') setOrb('LISTENING', 'LISTENING FOR COMMAND...'); }, 450);
+        });
+        wireCommon(root);
+      }
+
+      // Links shared by every view: quick prompts, jumps, veto stops and post inspection.
+      function wireCommon(root) {
+        root.querySelectorAll('[data-q]').forEach(b => b.addEventListener('click', () => dispatchMobileCommand(b.dataset.q)));
+        root.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
+        root.querySelectorAll('[data-stop-p]').forEach(b => b.addEventListener('click', () => { b.disabled = true; liveVeto(b.dataset.stopP); }));
+        root.querySelectorAll('[data-insp-p]').forEach(b => b.addEventListener('click', () => openPostSheet(b.dataset.inspP)));
+        root.querySelectorAll('[data-mapp]').forEach(b => b.addEventListener('click', () => {
+          const item = state.approvals.find(x => x.id === b.dataset.id);
+          if (!item) return;
+          root.querySelectorAll(`[data-id="${CSS.escape(item.id)}"]`).forEach(x => { x.disabled = true; });
+          liveDecide(item.id, b.dataset.mapp === 'APPROVE' ? 'approve' : 'reject');
+        }));
+      }
+
+      function approvalCard(a, compact) {
+        return `
+              <div class="hud-card rounded-2xl p-4 space-y-2.5 ${compact ? 'mt-2.5' : ''}">
+                <div class="flex items-center justify-between font-tech text-[10px]">
+                  <span class="text-crimson-hot">${escapeHtml(a.dept)}</span>
+                  <span class="px-2 py-0.5 rounded bg-white/10 text-white">${a.risk} RISK</span>
+                </div>
+                <div class="text-sm font-bold text-white">${escapeHtml(a.title)}</div>
+                <p class="text-xs text-[#B4BACB] whitespace-pre-line">${escapeHtml(a.summary)}</p>
+                ${a.status !== 'PENDING' ? `<div class="font-hud text-[10px] tracking-widest text-[#8E95A8]">${a.status}</div>` : a.canApprove ? `
+                <div class="grid grid-cols-2 gap-2 pt-2">
+                  <button type="button" data-mapp="APPROVE" data-id="${escapeHtml(a.id)}" class="py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/45 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button>
+                  <button type="button" data-mapp="REJECT" data-id="${escapeHtml(a.id)}" class="py-2.5 rounded-xl bg-crimson/20 border border-crimson/50 font-hud text-[10px] tracking-widest text-crimson-hot">REJECT</button>
+                </div>` : '<div class="font-tech text-[10px] text-amber-300">Waiting for someone who can approve this.</div>'}
+              </div>`;
+      }
+
+      // --- 2. MOBILE CHAT VIEW ---
+      function renderChatView(root) {
+        root.innerHTML = `
+          <div class="space-y-3">
+            <div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">ARTHUR CONVERSATION</div>
+            <div class="space-y-3">
+              ${state.messages.map(m => `
+                <div class="flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}">
+                  <div class="max-w-[88%] rounded-2xl px-4 py-3 text-sm ${m.role === 'user' ? 'bg-crimson/25 border border-crimson/50 text-white' : 'hud-card text-[#ECEEF4]'}">
+                    <div class="font-tech text-[9px] text-crimson-hot mb-1">${m.role === 'user' ? 'YOU' : 'A.R.T.H.U.R.'} · ${escapeHtml(m.time)}</div>
+                    <p class="leading-relaxed whitespace-pre-line">${escapeHtml(m.text)}</p>
+                    ${(m.approvals || []).map(id => state.approvals.find(a => a.id === id)).filter(Boolean).map(a => approvalCard(a, true)).join('')}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+            <form id="mob-chat-form" class="pt-2 flex gap-2">
+              <input id="mob-chat-input" type="text" placeholder="Message Arthur..." class="flex-1 h-11 bg-black/75 border border-white/15 focus:border-crimson-bright rounded-xl px-3.5 text-sm font-tech text-white outline-none" />
+              <button type="submit" class="h-11 px-4 rounded-xl bg-crimson text-white font-hud text-[10px] tracking-widest">SEND</button>
+            </form>
+          </div>
+        `;
+        document.getElementById('mob-chat-form').addEventListener('submit', (e) => { e.preventDefault(); const i = document.getElementById('mob-chat-input'); dispatchMobileCommand(i.value); i.value = ''; });
+        wireCommon(root);
+      }
+
+      // --- 3. MOBILE APPROVALS ---
+      function renderApprovalsView(root) {
+        const pending = state.approvals.filter(a => a.status === 'PENDING');
+        root.innerHTML = `
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="font-hud text-xs tracking-[0.2em] text-crimson-hot">APPROVALS QUEUE</span>
+              <span class="font-tech text-xs text-amber-300">${pending.length} PENDING</span>
+            </div>
+            ${pending.map(a => approvalCard(a, false)).join('') || '<div class="hud-card rounded-2xl p-8 text-center font-tech text-xs text-[#8E95A8]">All approvals cleared.</div>'}
+          </div>
+        `;
+        wireCommon(root);
+      }
+
+      // --- 4. MOBILE SOCIAL STUDIO ---
+      function renderSocialView(root) {
+        const filters = ['ALL', 'AWAITING_APPROVAL', 'SCHEDULED', 'DRAFT', 'PUBLISHED'];
+        const list = state.socialFilter === 'ALL' ? state.posts : state.posts.filter(p => p.status === state.socialFilter);
+        root.innerHTML = `
+          <div class="space-y-3">
+            <div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">SOCIAL STUDIO</div>
+            <div class="flex gap-1.5 overflow-x-auto scrollbar-none pb-1">
+              ${filters.map(f => `<button type="button" data-msf="${f}" class="shrink-0 px-3 py-1.5 rounded-lg font-hud text-[9px] tracking-widest border ${state.socialFilter === f ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.04] border-white/10 text-[#8E95A8]'}">${f.replace(/_/g, ' ')}</button>`).join('')}
+            </div>
+            <div class="space-y-3">
+              ${list.map(p => `
+                <button type="button" data-insp-p="${escapeHtml(p.id)}" class="w-full text-left hud-card rounded-2xl p-4 space-y-2 active:scale-[0.99] transition-transform">
+                  <div class="flex justify-between font-tech text-[10px]">
+                    <span class="text-crimson-hot">${escapeHtml(p.platform)} · ${escapeHtml(p.format)}</span>
+                    <span class="px-2 py-0.5 rounded bg-white/10 text-white">${p.status.replace(/_/g, ' ')}</span>
+                  </div>
+                  <div class="text-sm font-bold text-white">${escapeHtml(p.title)}</div>
+                  <p class="text-xs text-[#A8B0C2] line-clamp-2">${escapeHtml(p.caption)}</p>
+                </button>
+              `).join('') || '<div class="hud-card rounded-2xl p-8 text-center font-tech text-xs text-[#8E95A8]">No posts here yet. Ask Arthur: "make a post about ..."</div>'}
+            </div>
+          </div>
+        `;
+        root.querySelectorAll('[data-msf]').forEach(b => b.addEventListener('click', () => { state.socialFilter = b.dataset.msf; renderView(); }));
+        wireCommon(root);
+      }
+
+      function openPostSheet(id) {
+        const p = state.posts.find(x => x.id === id); if (!p) return;
+        const panel = document.getElementById('detail-sheet-panel');
+        const pending = p.status === 'AWAITING_APPROVAL';
+        panel.innerHTML = `
+          <div class="w-10 h-1 rounded-full bg-white/20 mx-auto"></div>
+          <div class="flex justify-between items-start">
+            <div><div class="font-tech text-[10px] text-crimson-hot">${escapeHtml(p.platform)} · ${escapeHtml(p.format)}</div><h3 class="font-hud text-sm font-bold text-white mt-0.5">${escapeHtml(p.title)}</h3></div>
+            <button id="det-close" type="button" class="p-1.5 rounded-full bg-white/10 text-[#9AA0B4]"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <textarea id="det-cap" rows="4" ${pending && p.canApprove ? '' : 'readonly'} class="w-full rounded-xl bg-black/70 border border-white/15 p-3 text-sm font-tech text-white outline-none">${escapeHtml(p.caption)}</textarea>
+          <div class="grid grid-cols-2 gap-2">
+            ${pending && p.canApprove ? `<button id="det-save" type="button" class="py-2.5 rounded-xl bg-white/10 font-hud text-[10px] tracking-widest text-white">SAVE CAPTION</button>` : '<div></div>'}
+            ${p.status === 'SCHEDULED' ? `<button id="det-stop" type="button" class="py-2.5 rounded-xl bg-crimson font-hud text-[10px] tracking-widest text-white">STOP VETO</button>` : pending && p.canApprove ? `<button id="det-app" type="button" class="py-2.5 rounded-xl bg-emerald-500/25 border border-emerald-500/45 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button>` : ''}
+          </div>
+        `;
+        document.getElementById('detail-sheet-root').classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+        document.getElementById('det-close').addEventListener('click', closeDetailSheet);
+        // A new caption goes back to the drafter as a change request, so the gate and the critic see it again.
+        const sv = document.getElementById('det-save'); if (sv) sv.addEventListener('click', () => {
+          const capText = document.getElementById('det-cap').value.trim();
+          closeDetailSheet();
+          if (!capText || capText === p.caption) return;
+          liveChanges(p.id, 'Use this caption instead:\n' + capText);
+        });
+        const st = document.getElementById('det-stop'); if (st) st.addEventListener('click', () => { closeDetailSheet(); liveVeto(p.id); });
+        const ap = document.getElementById('det-app'); if (ap) ap.addEventListener('click', () => { closeDetailSheet(); liveDecide(p.id, 'approve'); });
+      }
+      function closeDetailSheet() { document.getElementById('detail-sheet-root').classList.add('hidden'); if (liveHeld) refreshLive(); }
+
+      // --- 5. MENU SUB-VIEWS (Departments, Operations, Team, Settings) ---
+      function renderDepartmentsView(root) {
+        root.innerHTML = `
+          <div class="space-y-3">
+            <div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">DEPARTMENTS</div>
+            ${state.departments.map(d => `
+              <div class="hud-card rounded-2xl p-4 flex items-center justify-between">
+                <div><div class="text-sm font-bold text-white">${escapeHtml(d.name)}</div><div class="font-tech text-[11px] text-[#8E95A8]">${escapeHtml(d.meta)}</div></div>
+                <span class="font-tech text-[10px] ${d.status === 'ACTIVE' ? 'text-emerald-400' : 'text-[#8E95A8]'}">● ${d.status}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      // Operations: the funnel and pipelines in the design's cards, then hand-offs, calls with leads, away mode and the brief.
+      function renderOperationsView(root) {
+        const p = LIVE.picture || {};
+        const card = (title, inner) => `<div class="hud-card rounded-2xl p-4 space-y-2.5"><div class="font-hud text-[9px] tracking-[0.2em] text-crimson-hot">${title}</div>${inner}</div>`;
+        const row = (tag, text, tone) => `<div class="flex items-start gap-2 text-xs text-[#DCE0EA]"><span class="shrink-0 px-1.5 py-0.5 rounded font-tech text-[9px] ${tone}">${tag}</span><span>${escapeHtml(text)}</span></div>`;
+        const blocks = [];
+        if (state.jobs.length) {
+          blocks.push(card('HAND-OFFS', state.jobs.map(j => `
+            <div class="flex items-center justify-between gap-2 py-1.5 border-b border-white/[0.06] last:border-0">
+              <div class="min-w-0"><div class="text-xs font-bold text-white">${escapeHtml(j.title)}</div><div class="font-tech text-[10px] text-[#8E95A8]">${j.claimed ? 'CLAIMED' : 'OPEN'}${j.due ? ' · due ' + escapeHtml(j.due) : ''}</div></div>
+              <button type="button" data-job="${escapeHtml(j.id)}" data-verb="${j.claimed ? 'done' : 'claim'}" class="shrink-0 px-3 py-1 rounded-lg bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">${j.claimed ? 'DONE' : 'CLAIM'}</button>
+            </div>`).join('')));
+        }
+        if (p.calls) {
+          const c = p.calls;
+          const rows = c.agreed.map(x => row('BOOKED', `${x.when}: ${x.org}`, 'bg-emerald-500/20 text-emerald-300'))
+            .concat(c.offered.map(x => row('OFFERED', `${x.org}: ${x.slots.join(' or ')}`, 'bg-crimson/20 text-crimson-hot')));
+          const waiting = c.waiting.map(x => `<form data-free-for="${escapeHtml(x.org)}" class="space-y-1.5 pt-1"><div class="text-xs font-bold text-white">${escapeHtml(x.org)}</div>${c.can_answer ? `<div class="flex gap-2"><input type="text" placeholder="When you're free, e.g. Thursday after 5" class="flex-1 min-w-0 h-10 bg-black/70 border border-white/15 focus:border-crimson-bright rounded-xl px-3 text-xs font-tech text-white outline-none" /><button type="submit" class="shrink-0 h-10 px-3 rounded-xl bg-crimson text-white font-hud text-[9px] tracking-widest">PROPOSE</button></div>` : '<span class="font-tech text-[10px] text-amber-300">WANTS A CALL</span>'}</form>`).join('');
+          blocks.push(card('CALLS WITH LEADS', (rows.join('') || '<div class="font-tech text-[11px] text-[#8E95A8]">No calls booked or offered yet.</div>') + (waiting ? `<div class="pt-2 border-t border-white/[0.07] space-y-2"><div class="font-tech text-[10px] text-[#8E95A8]">WAITING FOR A TIME FROM YOU</div>${waiting}</div>` : '')));
+        }
+        if (p.away) {
+          const a = p.away;
+          const acting = a.acting.length ? `Acting founder: ${a.acting.join(', ')} (gets the approval cards).` : 'No acting founder set: approvals wait for you. In chat: "acting founder: Name until 15/12".';
+          const inner = a.on
+            ? `<div class="text-sm font-bold text-white">ON ${a.back_on ? '· BACK ' + escapeHtml(a.back_on) : '· UNTIL YOU SAY "I\'M BACK"'}</div><div class="font-tech text-[11px] text-[#9AA0B4]">${a.held} held for the morning digest · ${a.urgent} urgent sent straight away</div>${(a.held_preview || []).map(h => row('HELD', h, 'bg-white/10 text-white')).join('')}<div class="font-tech text-[10px] text-[#8E95A8]">${escapeHtml(acting)}</div><button type="button" id="btn-away-off" class="w-full py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/45 font-hud text-[10px] tracking-widest text-emerald-300">I'M BACK</button>`
+            : `<p class="text-xs text-[#A8B0C2] leading-relaxed">Only urgent things reach your chat: money, legal or registration, children, press, a lead asking for a call within 48 hours, and system failures. Everything else waits for one digest each morning.</p><form id="away-form" class="flex items-center gap-2"><input id="away-until" type="date" aria-label="Back on" class="flex-1 min-w-0 h-10 bg-black/70 border border-white/15 rounded-xl px-3 text-xs font-tech text-white outline-none" /><button type="submit" class="shrink-0 h-10 px-3 rounded-xl bg-crimson text-white font-hud text-[9px] tracking-widest">GO AWAY</button></form><div class="font-tech text-[10px] text-[#8E95A8]">${escapeHtml(acting)}</div>`;
+          blocks.push(card(`AWAY MODE · ${a.on ? 'ON' : 'OFF'}`, inner));
+        }
+        if (p.brief) blocks.push(card(`TODAY'S BRIEF · ${escapeHtml(String(p.brief.mode).toUpperCase())}`, `<pre class="whitespace-pre-wrap font-sans text-xs text-[#C8CEE0] leading-relaxed max-h-80 overflow-y-auto scrollbar-none">${escapeHtml(p.brief.text)}</pre><button type="button" id="btn-read-brief" class="w-full py-2.5 rounded-xl bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-white">READ IT TO ME</button>`));
+
+        root.innerHTML = `
+          <div class="space-y-3">
+            <div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">OPERATIONS</div>
+            ${state.operations.map(op => `
+              <div class="hud-card rounded-2xl p-4 space-y-2">
+                <div class="flex justify-between text-xs"><span class="font-bold text-white">${escapeHtml(op.title)}</span><span class="font-tech text-crimson-hot">${op.progress}%</span></div>
+                <div class="h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-crimson-bright" style="width:${op.progress}%"></div></div>
+                <div class="font-tech text-[10px] text-[#8E95A8]">${escapeHtml(op.dept)} · ${op.status}</div>
+              </div>
+            `).join('')}
+            ${blocks.join('')}
+            ${!state.operations.length && !blocks.length ? '<div class="hud-card rounded-2xl p-8 text-center font-tech text-xs text-[#8E95A8]">Nothing running right now.</div>' : ''}
+          </div>
+        `;
+        root.querySelectorAll('[data-job]').forEach(b => b.addEventListener('click', () => {
+          b.disabled = true;
+          livePost(`/api/v1/live/jobs/${encodeURIComponent(b.dataset.job)}/${b.dataset.verb}`, {}).then(j => { showToast(b.dataset.verb === 'done' ? 'Hand-off completed.' : 'Claimed.'); if (j.state) applyPicture(j.state); })
+            .catch(e => { b.disabled = false; showToast(e.message); });
+        }));
+        root.querySelectorAll('[data-free-for]').forEach(f => f.addEventListener('submit', e => {
+          e.preventDefault(); const i = f.querySelector('input'); if (!i || !i.value.trim()) return;
+          liveTalk({ text: `free for ${f.dataset.freeFor}: ${i.value.trim()}` }).then(j => { showToast((j.messages || ['Done.'])[0]); i.value = ''; refreshLive(); }).catch(err => showToast(err.message));
+        }));
+        const off = document.getElementById('btn-away-off');
+        if (off) off.addEventListener('click', () => livePost('/api/v1/live/away', { on: false }).then(j => { showToast((j.messages || ['Away mode is off.'])[0]); applyPicture(j.state); }).catch(err => showToast(err.message)));
+        const form = document.getElementById('away-form');
+        if (form) {
+          const until = document.getElementById('away-until'); until.min = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+          form.addEventListener('submit', e => { e.preventDefault(); until.blur(); livePost('/api/v1/live/away', { on: true, until: until.value || null }).then(j => { showToast((j.messages || ['Away mode is on.'])[0]); applyPicture(j.state); }).catch(err => showToast(err.message)); });
+        }
+        const rb = document.getElementById('btn-read-brief'); if (rb) rb.addEventListener('click', () => speakArthur(p.brief.text));
+      }
+
+      function renderTeamView(root) {
+        root.innerHTML = `
+          <div class="space-y-3">
+            <div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">TEAM & RBAC</div>
+            ${state.team.map(m => `
+              <div class="hud-card rounded-2xl p-4 flex items-center justify-between">
+                <div><div class="text-sm font-bold text-white">${escapeHtml(m.name)}</div><div class="font-tech text-[10px] text-crimson-hot">${m.role} · ${m.grants} grants</div></div>
+                ${m.id === LIVE.picture?.person ? '<span class="px-3 py-1.5 font-tech text-[10px] text-emerald-400">YOU</span>' : `<button type="button" data-swop="${escapeHtml(m.name)}" class="px-3 py-1.5 rounded-lg bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">SWITCH</button>`}
+              </div>
+            `).join('')}
+          </div>
+        `;
+        // Who you are comes from your sign-in, never from the page: switching means their own sign-in link.
+        root.querySelectorAll('[data-swop]').forEach(b => b.addEventListener('click', () => {
+          showToast(`To act as ${b.dataset.swop}, they sign in on their own phone: they send "dashboard" to Arthur.`);
+        }));
+      }
+
+      function renderSettingsView(root) {
+        root.innerHTML = `
+          <div class="space-y-3">
+            <div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">VOICE & AUTONOMY</div>
+            <div class="hud-card rounded-2xl p-4 space-y-3">
+              <div class="font-tech text-[10px] text-[#8E95A8]">VOICE MODEL</div>
+              <select id="mob-tts" class="w-full rounded-xl bg-black/80 border border-white/15 px-3 py-2.5 text-xs font-tech text-white">
+                <option value="browser">Phone voice (on this device)</option>
+                <option value="chatterbox" disabled>Chatterbox Turbo (Expressive MIT) · awaiting your go-ahead</option>
+                <option value="kokoro" disabled>Kokoro-82M (Fast CPU) · awaiting your go-ahead</option>
+                <option value="piper" disabled>Piper TTS (Edge) · awaiting your go-ahead</option>
+              </select>
+              ${availableVoices.length ? `<select id="mob-voice" class="w-full rounded-xl bg-black/80 border border-white/15 px-3 py-2.5 text-xs font-tech text-white">${availableVoices.filter(v => /^en/i.test(v.lang)).map(v => `<option value="${escapeHtml(v.name)}" ${v.name === state.voice.voiceName ? 'selected' : ''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('')}</select>` : ''}
+            </div>
+            <div class="hud-card rounded-2xl p-4 space-y-2.5">
+              <div class="font-tech text-[10px] text-[#8E95A8]">AUTONOMY LANES</div>
+              ${state.autonomyLanes.map(l => `
+                <div class="flex items-center justify-between py-2 border-b border-white/[0.06] last:border-0">
+                  <div><div class="text-xs font-bold text-white">${escapeHtml(l.label)}</div><div class="font-tech text-[10px] text-[#8E95A8]">Streak ${l.streak}</div></div>
+                  <button type="button" data-mpause="${escapeHtml(l.id)}" class="px-3 py-1 rounded-lg font-tech text-[10px] border ${l.paused ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : 'bg-white/5 border-white/10 text-white'}">${l.paused ? 'PAUSED' : 'ACTIVE'}</button>
+                </div>
+              `).join('') || '<div class="font-tech text-[11px] text-[#8E95A8]">Only the founder sees the autonomy lanes.</div>'}
+            </div>
+          </div>
+        `;
+        const v = document.getElementById('mob-voice'); if (v) v.addEventListener('change', e => { state.voice.voiceName = e.target.value; });
+        // Pausing a lane takes it back at once; turning one on only follows the approval card Arthur offers (ADR-0005).
+        root.querySelectorAll('[data-mpause]').forEach(b => b.addEventListener('click', () => {
+          const l = state.autonomyLanes.find(x => x.id === b.dataset.mpause);
+          if (l) liveLane(l.id, l.paused ? { standing_grant: true } : { paused: true });
+        }));
+      }
+
+      // =========================================================================
+      // 5. UTILITIES & BOOT
+      // =========================================================================
+      function toggleKillSwitch() {
+        if (!userCan('system.kill_switch')) { showToast('Only someone with the pause switch can do that.'); return; }
+        const pausing = !state.killSwitch;
+        liveTalk({ text: pausing ? 'pause everything' : 'resume' }).then(j => {
+          showToast((j.messages || [''])[0] || (pausing ? 'Paused.' : 'Resumed.')); refreshLive();
+        }).catch(e => showToast(e.message));
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('mob-toast');
+        el.textContent = msg; el.classList.remove('hidden');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+      }
+      function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+      function boot() {
+        document.getElementById('btn-home-top').addEventListener('click', () => go('core'));
+        document.getElementById('btn-floating-arthur').addEventListener('click', openArthurSheet);
+        document.getElementById('btn-sheet-close').addEventListener('click', closeArthurSheet);
+        document.getElementById('arthur-sheet-backdrop').addEventListener('click', closeArthurSheet);
+        document.getElementById('btn-sheet-mic').addEventListener('click', toggleVoiceArm);
+        document.getElementById('btn-sheet-interrupt').addEventListener('click', () => { interruptArthur(); showToast('Speech cancelled.'); });
+        document.getElementById('sheet-cmd-form').addEventListener('submit', (e) => { e.preventDefault(); const i = document.getElementById('sheet-cmd-input'); dispatchMobileCommand(i.value); i.value = ''; });
+        document.querySelectorAll('[data-quick-cmd]').forEach(b => b.addEventListener('click', () => {
+          if (/approval/i.test(b.dataset.quickCmd)) { closeArthurSheet(); go('approvals'); return; }
+          dispatchMobileCommand(b.dataset.quickCmd);
+        }));
+        document.querySelectorAll('[data-quick-lane]').forEach(b => b.addEventListener('click', () => {
+          const lane = state.autonomyLanes.find(l => l.id === b.dataset.quickLane);
+          if (!lane) { showToast('Only the founder can pause autonomy lanes.'); return; }
+          if (lane.paused) { showToast(`${lane.label} already need your approval.`); return; }
+          liveLane(lane.id, { paused: true });
+        }));
+
+        document.getElementById('btn-menu-close').addEventListener('click', () => document.getElementById('menu-sheet-root').classList.add('hidden'));
+        document.getElementById('menu-sheet-backdrop').addEventListener('click', () => document.getElementById('menu-sheet-root').classList.add('hidden'));
+        document.querySelectorAll('[data-menu-go]').forEach(b => b.addEventListener('click', () => {
+          document.getElementById('menu-sheet-root').classList.add('hidden');
+          go(b.dataset.menuGo);
+        }));
+        document.getElementById('btn-menu-kill').addEventListener('click', () => { document.getElementById('menu-sheet-root').classList.add('hidden'); toggleKillSwitch(); });
+        document.getElementById('btn-mob-restore').addEventListener('click', () => { if (state.killSwitch) toggleKillSwitch(); });
+        document.getElementById('btn-menu-gaze').addEventListener('click', () => { document.getElementById('menu-sheet-root').classList.add('hidden'); showToast('Face sign-in and passkeys wait for your go-ahead. You are signed in with your Arthur link.'); });
+        document.getElementById('btn-mob-auth').addEventListener('click', () => go('team'));
+        document.getElementById('detail-sheet-backdrop').addEventListener('click', closeDetailSheet);
+
+        const tick = () => {
+          const c = document.getElementById('mob-clock');
+          if (c) c.textContent = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
+        };
+        tick(); setInterval(tick, 1000);
+        renderNav(); renderView();
+        refreshLive(); liveConnect();
+        setInterval(() => { if (liveHeld && !busyTyping() && !sheetOpen() && !orbBusy()) refreshLive(); }, 5000);
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/api/v1/mobile/sw.js', { scope: '/api/v1/mobile/' }).catch(() => {});
+      }
+
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+      else boot();
+    })();
+  </script>
+</body>
+</html>
