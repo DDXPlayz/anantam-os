@@ -296,13 +296,14 @@ class Trial:
             self.job("email_batch", now), *self.approve_all(), self.job("outreach_send", now),
             f"{len(MemorySMTP.sent)} emails captured"])
         s("Replies arrive and are sorted", self.replies)
+        s("Founder gives availability; the lead picks a time", self.schedule_call)
         s("Weekly founder report", lambda: self.org.founder_report(now + timedelta(minutes=5)))
 
     def replies(self) -> list[str]:
         to = [str(m["To"]) for m in MemorySMTP.sent]
-        bodies = ["Thanks for writing. This sounds interesting; could you share a short deck and your budget?",
-                  "Please remove me from your list, we are not interested.",
-                  "Yes, happy to talk. Could we do a call next week?"]
+        bodies = ["Yes, happy to talk. Could we set up a call?",
+                  "Thanks for writing. This sounds interesting; could you share a short deck and your budget?",
+                  "Please remove me from your list, we are not interested."]
         MemoryIMAP.inbox = [email(addr, "Re: your email", bodies[i % 3], i) for i, addr in enumerate(to[:3])]
         MemoryIMAP.inbox.append(email("Neha <neha@school.example>", "Robotics workshop for our students?",
                                       "Hi, we run a school in Gurgaon and would love a robotics workshop for "
@@ -312,6 +313,20 @@ class Trial:
         counts = self.org.outreach.read_inbox(datetime.now(timezone.utc))
         self.org.deliver()
         return [f"inbox counts: {counts}", f"funnel: {self.org.outreach.pipeline_counts()}"]
+
+    def schedule_call(self) -> list[str]:
+        from app.departments.scheduling import slot_words
+        out = [self.say("I'm free Thursday after 5")]
+        out += self.approve_all()
+        offered = [ld for ld in self.org.outreach.leads.values() if ld.proposed_slots]
+        if not offered:
+            return out + ["no lead was offered call times"]
+        lead = offered[0]
+        first = datetime.fromisoformat(lead.proposed_slots[0])
+        MemoryIMAP.inbox = [email(lead.email, "Re: call", f"{slot_words(first)} works for us. See you then.", 92)]
+        self.org.outreach.read_inbox(datetime.now(timezone.utc))
+        self.org.deliver()
+        return out + [f"{lead.org}: stage {lead.stage.value}, meeting at {lead.meeting_at}", self.say("calls")]
 
     # the report
     def report(self) -> str:

@@ -65,28 +65,33 @@ DEPARTMENTS = {"social", "outreach", "opportunities", "strategy", "programme", "
 
 
 def _ask(router: Router | None, capability: str, sensitivity: Sensitivity, system: str, user: str,
-         max_tokens: int = 400) -> str | None:
+         max_tokens: int = 400, history: list[dict] | None = None) -> str | None:
     if router is None:
         return None
-    res = router.call(capability, sensitivity, {"messages": [{"role": "system", "content": system},
-                                                             {"role": "user", "content": user}],
-                                                "max_tokens": max_tokens}, priority=Priority.INTERACTIVE)
+    messages = [{"role": "system", "content": system}] + list(history or []) + [{"role": "user", "content": user}]
+    res = router.call(capability, sensitivity, {"messages": messages, "max_tokens": max_tokens},
+                      priority=Priority.INTERACTIVE)
     if isinstance(res, CallResult) and isinstance(res.output, str) and res.output.strip():
         return res.output.strip()
     return None
 
 
-def answer(router: Router | None, org_name: str, status: str, question: str, who: str = "") -> str:
+def answer(router: Router | None, org_name: str, status: str, question: str, who: str = "",
+           history: list[dict] | None = None) -> str:
     system = VOICE.format(org=org_name, address=who or "the founder") + "\n\n" + ANSWER_PROMPT.format(org=org_name)
-    out = _ask(router, "converse", Sensitivity.INTERNAL, system, f"STATUS:\n{status}\n\nQUESTION: {question}")
+    out = _ask(router, "converse", Sensitivity.INTERNAL, system, f"STATUS:\n{status}\n\nQUESTION: {question}",
+               history=history)
     return out or ("I can't think it through right now (no AI route is free), but here's the current status:\n"
                    + status[:1200])
 
 
-def converse(router: Router | None, org_name: str, who: str, status: str, text: str) -> str | None:
-    """Open conversation in A.R.T.H.U.R.'s voice, grounded in the real status. None when no AI route is free."""
+def converse(router: Router | None, org_name: str, who: str, status: str, text: str,
+             history: list[dict] | None = None) -> str | None:
+    """Open conversation in A.R.T.H.U.R.'s voice, grounded in the real status. None when no AI route is free.
+
+    `history` holds the earlier turns of this chat (oldest first), so a follow-up like "and the second one?" works."""
     return _ask(router, "converse", Sensitivity.INTERNAL, VOICE.format(org=org_name, address=who),
-                f"STATUS:\n{status}\n\nMESSAGE: {text}", 300)
+                f"STATUS:\n{status}\n\nMESSAGE: {text}", 300, history=history)
 
 
 def research(router: Router | None, request: str) -> str:

@@ -39,7 +39,7 @@ def lead_from(d: dict) -> Lead:
                 contact_name=d.get("contact_name", ""), campaign_id=d.get("campaign_id"), stage=Stage(d["stage"]),
                 touches=list(d.get("touches", [])), follow_ups=d.get("follow_ups", 0), next_on=d.get("next_on"),
                 owner=d.get("owner"), reply_kind=d.get("reply_kind", ""), promising=d.get("promising", False),
-                id=d["id"])
+                proposed_slots=list(d.get("proposed_slots", [])), meeting_at=d.get("meeting_at"), id=d["id"])
 
 
 def campaign_from(d: dict) -> Campaign:
@@ -246,6 +246,8 @@ def attach_growth(org, env: dict[str, str]) -> None:
     attach_personal(org)
     from app.wiring_engine import attach_engine
     attach_engine(org, env, lambda: org_context(org))
+    from app.wiring_calls import attach_calls
+    attach_calls(org)
     from app.wiring_trends import attach_trends
     social_context = attach_trends(org, lambda: org_context(org))
     from app.wiring_planner import attach_planner
@@ -273,6 +275,8 @@ def attach_growth(org, env: dict[str, str]) -> None:
                 org.deliver()
 
         org.scheduler.add(Job("caption_timeout", time(0, 0), caption_timeouts, every=timedelta(hours=1)))
+    from app.wiring_post_requests import attach_post_requests
+    attach_post_requests(org, env, lambda: org_context(org))
     org.strategist.context_extra = lambda: org_context(org)
     org.strategist.backlog = lambda: [f"[{b.department}] {b.text}" for b in org.open_backlog()
                                       if b.department in ("strategy", "social", "outreach", "opportunities")]

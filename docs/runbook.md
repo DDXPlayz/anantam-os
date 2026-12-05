@@ -48,6 +48,14 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
 5. With the domain: set `TELEGRAM_MODE=webhook` and `TELEGRAM_WEBHOOK_SECRET`, restart, then
    `sudo -u aos /opt/anantam/.venv/bin/python -m tools.set_webhook`.
 6. Stop the PC copy so only one PA answers.
+7. Optional, so the Claude lane runs without your PC: install Claude Code on the server for a normal (non-root)
+   user, run `claude login` there yourself, add the `anantam-lane` connector with `AOS_URL=http://127.0.0.1:8000`,
+   and add the two cron lines at the top of `tools/run_lane.sh`. Allowed under your plan
+   (docs/research/2026-12-05-claude-lane-on-server.md); it shares your plan's limits, so each run is capped.
+
+Rehearsed on 5 Dec 2026 in a fresh Ubuntu 24.04 machine without a domain: the script installs everything, the
+service user starts the app, `/health` answers, the nightly backup works, and a hard kill followed by a restart
+keeps the database. Not rehearsed: Caddy and certificates (needs the domain), systemd itself, and an ARM machine.
 
 ## Stage 5: outreach domain and mailboxes (about 45 minutes)
 

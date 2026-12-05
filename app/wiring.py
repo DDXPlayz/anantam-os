@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from collections import Counter
 from datetime import datetime, time, timedelta
 
 from app.access.permissions import TEMPLATES, AccessControl
@@ -17,6 +18,8 @@ from app.config import Settings
 from app.core.events import AuditLog, EventLog
 from app.core.facts import ClaimLevel, FactStore, Status
 from app.core.journal import Journal
+from app.departments.outreach import REPLY_LABEL, funnel_words
+from app.departments.scheduling import slot_words
 from app.departments.social import SocialDepartment
 from app.departments.strategist import Strategist
 from app.gate.outbound import Gate, OutboundAction
@@ -141,6 +144,25 @@ class Org:
             mine = self.handoffs.for_person(person)
             deadlines += [f"Your job: {h.title}" + (f" (by {h.due:%a %d %b})" if h.due else "")
                           for h in mine if h.due is None or (h.due - today).days <= 3][:5]
+        outreach = getattr(self, "outreach", None)
+        if outreach is not None and self.access.can(person, "leads.handle"):
+            calls = sorted((ld for ld in outreach.leads.values() if ld.meeting_at
+                            and 0 <= (datetime.fromisoformat(ld.meeting_at) - now).total_seconds() <= 72 * 3600),
+                           key=lambda ld: ld.meeting_at)
+            deadlines[:0] = [f"Call with {ld.org}: {slot_words(datetime.fromisoformat(ld.meeting_at))}" for ld in calls]
+            ask = [f"{ld.org} wants a call: tell me when you're free" for ld in outreach.leads.values()
+                   if ld.reply_kind == "wants_call" and not ld.proposed_slots and not ld.meeting_at
+                   and ld.stage.value in ("replied", "with_human")]
+            deadlines[len(calls):len(calls)] = ask
+            fresh = Counter(t.get("sorted") for ld in outreach.leads.values() for t in ld.touches
+                            if t["kind"] == "reply" and t.get("sorted") and t["on"] >= since.date().isoformat())
+            if fresh:
+                moved.append(f"{sum(fresh.values())} new repl{'y' if sum(fresh.values()) == 1 else 'ies'} to outreach ("
+                             + ", ".join(f"{n} {REPLY_LABEL.get(k, k)}" for k, n in fresh.most_common()) + ")")
+            for dept in sorted({outreach.department_of(ld) or "other" for ld in outreach.leads.values()}):
+                f = outreach.funnel(dept)
+                if f["sent"]:
+                    moved.append(f"{dept.capitalize()}: {funnel_words(f)}")
         worry = None
         waiting = self.lane.queued() if self.lane is not None else []
         if waiting:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 from app.core.facts import Status
@@ -67,11 +68,30 @@ def org_status(org, person: str) -> str:
     return "\n".join(lines)
 
 
+HISTORY_TURNS = 6          # earlier exchanges the conversational model sees (kept in memory only)
+
+
 def attach_brain(org) -> None:
+    org.chat_history = {}
+
+    def remember(person: str, text: str, reply: str | None) -> str | None:
+        """Keep the last few exchanges per person so A.R.T.H.U.R. can hold a conversation."""
+        if reply:
+            turns = org.chat_history.setdefault(person, deque(maxlen=HISTORY_TURNS * 2))
+            turns.append({"role": "user", "content": text[:600]})
+            turns.append({"role": "assistant", "content": reply[:600]})
+        return reply
+
+    def history(person: str) -> list[dict]:
+        return list(org.chat_history.get(person, ()))
+
     def responder(person: str, act: Act, text: str) -> str | None:
+        return remember(person, text, respond(person, act, text))
+
+    def respond(person: str, act: Act, text: str) -> str | None:
         if act is Act.QUESTION:
             return brain.answer(org.router, org.settings.org_name, org_status(org, person), text,
-                                who=org.address(person))
+                                who=org.address(person), history=history(person))
         if act is Act.EXPLORATION:
             out = brain.research(org.router, text)
             if out.startswith("No AI route"):
@@ -98,7 +118,8 @@ def attach_brain(org) -> None:
                 if pending or jobs:
                     org.dispatcher.expect(person, "show_waiting")         # "yes" brings them up
                 return persona.greeting(who, pending, jobs)
-            talk = brain.converse(org.router, org.settings.org_name, who, org_status(org, person), text)
+            talk = brain.converse(org.router, org.settings.org_name, who, org_status(org, person), text,
+                                  history=history(person))
             return talk or persona.not_understood(who, text)
         return None
 

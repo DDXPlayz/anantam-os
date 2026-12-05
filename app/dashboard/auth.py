@@ -74,3 +74,12 @@ def csrf_token(auth: DashboardAuth, cookie: str | None) -> str:
     if not auth.enabled or not cookie:
         return ""
     return hmac.new((auth.secret or "").encode(), f"csrf|{cookie}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+# The command center kit's names for the two checks above (app/api/command_center.py).
+def verify_session(cookie: str | None, secret: str | None) -> str | None:
+    return DashboardAuth(secret).person_from_session(cookie)
+
+
+def csrf_for(cookie: str | None, secret: str | None) -> str:
+    return csrf_token(DashboardAuth(secret), cookie)
