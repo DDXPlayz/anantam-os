@@ -51,6 +51,19 @@ class TestTrial(unittest.TestCase):
         # Nothing reached a real person: every chat went to the two trial team ids.
         self.assertFalse({to for to, _, _ in t.tg.sent} - {"1001", "1002"})
 
+    def test_without_the_lane_the_fallbacks_still_carry_the_day(self):
+        """What the founder saw on 5 Dec: lane off, so no post, no emails, no call. Now the timeouts' free-model
+        fallbacks write the post, and a marked stand-in campaign lets sending, sorting and calls run."""
+        from app.trial import MemorySMTP
+        t = Trial(self.env, client=httpx.Client(transport=httpx.MockTransport(ai)), lane_runner=None)
+        t.run()
+        self.assertEqual([st["title"] for st in t.steps if st["error"]], [])
+        self.assertTrue(MemorySMTP.sent, "the stand-in campaign went to the in-memory mailbox")
+        self.assertTrue(any("trial stand-in" in j.get("result", "") for j in t.lane_done))
+        self.assertTrue(any(r.action.kind == "post" for r in t.org.desk.requests.values()),
+                        "the post request was written by a free model after its timeout")
+        self.assertTrue(any(ld.meeting_at for ld in t.org.outreach.leads.values()), "a lead picked a call time")
+
 
 if __name__ == "__main__":
     unittest.main()
