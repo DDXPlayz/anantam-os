@@ -89,6 +89,11 @@ class TestCallFlow(TestReplySorting):
         self.assertIn("Which one?", r)
         self.assertIn("Eta Industries", r)
 
+    def test_no_lead_waiting_says_so_instead_of_guessing(self):
+        self.acme.reply_kind = "interested"
+        r = self.say(100, "I'm free Thursday after 5")
+        self.assertIn("No lead is waiting for call times", r)
+
     def test_vague_time_asks_again(self):
         self.assertIn("When exactly?", self.say(100, "I'm free sometime soon"))
 
