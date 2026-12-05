@@ -68,7 +68,8 @@ def template_key(env: dict | None = None) -> bytes | None:
     base = env.get("DASHBOARD_SECRET")
     if not base:
         return None
-    return HKDF(algorithm=hashes.SHA256(), length=32, salt=b"anantam-os", info=b"face-template-v1").derive(base.encode())
+    hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"anantam-os", info=b"face-template-v1")
+    return hkdf.derive(base.encode())
 
 
 class Sealer:

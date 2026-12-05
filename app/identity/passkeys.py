@@ -28,7 +28,8 @@ CHALLENGE_TTL = 120
 class Passkeys:
     identity: Identity
     rp_name: str = "Anantam OS"
-    _pending: dict[str, tuple[str, bytes, str | None, float]] = field(default_factory=dict)  # id -> kind, chal, acct, exp
+    # token -> (kind, challenge, account, expiry)
+    _pending: dict[str, tuple[str, bytes, str | None, float]] = field(default_factory=dict)
 
     @staticmethod
     def rp_for(origin: str) -> str:

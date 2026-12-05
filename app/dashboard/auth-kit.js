@@ -100,7 +100,7 @@
     font-family:'Rajdhani',system-ui,sans-serif}
   .aos-notch-body{position:relative;background:#000;width:190px;height:34px;border-radius:0 0 18px 18px;
     transition:width .52s cubic-bezier(.34,1.42,.5,1),height .52s cubic-bezier(.34,1.42,.5,1),border-radius .52s ease;
-    box-shadow:0 0 0 1px rgba(208,0,24,.0),0 14px 44px rgba(0,0,0,.6);overflow:visible}
+    box-shadow:inset 0 -1px 0 rgba(255,31,45,.28),0 10px 30px rgba(208,0,24,.12);overflow:visible}
   .aos-notch.open .aos-notch-body{width:300px;height:178px;border-radius:0 0 42px 42px;
     box-shadow:inset 0 -1px 0 rgba(255,31,45,.35),0 18px 60px rgba(208,0,24,.28)}
   .aos-notch-body::before,.aos-notch-body::after{content:'';position:absolute;top:0;width:14px;height:14px;

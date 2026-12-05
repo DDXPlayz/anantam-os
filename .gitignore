@@ -10,3 +10,7 @@ seed/
 
 # Third-party design references: kept locally, not ours to publish
 docs/design/references/
+
+# Face models (fetched by python -m app.identity.face_models) and the identity database
+models/
+*.sqlite

@@ -237,7 +237,7 @@ class Identity:
         if person == by:
             raise AuthError("You can't delete your own account.")
         for table in ("sessions", "passkeys", "faces", "devices", "codes"):
-            self.store.x(f"DELETE FROM {table} WHERE account_id=?", (person,))
+            self.store.x(f"DELETE FROM {table} WHERE account_id=?", (person,))  # noqa: S608 (fixed table names)
         self.store.x("DELETE FROM accounts WHERE id=?", (person,))
         self.audit(by, "account.delete", person, detail="sessions, passkeys, face template and devices removed")
         self._sync(person)
@@ -261,7 +261,8 @@ class Identity:
             span = min(LOCK_MAX, LOCK_BASE * 2 ** a["lockouts"])
             self.store.x("UPDATE accounts SET failed=0, locked_until=?, lockouts=lockouts+1 WHERE id=?",
                          (self.clock() + span, a["id"]))
-            self.audit(a["id"], "auth.locked", a["id"], "locked", f"{LOCK_AFTER} misses ({method}); {span // 60} min", ip)
+            self.audit(a["id"], "auth.locked", a["id"], "locked",
+                       f"{LOCK_AFTER} misses ({method}); {span // 60} min", ip)
         else:
             self.store.x("UPDATE accounts SET failed=? WHERE id=?", (failed, a["id"]))
 

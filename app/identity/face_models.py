@@ -42,7 +42,7 @@ def fetch(model_dir: Path = MODEL_DIR) -> None:
         dest = model_dir / name
         if not dest.is_file():
             print(f"downloading {name} ...")
-            with urllib.request.urlopen(url, timeout=120) as r:
+            with urllib.request.urlopen(url, timeout=120) as r:  # noqa: S310 (fixed https URLs above)
                 data = r.read()
             if not data.startswith(b"\x08") or len(data) < 100_000:
                 raise RuntimeError(f"{name}: the download is not an ONNX model ({len(data)} bytes)")
@@ -56,5 +56,18 @@ def fetch(model_dir: Path = MODEL_DIR) -> None:
     print(f"face models ready in {model_dir}")
 
 
+def check(image: Path, model_dir: Path = MODEL_DIR) -> None:
+    """`python -m app.identity.face_models check photo.jpg`: what the engine sees in one picture (nothing stored)."""
+    from app.identity.face import OpenCVFaceEngine
+    faces = OpenCVFaceEngine(model_dir).analyze(image.read_bytes())
+    print(f"{len(faces)} face(s)")
+    for f in faces:
+        print(f"  box={tuple(round(float(v)) for v in f.box)} score={f.score:.2f} yaw={f.yaw:+.2f} "
+              f"template={'yes' if f.embedding is not None else 'no (one face only)'}")
+
+
 if __name__ == "__main__":
-    fetch(Path(sys.argv[1]) if len(sys.argv) > 1 else MODEL_DIR)
+    if len(sys.argv) > 2 and sys.argv[1] == "check":
+        check(Path(sys.argv[2]))
+    else:
+        fetch(Path(sys.argv[1]) if len(sys.argv) > 1 else MODEL_DIR)

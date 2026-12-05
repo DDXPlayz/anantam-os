@@ -1,5 +1,5 @@
 """Accounts, sign-in, access, passkeys and face sign-in (app/identity, ADR-0011)."""
-import os
+import contextlib
 import tempfile
 import unittest
 
@@ -106,10 +106,8 @@ class TestSignIn(unittest.TestCase):
 
     def test_rate_limit_per_address(self):
         for _ in range(30):
-            try:
+            with contextlib.suppress(AuthError):
                 self.idn.login_password("nobody", "x" * 12, ip="9.9.9.9")
-            except AuthError:
-                pass
         with self.assertRaises(AuthError) as e:
             self.idn.login_password("dhruva", PW, ip="9.9.9.9")
         self.assertEqual(e.exception.status, 429)

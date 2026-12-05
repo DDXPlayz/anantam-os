@@ -146,7 +146,8 @@ def check_liveness(frames: list[bytes], steps: list[str], engine: FaceEngine) ->
     for f in frames:
         found = engine.analyze(f)
         if len(found) != 1:
-            return LivenessResult(False, "Keep exactly one face in view." if found else "No face found. Move closer and add light.")
+            why = "Keep exactly one face in view." if found else "No face found. Move closer and add light."
+            return LivenessResult(False, why)
         o = found[0]
         if o.box[2] < 0.15 * o.frame_width:
             return LivenessResult(False, "Move a little closer to the camera.")

@@ -8,6 +8,10 @@ Secrets come from the environment (the server's secret file), never from code:
   DASHBOARD_SECRET          random string that signs dashboard sessions (dashboard closed without it)
   PUBLIC_BASE_URL           e.g. https://os.<domain>; used in dashboard sign-in links
   LANE_TOKEN                random string shared with the founder's Claude lane connector
+  IDENTITY_KEY              optional: 32 random bytes, base64; encrypts face templates (else derived from
+                            DASHBOARD_SECRET). Accounts live in IDENTITY_DB_PATH (default: identity.sqlite next
+                            to AOS_DB_PATH). Sign-in page: /login (ADR-0011).
+  FACE_MODEL_DIR            where `python -m app.identity.face_models` put the face models (default models/face)
 
 Run locally:  .venv/Scripts/python -m uvicorn app.api.main:app --port 8000
 """

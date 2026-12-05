@@ -102,7 +102,8 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
 
     @router.get("/ui", response_class=HTMLResponse)
     async def serve_command_center(request: Request) -> HTMLResponse:
-        if not _person(state, request.cookies.get("aos_session", "")) and "text/html" in request.headers.get("accept", ""):
+        browser = "text/html" in request.headers.get("accept", "")
+        if browser and not _person(state, request.cookies.get("aos_session", "")):
             return RedirectResponse("/login?next=/api/v1/ui", status_code=303)
         _require_operator(request, state)
         html_file = ui_html_path or Path(__file__).resolve().parent.parent / "dashboard" / "arthur-command-center.html"
@@ -261,7 +262,6 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
         dispatches through Talk -> Dispatcher, and streams TTS frames back.
         """
         cookie = ws.cookies.get("aos_session", "")
-        secret = getattr(state, "dashboard_secret", "") or ""
         person = _person(state, cookie)
         if not person:
             await ws.close(code=4401)
