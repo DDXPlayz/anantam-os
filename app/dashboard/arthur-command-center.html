@@ -133,7 +133,7 @@
           <canvas id="rail-waveform" width="180" height="28" class="w-full h-7 rounded bg-black/40"></canvas>
           <div class="flex items-center justify-between font-tech text-[9px] text-[#76767B]">
             <span id="rail-db">RMS: 0.00</span>
-            <span id="rail-preroll">BUF: 600ms</span>
+            <span id="rail-preroll">STT: OFF</span>
           </div>
           <button id="btn-rail-mic" type="button" class="w-full py-2 rounded-lg bg-crimson/15 hover:bg-crimson/25 border border-crimson-bright/45 text-xs font-hud tracking-widest text-white flex items-center justify-center gap-2 transition-all">
             <i id="rail-mic-icon" data-lucide="mic" class="w-3.5 h-3.5 text-crimson-bright"></i>
@@ -449,7 +449,7 @@
           if (action === 'approve') playChime('confirm');
           showToast(j.reply || cap(action) + 'd.', action === 'approve' ? 'ok' : 'warn');
           addActivity('Approvals', `${cap(action)}: ${id}`, action === 'approve' ? 'LIVE' : 'WARN');
-          refreshLive();
+          refreshLive(true);
         }).catch(e => showToast(e.message, 'error'));
       }
       function liveLane(id, patch) {
@@ -533,7 +533,7 @@
         return ['modal-root', 'dialog-root', 'auth-overlay'].some(id => { const e = document.getElementById(id); return e && !e.classList.contains('hidden'); });
       }
       let liveHeld = false;
-      async function refreshLive() {
+      async function refreshLive(force) {
         try {
           const r = await fetch('/api/v1/live/state', { credentials: 'same-origin', cache: 'no-store' });
           if (r.status === 401) { state.connected = false; showToast('Signed out. Send "dashboard" to the PA for a new link.', 'error'); return; }
@@ -541,7 +541,7 @@
           const j = await r.json(); LIVE.csrf = j.csrf || LIVE.csrf; state.connected = true;
           hydrate(j); renderNav();
           // Don't wipe what someone is typing, an open panel, or the orb while it is talking.
-          if (busyTyping() || overlayOpen() || ['SPEAKING', 'LISTENING'].includes(state.orbState)) { liveHeld = true; return; }
+          if (!force && (busyTyping() || overlayOpen() || ['SPEAKING', 'LISTENING'].includes(state.orbState))) { liveHeld = true; return; }
           liveHeld = false; renderWorkspace();
         } catch (_) { state.connected = false; }
       }
@@ -554,7 +554,25 @@
         es.addEventListener('changed', liveChanged);
         es.onerror = () => { if (!LIVE.poll) LIVE.poll = setInterval(refreshLive, 20000); };
       }
-      function liveBoot() { refreshLive(); liveConnect(); setInterval(() => { if (liveHeld && !busyTyping() && !overlayOpen() && !['SPEAKING', 'LISTENING'].includes(state.orbState)) refreshLive(); }, 5000); }
+      // Saved settings and which local voices are running, from the server.
+      const PREF_KEYS = ['ttsEngine', 'wakePhrase', 'endpointSilenceMs', 'expressiveness', 'voicePreset', 'selectedBrowserVoice'];
+      async function loadVoiceSetup() {
+        try {
+          const [pr, en] = await Promise.all([fetch('/api/v1/live/prefs', { credentials: 'same-origin' }), fetch('/api/v1/live/voice/engines', { credentials: 'same-origin' })]);
+          if (pr.ok) { const j = await pr.json(); PREF_KEYS.forEach(k => { if (j.prefs && j.prefs[k] !== undefined) state.voice[k] = j.prefs[k]; }); if (j.prefs) applyVoicePreset(state.voice.voicePreset, true); }
+          if (en.ok) state.voice.engines = (await en.json()).engines || {};
+          syncVoiceUI(); if (state.activeView === 'settings') renderWorkspace();
+        } catch (_) {}
+      }
+      let prefTimer = null;
+      function savePrefs() {
+        clearTimeout(prefTimer);
+        prefTimer = setTimeout(() => {
+          const body = {}; PREF_KEYS.forEach(k => { body[k] = state.voice[k]; });
+          livePost('/api/v1/live/prefs', body).then(j => PREF_KEYS.forEach(k => { if (j.prefs) state.voice[k] = j.prefs[k]; })).catch(e => showToast(e.message, 'error'));
+        }, 400);
+      }
+      function liveBoot() { loadVoiceSetup(); refreshLive(); liveConnect(); setInterval(() => { if (liveHeld && !busyTyping() && !overlayOpen() && !['SPEAKING', 'LISTENING'].includes(state.orbState)) refreshLive(); }, 5000); }
 
       // Calls with leads (task E), away mode and the brief (task F), in the Operations view, in the kit's style.
       function wireLiveOperations(root) {
@@ -943,13 +961,16 @@
         state.voice.isSpeaking = false;
         state.voice.echoUntil = Date.now() + 1500;
         try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+        if (arthurAudio) { try { arthurAudio.pause(); } catch (_) {} arthurAudio = null; }
       }
 
-      function applyVoicePreset(preset) {
+      function applyVoicePreset(preset, keepExpr) {
         state.voice.voicePreset = preset;
+        const expr = state.voice.expressiveness;
         if (preset === 'composed') { state.voice.expressiveness = 0.45; state.voice.speechRate = 0.98; state.voice.speechPitch = 0.90; }
         else if (preset === 'expressive') { state.voice.expressiveness = 0.80; state.voice.speechRate = 1.04; state.voice.speechPitch = 0.96; }
         else if (preset === 'urgent') { state.voice.expressiveness = 0.72; state.voice.speechRate = 1.12; state.voice.speechPitch = 0.88; }
+        if (keepExpr) state.voice.expressiveness = expr;
       }
 
       // What Arthur says aloud: the first sentences, not a whole brief.
@@ -986,6 +1007,43 @@
         logVoiceEvent('TTS', `Speaking ${say.length} chars (expr=${state.voice.expressiveness})`);
         // Safety net: some browsers never fire onend.
         state.voice.speechTimer = setTimeout(finishSpeaking, Math.max(3000, say.length * 85) + 2500);
+        const engine = state.voice.ttsEngine;
+        if (engine !== 'browser-neural' && (state.voice.engines || {})[engine]) {
+          speakLocal(say, engine).catch(() => { if (state.voice.isSpeaking) speakBrowser(say); });
+          return;
+        }
+        speakBrowser(say);
+      }
+
+      // Chatterbox or Kokoro on the PC, through the router (POST /api/v1/live/voice/speak).
+      let arthurAudio = null;
+      async function speakLocal(say, engine) {
+        const r = await fetch('/api/v1/live/voice/speak', { method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF': LIVE.csrf },
+          body: JSON.stringify({ text: say, engine, exaggeration: state.voice.expressiveness, cfg_weight: state.voice.cfgWeight }) });
+        if (state.voice.speechTimer) clearTimeout(state.voice.speechTimer);
+        state.voice.speechTimer = setTimeout(finishSpeaking, 45000);   // generation can take a few seconds
+        if (!r.ok) {
+          state.voice.engines = Object.assign({}, state.voice.engines, { [engine]: false });
+          showToast(`${engine} is not running on this machine. Using the browser voice.`, 'warn');
+          throw new Error('no voice server');
+        }
+        if (!state.voice.isSpeaking) return;           // interrupted while it was being made
+        state.voice.lastRoute = r.headers.get('X-Voice-Route') || engine;
+        const url = URL.createObjectURL(await r.blob());
+        arthurAudio = new Audio(url);
+        arthurAudio.onended = () => { URL.revokeObjectURL(url); arthurAudio = null; finishSpeaking(); };
+        arthurAudio.onerror = () => { arthurAudio = null; finishSpeaking(); };
+        if (state.voice.speechTimer) clearTimeout(state.voice.speechTimer);
+        await arthurAudio.play();
+        const secs = isFinite(arthurAudio.duration) ? arthurAudio.duration : 40;
+        state.voice.speechTimer = setTimeout(finishSpeaking, secs * 1000 + 3000);
+        logVoiceEvent('TTS', `Spoken by ${state.voice.lastRoute}`);
+        syncVoiceUI();
+      }
+
+      function speakBrowser(say) {
+        state.voice.lastRoute = 'browser';
         try {
           if (window.speechSynthesis) {
             const utt = new SpeechSynthesisUtterance(say);
@@ -1369,6 +1427,8 @@
         const pillSub = document.getElementById('talk-pill-sub');
         const footerWake = document.getElementById('footer-wake-status');
         const footerTts = document.getElementById('footer-tts-label');
+        const railStt = document.getElementById('rail-preroll');
+        if (railStt) railStt.textContent = `STT: ${state.voice.speechRecActive ? 'ON' : 'OFF'}`;
 
         if (railBadge) railBadge.textContent = state.voice.armed ? cfg.label : 'STANDBY';
         if (railText) railText.textContent = state.voice.armed ? 'MUTE VOICE' : 'ARM VOICE';
@@ -1377,7 +1437,7 @@
           ? (state.voice.speechRecActive ? `Listening for "${state.voice.wakePhrase}" (live mic)` : `Armed · Hold Space for Push-to-Talk`)
           : `Click to arm mic · Hold Space for Push-to-Talk`;
         if (footerWake) footerWake.textContent = state.voice.armed ? `WAKE: "${state.voice.wakePhrase.toUpperCase()}" LIVE` : `WAKE: "${state.voice.wakePhrase.toUpperCase()}" STANDBY`;
-        if (footerTts) footerTts.textContent = `MODEL: ${state.voice.ttsEngine.toUpperCase()}`;
+        if (footerTts) { const live = state.voice.ttsEngine === 'browser-neural' || (state.voice.engines || {})[state.voice.ttsEngine]; footerTts.textContent = `VOICE: ${live ? state.voice.ttsEngine.toUpperCase() : 'BROWSER (' + state.voice.ttsEngine.toUpperCase() + ' OFFLINE)'}`; }
 
         const intBtn = document.getElementById('btn-header-interrupt');
         if (intBtn) {
@@ -1590,7 +1650,7 @@
               <div class="lg:col-span-6 hud-card rounded-xl p-4 sm:p-5 flex flex-col items-center justify-between relative overflow-hidden">
                 <div class="w-full flex items-center justify-between text-[10px] font-tech text-[#8A8A8E]">
                   <span id="orb-state-badge" class="px-2.5 py-0.5 rounded bg-crimson/20 border border-crimson-bright/45 font-hud text-[9px] tracking-[0.2em] text-white">${cfg.label}</span>
-                  <span>PRE-ROLL ${state.voice.preRollMs}ms · VAD ${state.voice.endpointSilenceMs}ms</span>
+                  <span>END-OF-SPEECH ${state.voice.endpointSilenceMs}ms · STT ${state.voice.speechRecActive ? 'ON' : 'OFF'}</span>
                 </div>
 
                 <div class="relative flex items-center justify-center my-1">
@@ -1961,7 +2021,7 @@
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 class="font-hud text-sm tracking-wider text-white">OPEN-SOURCE VOICE ENGINE</h3>
-                      <p class="text-xs text-[#96969B]">Zero-paid-AI local TTS with Chatterbox Turbo expressiveness & Kokoro-82M CPU fallback.</p>
+                      <p class="text-xs text-[#96969B]">Free local voices on your PC, through the router. ${(state.voice.engines || {})['chatterbox-turbo'] || (state.voice.engines || {})['kokoro-82m'] ? 'Running: ' + ['chatterbox-turbo', 'kokoro-82m'].filter(e => (state.voice.engines || {})[e]).join(', ') + '.' : 'None running on this server yet, so Arthur uses the browser voice. Setup: scripts/voice/README.md.'}</p>
                     </div>
                     <button id="btn-audition-voice" type="button" class="px-3.5 py-1.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">AUDITION</button>
                   </div>
@@ -1970,10 +2030,7 @@
                     <div>
                       <label class="font-tech text-[10px] uppercase text-[#8A8A8E]">Voice Model Backend</label>
                       <select id="set-tts-engine" class="mt-1 w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-xs font-tech text-white">
-                        <option value="chatterbox-turbo" ${state.voice.ttsEngine === 'chatterbox-turbo' ? 'selected' : ''}>Chatterbox Turbo (MIT · Expressive & 23 Langs)</option>
-                        <option value="kokoro-82m" ${state.voice.ttsEngine === 'kokoro-82m' ? 'selected' : ''}>Kokoro-82M (Apache 2.0 · Fast CPU)</option>
-                        <option value="piper" ${state.voice.ttsEngine === 'piper' ? 'selected' : ''}>Piper TTS (Ultra-Low Latency Edge)</option>
-                        <option value="browser-neural" ${state.voice.ttsEngine === 'browser-neural' ? 'selected' : ''}>Browser Neural Speech (Live Preview)</option>
+                        ${[['chatterbox-turbo', 'Chatterbox Turbo (MIT · expressive)'], ['kokoro-82m', 'Kokoro-82M (Apache 2.0 · fast)'], ['browser-neural', 'Browser voice (always available)']].map(([id, label]) => `<option value="${id}" ${state.voice.ttsEngine === id ? 'selected' : ''}>${label}${id !== 'browser-neural' && !(state.voice.engines || {})[id] ? ' · not running' : ''}</option>`).join('')}
                       </select>
                     </div>
                     <div>
@@ -2073,12 +2130,12 @@
         root.querySelectorAll('[data-stab]').forEach(b => b.addEventListener('click', () => { state.settingsTab = b.dataset.stab; renderWorkspace(); }));
         if (state.settingsTab === 'voice') {
           document.getElementById('btn-audition-voice').addEventListener('click', () => speakArthur(`Good evening, ${state.currentUser.name}. Chatterbox expressionistic voice calibration and two-stage interruption handling are online.`));
-          document.getElementById('set-tts-engine').addEventListener('change', (e) => { state.voice.ttsEngine = e.target.value; syncVoiceUI(); logVoiceEvent('ENGINE', `Switched TTS engine to ${e.target.value}`); });
-          document.getElementById('set-wake').addEventListener('change', (e) => { state.voice.wakePhrase = e.target.value.trim().toLowerCase() || 'arthur'; syncVoiceUI(); });
-          document.getElementById('set-expr').addEventListener('input', (e) => { state.voice.expressiveness = Number(e.target.value); document.getElementById('val-expr').textContent = state.voice.expressiveness; });
-          document.getElementById('set-endpt').addEventListener('input', (e) => { state.voice.endpointSilenceMs = Number(e.target.value); document.getElementById('val-endpt').textContent = state.voice.endpointSilenceMs + 'ms'; });
-          document.getElementById('set-bvoice').addEventListener('change', (e) => { state.voice.selectedBrowserVoice = e.target.value; });
-          root.querySelectorAll('[data-vpreset]').forEach(b => b.addEventListener('click', () => { applyVoicePreset(b.dataset.vpreset); renderWorkspace(); speakArthur(`Delivery preset switched to ${b.dataset.vpreset}.`); }));
+          document.getElementById('set-tts-engine').addEventListener('change', (e) => { state.voice.ttsEngine = e.target.value; syncVoiceUI(); savePrefs(); logVoiceEvent('ENGINE', `Switched TTS engine to ${e.target.value}`); });
+          document.getElementById('set-wake').addEventListener('change', (e) => { state.voice.wakePhrase = e.target.value.trim().toLowerCase() || 'arthur'; syncVoiceUI(); savePrefs(); });
+          document.getElementById('set-expr').addEventListener('input', (e) => { state.voice.expressiveness = Number(e.target.value); document.getElementById('val-expr').textContent = state.voice.expressiveness; savePrefs(); });
+          document.getElementById('set-endpt').addEventListener('input', (e) => { state.voice.endpointSilenceMs = Number(e.target.value); document.getElementById('val-endpt').textContent = state.voice.endpointSilenceMs + 'ms'; savePrefs(); });
+          document.getElementById('set-bvoice').addEventListener('change', (e) => { state.voice.selectedBrowserVoice = e.target.value; savePrefs(); });
+          root.querySelectorAll('[data-vpreset]').forEach(b => b.addEventListener('click', () => { applyVoicePreset(b.dataset.vpreset); savePrefs(); renderWorkspace(); speakArthur(`Delivery preset switched to ${b.dataset.vpreset}.`); }));
           document.getElementById('lab-test-noise').addEventListener('click', () => {
             const cls = classifyDuringSpeech('t', 140);
             logVoiceEvent(cls, '140ms ambient click ignored — Arthur keeps speaking');
@@ -2233,7 +2290,9 @@
         const lbl = document.getElementById('kill-switch-label');
         lbl.textContent = state.killSwitch ? 'HALTED' : 'OPTIMAL';
         lbl.className = 'font-hud text-[10px] tracking-[0.16em] ' + (state.killSwitch ? 'text-crimson-bright' : 'text-emerald-400');
-        setOrbState(state.killSwitch ? 'ERROR' : 'IDLE');
+        // Only the pause switch moves the orb here; a live refresh must not reset a conversation in progress.
+        if (state.killSwitch) setOrbState('ERROR');
+        else if (state.orbState === 'ERROR') setOrbState('IDLE', state.voice.armed ? `STANDBY · SAY "${state.voice.wakePhrase.toUpperCase()}" OR HOLD SPACE` : 'AWAITING COMMAND');
       }
 
       function closeModal() { document.getElementById('modal-root').classList.add('hidden'); }

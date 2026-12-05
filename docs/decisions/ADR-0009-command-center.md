@@ -64,3 +64,14 @@ deeper blood red (#D00018, #FF1F2D, #FF4A4F instead of #E11D38, #FF2A47, #FF6B81
   router, same INTERNAL sensitivity as before).
 - Tests: tests/test_voice_wake.py (the page's own wake logic, run in Node), tests/test_conversation_memory.py, and
   tests/e2e/voice_flow.js (browser, scripted microphone and speaker). A real microphone check is still needed.
+
+## No decorative controls (5 Dec 2026)
+
+- Voice engines are real: Chatterbox and Kokoro run on the founder's PC and are called through the router
+  (`speak` capability, local routes, private addresses only, never paid). The page asks /api/v1/live/voice/engines
+  which are running and falls back to the browser voice, saying so. Piper was removed from the list (not set up).
+- Voice settings (engine, wake word, end-of-speech, expressiveness, preset, browser voice) are saved per person on
+  the server (/api/v1/live/prefs, app/dashboard/prefs.py).
+- Labels that showed made-up numbers (pre-roll buffer) now show real state (speech-to-text on/off).
+- A live refresh no longer resets the orb mid-conversation.
+- Sign-in (passkeys, face sign-in, magic links), switching user and invites belong to the accounts thread.

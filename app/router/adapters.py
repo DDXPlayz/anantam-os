@@ -200,6 +200,8 @@ def build_adapters(*, client: httpx.Client | None = None,
     adapters = {name: openai_compatible(p, client=shared, env=env) for name, p in PROVIDERS.items()}
     for provider in LOCAL_URLS:                               # Anantam's own machines (children's data allowed)
         adapters[provider] = local_ollama(provider, client=client, env=env)
+    for provider in LOCAL_SPEECH:                             # A.R.T.H.U.R.'s voice on the founder's PC
+        adapters[provider] = local_speech(provider, client=client, env=env)
     if (env if env is not None else os.environ).get("CLAUDE_LANE_DIRECT") == "1":
         # Direct calls to the founder's Claude plan (Agent SDK, capped). Off by default: the claude-lane route
         # outranks the free models, so without this switch Claude work goes through the queued lane only.
@@ -278,9 +280,55 @@ def local_ollama(provider: str, *, client: httpx.Client | None = None,
     return call
 
 
+# Local text-to-speech servers with the OpenAI /v1/audio/speech shape (docs/research/2026-12-05-local-voices.md):
+# Chatterbox via chatterbox-tts-api (port 4123), Kokoro-82M via Kokoro-FastAPI (port 8880).
+LOCAL_SPEECH = {"chatterbox": "CHATTERBOX_URL", "kokoro": "KOKORO_URL"}
+SPEECH_VOICES = {"chatterbox": "", "kokoro": "bm_george"}
+
+
+def local_speech(provider: str, *, client: httpx.Client | None = None,
+                 env: dict[str, str] | None = None) -> Callable[[Route, Any], bytes]:
+    """Spoken audio from a voice server on Anantam's own machine. Private addresses only; returns WAV/MP3 bytes."""
+    env = dict(os.environ) if env is None else env
+    http = client or httpx.Client(timeout=60.0)
+
+    def call(route: Route, payload: dict[str, Any]) -> bytes:
+        url = (env.get(LOCAL_SPEECH[provider]) or "").rstrip("/")
+        if not url:
+            raise ProviderError(f"{LOCAL_SPEECH[provider]} not set")
+        if not is_private_url(url):
+            raise ProviderError(f"{provider}: refusing a public address")
+        text = str(payload.get("speak") or "")[:1200]
+        body: dict[str, Any] = {"model": "kokoro" if provider == "kokoro" else "chatterbox", "input": text,
+                                "response_format": "mp3" if provider == "kokoro" else "wav"}
+        voice = payload.get("voice") or env.get(provider.upper() + "_VOICE") or SPEECH_VOICES[provider]
+        if voice:
+            body["voice"] = voice
+        if provider == "chatterbox":
+            body["exaggeration"] = float(payload.get("exaggeration", 0.5))
+            body["cfg_weight"] = float(payload.get("cfg_weight", 0.5))
+        else:
+            body["speed"] = float(payload.get("speed", 1.0))
+        try:
+            r = http.post(f"{url}/v1/audio/speech", json=body)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"{provider}: {type(exc).__name__}") from exc
+        if r.status_code != 200:
+            raise _error(provider, r)
+        if not r.content:
+            raise ProviderError(f"{provider}: empty audio")
+        return r.content
+
+    return call
+
+
 def with_availability(routes: list[Route], env: dict[str, str]) -> list[Route]:
     """Switch off cloud routes whose key (or URL) isn't on the server yet, so the router skips them."""
     for r in routes:
+        if r.provider in LOCAL_SPEECH:
+            url = env.get(LOCAL_SPEECH[r.provider]) or ""
+            r.available = bool(url) and is_private_url(url)
+            continue
         if r.provider in LOCAL_URLS:
             url = env.get(LOCAL_URLS[r.provider]) or ""
             r.available = bool(url) and is_private_url(url) and (r.available or r.provider == "worker")

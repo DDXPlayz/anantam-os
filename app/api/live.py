@@ -9,6 +9,9 @@ Same sign-in cookie and CSRF token as the classic dashboard; every action goes t
   POST /api/v1/live/approvals/{id}/{verb}  approve | reject
   POST /api/v1/live/jobs/{id}/{verb}  claim | done | cant (with a note)
   POST /api/v1/live/away              {"on": true, "until": "2026-12-12" | null} or {"on": false}
+  GET  /api/v1/live/voice/engines     which spoken voices are running (Chatterbox, Kokoro on the founder's PC)
+  POST /api/v1/live/voice/speak       {"text", "engine", "exaggeration"} -> audio, through the router ("speak")
+  GET/POST /api/v1/live/prefs         the person's dashboard settings (voice engine, wake word, timings)
 Talking (text and recordings) uses the existing /dashboard/talk endpoints.
 """
 from __future__ import annotations
@@ -19,14 +22,18 @@ import json
 from datetime import date
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
+from app.core.facts import Sensitivity
 from app.dashboard.auth import COOKIE, csrf_token
 from app.dashboard.command import attach_pulse, fingerprint, picture
+from app.dashboard.prefs import PrefStore
+from app.router.policy import CallResult, Priority
 
 POLL_SECONDS = 1.0
 KEEPALIVE_SECONDS = 15.0
 MAX_STREAM_SECONDS = 30 * 60          # the page reconnects; a session that expired stops getting updates
+ENGINES = {"chatterbox-turbo": "chatterbox", "kokoro-82m": "kokoro"}    # page name -> router family
 
 
 def build_live_router(state, talk) -> APIRouter:
@@ -135,7 +142,69 @@ def build_live_router(state, talk) -> APIRouter:
         reply = await state.run(talk.handle, state, person, text)       # the same rules as saying it in chat
         return {"messages": reply.get("messages", []), "state": await fresh(person)}
 
+    # -- voice and settings --------------------------------------------------------------
+    prefs = PrefStore.for_state(state)
+
+    def speech_routes() -> list:
+        router_ = getattr(state.org, "router", None)
+        routes = getattr(router_, "routes", {}) or {}
+        return [r for r in (routes.values() if isinstance(routes, dict) else routes) if "speak" in r.capabilities]
+
+    @router.get("/voice/engines")
+    async def engines(request: Request) -> dict:
+        signed_in(request)
+        live = {r.family: r.available for r in speech_routes()}
+        return {"engines": {name: bool(live.get(fam)) for name, fam in ENGINES.items()} | {"browser-neural": True}}
+
+    @router.post("/voice/speak")
+    async def speak(request: Request) -> Response:
+        """A.R.T.H.U.R.'s reply as audio from a local voice server, through the router like any AI call."""
+        checked(request)
+        body = await _json(request)
+        text = str(body.get("text") or "").strip()[:1200]
+        if not text:
+            raise HTTPException(status_code=400, detail="Nothing to say.")
+        router_ = getattr(state.org, "router", None)
+        if router_ is None:
+            raise HTTPException(status_code=503, detail="No voice server is running.")
+        want = ENGINES.get(str(body.get("engine") or ""), "")
+        others = {r.family for r in speech_routes()} - {want}
+        payload = {"speak": text, "exaggeration": _clamp(body.get("exaggeration"), 0.25, 2.0, 0.5),
+                   "cfg_weight": _clamp(body.get("cfg_weight"), 0.0, 1.0, 0.5)}
+        if body.get("voice"):
+            payload["voice"] = str(body["voice"])[:60]
+
+        def call():
+            res = router_.call("speak", Sensitivity.INTERNAL, payload, priority=Priority.INTERACTIVE,
+                               avoid_families=(others or None) if want else None)
+            if not isinstance(res, CallResult) and want:      # the chosen voice is down: any other local voice
+                res = router_.call("speak", Sensitivity.INTERNAL, payload, priority=Priority.INTERACTIVE)
+            return res
+
+        res = await asyncio.to_thread(call)
+        if not isinstance(res, CallResult) or not isinstance(res.output, (bytes, bytearray)):
+            raise HTTPException(status_code=503, detail="No voice server is running.")
+        audio = bytes(res.output)
+        kind = "audio/mpeg" if audio[:3] == b"ID3" or audio[:2] == b"\xff\xfb" else "audio/wav"
+        return Response(audio, media_type=kind, headers={"X-Voice-Route": res.route, "Cache-Control": "no-store"})
+
+    @router.get("/prefs")
+    async def get_prefs(request: Request) -> dict:
+        return {"prefs": prefs.get(signed_in(request))}
+
+    @router.post("/prefs")
+    async def set_prefs(request: Request) -> dict:
+        person = checked(request)
+        return {"prefs": prefs.update(person, await _json(request))}
+
     return router
+
+
+def _clamp(value, low: float, high: float, default: float) -> float:
+    try:
+        return max(low, min(high, float(value)))
+    except (TypeError, ValueError):
+        return default
 
 
 async def _json(request: Request) -> dict:
