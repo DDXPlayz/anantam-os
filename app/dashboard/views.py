@@ -227,7 +227,7 @@ bind(document);
    const h=doc.querySelector('header .pill'),p=document.querySelector('header .pill');
    if(h&&p)p.replaceWith(h)}catch(e){}}
  document.addEventListener('focusout',()=>setTimeout(()=>{if(held)refresh()},50));
- const es=new EventSource('/api/v1/events');
+ const es=new EventSource('/api/v1/live/events');
  es.addEventListener('changed',()=>{clearTimeout(t);t=setTimeout(refresh,400)})})();
 """
 

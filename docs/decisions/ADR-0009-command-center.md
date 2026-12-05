@@ -1,50 +1,45 @@
-# ADR-0009: The live A.R.T.H.U.R. command center
+# ADR-0009: The A.R.T.H.U.R. command center (the redesign kit)
 
-Date: 5 Dec 2026. Status: proposed (built from the redesign kit the founder asked for; the founder merges).
+Date: 5 Dec 2026. Status: proposed (the founder asked for the kit to be implemented exactly as designed; they merge).
 
 ## Context
 
-A separate agent produced a redesign kit (`arthur-command-center-kit.zip`): one 142 KB HTML prototype, a thin
-FastAPI router, voice helpers and a test. The prototype runs on made-up data and loads Tailwind, three.js, Lucide and
-Google Fonts from CDNs. The router was written against names the server doesn't have (`state.executor`,
-`state.approvals`, `verify_session`, `posts.approve`, ...). The classic dashboard only showed new items after a reload.
+A separate agent produced `arthur-command-center-kit.zip`: the page `arthur-command-center.html`, a router
+(`app/api/command_center.py`), voice helpers (`app/voice/`) and a test. The page ran on built-in sample data and
+loaded Tailwind, three.js, Lucide and Google Fonts from CDNs. The router used names the server doesn't have.
 
 ## Decision
 
-- A new page at **`/api/v1/ui`** (`app/api/command_center.py`, `app/dashboard/command.py`,
-  `app/dashboard/command_center/`). The kit's layout (left rail, core overview, orb, live feed, sections) in the
-  classic dashboard's red HUD. The classic `/dashboard` stays and links to it.
-- **Real data only.** `/api/v1/state` is one JSON picture per signed-in person, built on the worker thread from
-  the same snapshot as the classic page plus: the funnel and promising leads (task D), calls booked, offered and
-  waiting (task E), away mode (task F) and today's brief. Each part shows only to people with the permission
-  (founder-only: away, brief; `people.view`: team, names and permissions only, never chat ids).
-- **Actions use the existing paths**: approve/reject through `ApprovalDesk.handle_button`, jobs through the hand-off
-  buttons, away mode and "free for Acme: Thursday after 5" through the dispatcher via `Talk`, so the gate, router
-  and permission rules are unchanged. Every POST needs the session's CSRF token.
-- **Live updates.** A pulse moves on every published event (an `EventLog` listener) and every queued message;
-  `/api/v1/events` (server-sent events) says "changed" and the page fetches the picture again. The classic
-  dashboard listens too and swaps its lists in place, keeping the conversation. Inputs being typed in are not
-  redrawn until they lose focus.
-- **Nothing from outside.** No CDN, web font or 3D library: system fonts and a CSS orb. Strict CSP:
-  `script-src 'self'; style-src 'self'`, no inline script or style.
-- **Voice.** Same as ADR-0007 (Record goes through the router; hands-free uses the browser's speech service and
-  says so). Added: barge-in while A.R.T.H.U.R. is talking ("wait", "stop", or three words that aren't its own
-  voice), "hmm"/"okay" ignored, a Stop button and Escape. `app/voice/pipeline.py` keeps the kit's pre-roll buffer
-  and end-of-turn logic as tested pure code for a future server-side microphone path.
+- **The kit's page is the command center, at `/api/v1/ui`**, with its layout, look, motion, sections and copy. The
+  classic `/dashboard` stays and links to it.
+- **Its libraries and fonts are served from our server** (`app/dashboard/vendor/`, licences in its README), so it
+  looks the same and loads nothing from outside. Tailwind is compiled ahead of time from the kit's own settings.
+- **Real data, no samples.** The page's lists start empty and fill from `/api/v1/live/state` (`app/api/live.py`,
+  `app/dashboard/command.py`): approvals and posts from the approval desk, hand-offs, the outreach funnel (task D),
+  calls with leads (task E), away mode and the brief (task F), autonomy lanes, team and permissions, AI routes and
+  the event feed. Calls, away mode and the brief appear in Operations as cards in the kit's style.
+- **Live updates.** Every published event and queued message moves a pulse; `/api/v1/live/events` (server-sent
+  events) says "changed" and the page fetches again. It does not redraw while someone is typing, a panel is open or
+  A.R.T.H.U.R. is speaking. The classic dashboard listens too and swaps its lists in place.
+- **The kit's buttons act through existing paths.** Approve/reject/changes and post edits go through the desk's
+  own per-item permission; talking, "propose times", away mode, pause/resume and vetoes go through the dispatcher
+  (the same as Telegram); the autonomy switches can always take a lane back but can only hand one over by approving
+  the offer A.R.T.H.U.R. makes after 10 clean approvals (ADR-0005); team roles need `people.manage`.
+- **Changes to the kit's code are only what it needed to run**: shims for its names (`verify_session`, `csrf_for`,
+  `state.executor`, `desk.approve`, ...), its "posts.approve" mapped to the real permissions, and a fix to its voice
+  socket (`create_task` on a future).
 
-## Left out of the kit, and why
+## Kept as the kit has them, but needing the founder's decision
 
-- **Face ("gaze") sign-in and passkeys**: mock-ups only, and a face template is biometric data; sign-in stays the
-  one-time chat link. Needs its own decision.
-- **Kokoro / Chatterbox / Piper speech engines**: they would call a local model outside the router (CLAUDE.md:
-  every AI call goes through the router). Add them later as router routes on the founder's PC.
-- **Wake word via openWakeWord in the browser**: needs a trained model file; not in the kit.
-- **Team invites and autonomy-lane switches from the page**: the kit's endpoints only broadcast an event or granted
-  roles by template without the chat's checks. Roles and autonomy stay in chat for now.
-- **"Request a post" form and the made-up departments, providers and conversations**: no matching backend yet;
-  ask in the talk box instead.
+- **Gaze face sign-in and passkeys.** They run in the browser only; the face vector stays in that browser's storage
+  and never reaches the server. They don't sign anyone in: the session is still the one-time chat link, and
+  "switch user" can't act as someone else. A face template is biometric data.
+- **Kokoro / Chatterbox / Piper voice engines** (`app/voice/kokoro_tts.py`, `chatterbox_tts.py`). The files are in,
+  but nothing calls them: the voice picker still speaks with the browser's voice. Wiring them would call a local
+  model outside the router, which CLAUDE.md forbids, so they would first need a router route.
+- **Hands-free** uses the browser's speech service (Google in Chrome), as in ADR-0007.
 
 ## Consequences
 
-- One more long-lived connection per open page (server-sent events, ends after 30 minutes and reconnects).
-- Hands-free and barge-in have not been tried with a real microphone and speakers; echo filtering is a heuristic.
+- One long-lived connection per open page (ends after 30 minutes and reconnects).
+- After changing the page, rebuild `vendor/tailwind.css` (command in `vendor/tailwind.config.js`).

@@ -140,6 +140,40 @@ def _team(org, person: str) -> list[dict] | None:
     return out
 
 
+def _requests(state, person: str) -> list[dict]:
+    """Every approval request the person can see: pending, and decided in the last 7 days (newest first)."""
+    desk = state.dispatcher.desk
+    if desk is None:
+        return []
+    since = datetime.now(timezone.utc).timestamp() - 7 * 86400
+    out = []
+    for r in sorted(desk.requests.values(), key=lambda r: r.created_at, reverse=True):
+        if r.status.value != "pending" and r.created_at.timestamp() < since:
+            continue
+        out.append({"id": r.id, "kind": r.action.kind, "channel": r.action.channel, "tier": r.action.tier,
+                    "status": r.status.value, "needs": r.needs, "drafted_by": r.drafted_by,
+                    "decided_by": r.decided_by, "note": r.note, "media": list(r.media),
+                    "created_at": r.created_at.isoformat(), "can_approve": desk.access.can(person, r.needs),
+                    "draft": str(r.draft)[:60000 if r.action.kind == "email_batch" else 4000]})
+    return out[:80]
+
+
+def _lanes(org, person: str) -> list[dict] | None:
+    auto = getattr(org, "autonomy", None) if org is not None else None
+    if auto is None or not org.access.can(person, "decisions.founder"):
+        return None
+    from app.workflows.autonomy import LANE_LABEL, THRESHOLD, VETO_HOURS, VETO_LIMIT
+    out = []
+    for lane, label in LANE_LABEL.items():
+        g = auto.grants.get(lane)
+        out.append({"id": lane, "label": label, "streak": auto.streak.get(lane, 0), "threshold": THRESHOLD,
+                    "standing": g is not None, "granted_at": g.granted_at if g else None,
+                    "sent": g.sent if g else 0,
+                    "vetoes": list(g.outcomes.values()).count("veto") if g else 0, "veto_limit": VETO_LIMIT,
+                    "veto_hours": g.veto_hours if g else VETO_HOURS})
+    return out
+
+
 def picture(state, person: str) -> dict:
     """Everything the command center shows, for one person. Run on the worker thread."""
     snap = views.snapshot(state, person)
@@ -154,9 +188,11 @@ def picture(state, person: str) -> dict:
         "person": person,
         "generated_at": snap.generated_at,
         "version": fingerprint(state),
-        "kill_switches": snap.kill_switches,
+        "kill_switches": sorted(org.gate.kill_switches) if org is not None and getattr(org, "gate", None) is not None
+        else snap.kill_switches,
         "founder": can("decisions.founder"),
-        "status": ("paused" if snap.kill_switches else "attention" if snap.health else
+        "status": ("paused" if snap.kill_switches or (org is not None and getattr(org, "gate", None) is not None
+                                                        and org.gate.kill_switches) else "attention" if snap.health else
                    "basic" if not live else "ok"),
         "stats": {"approvals": sum(1 for a in approvals if a["can_approve"]), "jobs": len(snap.jobs),
                   "leads": sum(snap.leads.values()), "models_live": live, "models": len(snap.routes),
@@ -178,4 +214,13 @@ def picture(state, person: str) -> dict:
         "routes": snap.routes,
         "events": snap.recent_events,
         "team": _team(org, person),
+        "requests": _requests(state, person),
+        "lanes": _lanes(org, person),
+        "grants": sorted(p for p in _all_permissions() if can(p)),
+        "lane_jobs": len(org.lane.queued()) if org is not None and getattr(org, "lane", None) is not None else 0,
     }
+
+
+def _all_permissions() -> set[str]:
+    from app.access.permissions import PERMISSIONS
+    return set(PERMISSIONS)

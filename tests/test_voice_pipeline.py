@@ -1,48 +1,55 @@
-"""Voice turn-taking primitives from the redesign kit (app/voice/pipeline.py)."""
-import unittest
+"""Unit tests for A.R.T.H.U.R. local-first voice pipeline."""
 
-from app.voice.pipeline import (PreRollRingBuffer, UtteranceAccumulator, VoiceConfig, classify_interruption,
-                                is_backchannel)
+from app.voice.pipeline import PreRollRingBuffer, UtteranceAccumulator, VoiceConfig, is_backchannel
 
 
-class TestPipeline(unittest.TestCase):
-    def test_pre_roll_preserves_opening_frames(self):
-        acc = UtteranceAccumulator(VoiceConfig(frame_ms=20, pre_roll_ms=100, min_speech_ms=40, endpoint_silence_ms=60))
-        for f in (b"P1", b"P2", b"P3", b"S1", b"S2", b"S3", b"Z1", b"Z2"):
-            self.assertIsNone(acc.push_frame(f, f.startswith(b"S")))       # a short pause doesn't end the turn
-        utterance = acc.push_frame(b"Z3", False)
-        self.assertTrue(utterance.startswith(b"P1P2P3S1S2"))
-        self.assertTrue(utterance.endswith(b"S3Z1Z2Z3"))
+def test_pre_roll_preserves_opening_frames():
+    cfg = VoiceConfig(frame_ms=20, pre_roll_ms=100, min_speech_ms=40, endpoint_silence_ms=60)
+    acc = UtteranceAccumulator(cfg)
 
-    def test_a_click_is_not_speech(self):
-        acc = UtteranceAccumulator(VoiceConfig(frame_ms=20, pre_roll_ms=60, min_speech_ms=60, endpoint_silence_ms=40))
-        self.assertIsNone(acc.push_frame(b"N1", True))
-        for f in (b"Z1", b"Z2", b"Z3"):
-            self.assertIsNone(acc.push_frame(f, False))
+    # 3 silent pre-roll frames before speech starts
+    assert acc.push_frame(b"P1", False) is None
+    assert acc.push_frame(b"P2", False) is None
+    assert acc.push_frame(b"P3", False) is None
 
-    def test_ring_buffer_capacity(self):
-        rb = PreRollRingBuffer(max_frames=3)
-        for b in (b"1", b"2", b"3", b"4"):
-            rb.push(b)
-        self.assertEqual((len(rb), rb.drain(), len(rb)), (3, b"234", 0))
-        with self.assertRaises(ValueError):
-            PreRollRingBuffer(0)
+    # 2 speech frames cross min_speech_ms=40ms -> captures pre-roll + speech
+    assert acc.push_frame(b"S1", True) is None
+    assert acc.push_frame(b"S2", True) is None
+    assert acc.push_frame(b"S3", True) is None
 
-    def test_backchannel(self):
-        for t in ("Hmm.", "okay", "uh-huh!"):
-            self.assertTrue(is_backchannel(t), t)
-        self.assertFalse(is_backchannel("Wait, only show me deadlines this month"))
+    # Brief pause (40ms < 60ms endpoint) must NOT prematurely dispatch
+    assert acc.push_frame(b"Z1", False) is None
+    assert acc.push_frame(b"Z2", False) is None
 
-    def test_interruptions(self):
-        speaking = "Reviewing three open STEM grant opportunities for Anantam this quarter"
-        self.assertEqual(classify_interruption("mm", 120, speaking), "NOISE")
-        self.assertEqual(classify_interruption("okay", 300, speaking), "BACKCHANNEL")
-        self.assertEqual(classify_interruption("three open STEM grant", 900, speaking), "ECHO")   # its own voice
-        self.assertEqual(classify_interruption("wait, only December", 700, speaking), "BARGE_IN")
-        self.assertEqual(classify_interruption("Arthur stop", 500, speaking), "BARGE_IN")
-        self.assertEqual(classify_interruption("show me the leads instead", 900, speaking), "BARGE_IN")
-        self.assertEqual(classify_interruption("nice", 250, speaking), "BACKCHANNEL")
+    # 3rd silent frame hits 60ms -> emits complete utterance including pre-roll
+    utterance = acc.push_frame(b"Z3", False)
+    assert utterance is not None
+    assert utterance.startswith(b"P1P2P3S1S2")
+    assert utterance.endswith(b"S3Z1Z2Z3")
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_transient_noise_does_not_trigger_utterance():
+    cfg = VoiceConfig(frame_ms=20, pre_roll_ms=60, min_speech_ms=60, endpoint_silence_ms=40)
+    acc = UtteranceAccumulator(cfg)
+
+    # Single 20ms click/cough should reset without entering speech
+    assert acc.push_frame(b"N1", True) is None
+    assert acc.push_frame(b"Z1", False) is None
+    assert acc.push_frame(b"Z2", False) is None
+    assert acc.push_frame(b"Z3", False) is None
+
+
+def test_backchannel_filter():
+    assert is_backchannel("Hmm.") is True
+    assert is_backchannel("okay") is True
+    assert is_backchannel("uh-huh!") is True
+    assert is_backchannel("Wait, only show me deadlines this month") is False
+
+
+def test_ring_buffer_capacity():
+    rb = PreRollRingBuffer(max_frames=3)
+    for b in (b"1", b"2", b"3", b"4"):
+        rb.push(b)
+    assert len(rb) == 3
+    assert rb.drain() == b"234"
+    assert len(rb) == 0

@@ -82,6 +82,30 @@ class AppState:
         """From a plain thread (sync endpoints, the Telegram poller): run on the worker thread and wait."""
         return self.worker.submit(fn, *args).result()
 
+    # -- the names the command center kit's router uses (app/api/command_center.py) --------------------------
+    @property
+    def dashboard_secret(self) -> str | None:
+        return self.auth.secret
+
+    @property
+    def executor(self) -> ThreadPoolExecutor:
+        return self.worker
+
+    @property
+    def access(self):
+        if self.org is not None:
+            return self.org.access
+        return self.dispatcher.desk.access if self.dispatcher.desk is not None else None
+
+    @property
+    def approvals(self):
+        return self.dispatcher.desk
+
+    @property
+    def paused(self) -> bool:
+        gate = getattr(self.org, "gate", None) if self.org is not None else None
+        return bool(gate.kill_switches if gate is not None else self.kill_switches)
+
     def deliver(self) -> None:
         if self.org is not None:
             self.org.deliver()
@@ -296,7 +320,9 @@ def create_app(state: AppState | None = None) -> FastAPI:
     talk = Talk()
 
     from app.api.command_center import build_command_center_router
-    app.include_router(build_command_center_router(state, talk))       # the live command center, /api/v1/ui
+    from app.api.live import build_live_router
+    app.include_router(build_live_router(state, talk))                 # real data for the command center
+    app.include_router(build_command_center_router(state, talk))       # the command center kit, /api/v1/ui
 
     def talker(request: Request, kind: str, limit: int) -> str:
         person = signed_in(request)

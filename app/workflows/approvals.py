@@ -165,6 +165,23 @@ class ApprovalDesk:
         self._log(r, "blocked", "; ".join(d.reasons))
         return "Approved, but it can't go out yet: " + "; ".join(d.reasons)
 
+    # Named actions for the command center's router (the kit's names); the same checks as the chat buttons.
+    def approve(self, rid: str, person: str) -> str | None:
+        return self.handle_button(person, f"approve:{rid}")
+
+    def reject(self, rid: str, person: str, reason: str = "") -> str | None:
+        reply = self.handle_button(person, f"reject:{rid}")
+        r = self.requests.get(rid)
+        if reason and r is not None and r.status is ApprovalStatus.REJECTED and r.decided_by == person:
+            r.note = reason[:1000]
+        return reply
+
+    def request_changes(self, rid: str, person: str, note: str = "") -> str | None:
+        reply = self.handle_button(person, f"changes:{rid}")
+        if self.awaiting_note.get(person) == rid:
+            return self.handle_note(person, note.strip() or "Changes requested from the command center.")
+        return reply
+
     def handle_note(self, person: str, text: str) -> str | None:
         rid = self.awaiting_note.pop(person, None)
         if rid is None:

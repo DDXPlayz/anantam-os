@@ -1,8 +1,4 @@
-"""Local-first voice pipeline primitives for A.R.T.H.U.R. (from the 5 Dec redesign kit; ADR-0009).
-
-Pure logic, no audio libraries and no AI calls. Not wired to a microphone yet: the command center does the same
-turn-taking in the browser (app/dashboard/command_center/app.js mirrors classify_interruption). A self-hosted
-speech engine, when one is added, goes behind the router like every other model.
+"""Local-first voice pipeline primitives for A.R.T.H.U.R. (Zero Paid AI).
 
 Solves three core pain points in the legacy browser SpeechRecognition loop:
 1. Clipped sentence openings -> PreRollRingBuffer retains the last `pre_roll_ms`
@@ -16,11 +12,11 @@ Solves three core pain points in the legacy browser SpeechRecognition loop:
 
 from __future__ import annotations
 
-import re
 from collections import deque
-from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Protocol
+from collections.abc import AsyncIterator
+import re
 
 
 DEFAULT_BACKCHANNELS = frozenset({
@@ -38,6 +34,9 @@ class VoiceConfig:
     pause_grace_ms: int = 650
     endpoint_silence_ms: int = 1100
     backchannel_filter: bool = True
+    tts_engine: str = "kokoro-82m"
+    tts_voice: str = "bm_george"
+    kokoro_base_url: str = "http://127.0.0.1:8880/v1"
 
 
 class PreRollRingBuffer:
@@ -60,38 +59,9 @@ class PreRollRingBuffer:
         return len(self._frames)
 
 
-INTERRUPT_CUES = ("wait", "stop", "hold on", "actually", "cancel", "only", "skip", "arthur")
-_WORDS = re.compile(r"[^a-z\s-]")
-
-
-def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", _WORDS.sub(" ", text.lower())).strip()
-
-
-def classify_interruption(transcript: str, duration_ms: int = 1000, spoken: str = "",
-                          backchannel_filter: bool = True) -> Literal["NOISE", "BACKCHANNEL", "ECHO", "BARGE_IN"]:
-    """Speech heard while A.R.T.H.U.R. is talking: ignore it, or stop talking and listen?
-
-    ECHO is the speakers picked up by the microphone: most of the words are ones it is saying right now.
-    """
-    norm = _norm(transcript)
-    if (duration_ms < 200 and len(norm) < 3) or len(norm) < 3:
-        return "NOISE"
-    if backchannel_filter and norm in DEFAULT_BACKCHANNELS:
-        return "BACKCHANNEL"
-    words = norm.split()
-    said = set(_norm(spoken).split())
-    if said and sum(w in said for w in words) / len(words) >= 0.7:
-        return "ECHO"
-    if any(norm.startswith(c) or f" {c}" in norm for c in INTERRUPT_CUES):
-        return "BARGE_IN"
-    if len(words) >= 3 or duration_ms >= 380:
-        return "BARGE_IN"
-    return "BACKCHANNEL"
-
-
 def is_backchannel(transcript: str, extra: frozenset[str] = DEFAULT_BACKCHANNELS) -> bool:
-    return _norm(transcript) in extra
+    cleaned = re.sub(r"[^a-z\s-]", "", transcript.lower()).strip()
+    return cleaned in extra
 
 
 @dataclass
@@ -147,7 +117,7 @@ class UtteranceAccumulator:
 
 
 class VoiceSynthesizer(Protocol):
-    """A self-hosted speech engine (the kit suggests Kokoro-82M, Piper as fallback). None is wired yet."""
+    """Pluggable self-hosted TTS interface (Kokoro-82M primary, Piper fallback)."""
 
     async def stream_pcm(self, text: str, voice: str) -> AsyncIterator[bytes]:
         ...
