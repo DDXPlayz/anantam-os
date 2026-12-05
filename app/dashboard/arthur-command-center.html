@@ -11,137 +11,172 @@
   <script src="/api/v1/ui/vendor/lucide.min.js"></script>
   <!-- tailwind.config now lives in app/dashboard/vendor/tailwind.config.js -->
   <style>
+    /* A.R.T.H.U.R. design system (visual redesign, 5 Dec 2026). Unslop method by Damir Sokolovsky (@heydamir), CC BY 4.0.
+       One neutral ramp, one red accent used rarely, hairlines instead of boxes, mono for telemetry. */
     :root {
-      --void: #030306;
-      --crimson: #E11D38;
-      --crimson-bright: #FF2A47;
+      --bg: #090A10;          /* page */
+      --bg-2: #0D0E16;        /* secondary surface */
+      --bg-3: #12131C;        /* elevated: inputs, dialogs, active rows */
+      --rail: #07080C;        /* sidebar, darker than the page */
+      --accent: #FF303B;
+      --accent-2: #C82335;
+      --text: #E8E4E1;
+      --text-2: #85838D;
+      --text-3: #64626C;
+      --line: rgba(255, 55, 65, 0.18);
+      --hair: rgba(232, 228, 225, 0.07);
+      --ok: #6FA98A;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      /* kit names kept for scripts that read them */
+      --void: #090A10;
+      --crimson: #C82335;
+      --crimson-bright: #FF303B;
     }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
       padding: 0;
-      background-color: var(--void);
-      color: #F2F4F8;
-      font-family: 'Rajdhani', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 14px;
+      font-feature-settings: 'cv11', 'ss01';
       overflow-x: hidden;
       -webkit-font-smoothing: antialiased;
     }
-    .font-hud { font-family: 'Orbitron', sans-serif; }
-    .font-tech { font-family: 'Share Tech Mono', monospace; }
+    /* Technical display: condensed, for buttons and selected headings. */
+    .font-hud { font-family: 'Rajdhani', 'Inter', sans-serif; font-weight: 600; letter-spacing: 0.08em; }
+    /* Telemetry, timestamps, technical labels. */
+    .font-tech { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+    /* The wordmark only. */
+    .font-brand { font-family: 'Orbitron', 'Rajdhani', sans-serif; font-weight: 500; }
 
-    .hud-bg {
-      background-color: #030306;
-      background-image:
-        radial-gradient(ellipse 62% 52% at 50% 42%, rgba(225, 29, 56, 0.14) 0%, rgba(94, 11, 24, 0.05) 45%, transparent 74%),
-        linear-gradient(rgba(255, 42, 71, 0.028) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255, 42, 71, 0.028) 1px, transparent 1px);
-      background-size: 100% 100%, 40px 40px, 40px 40px;
-      background-position: center center;
+    .hud-bg { background-color: var(--bg); }
+
+    /* Section label: small, uppercase, spaced, with a red indicator lamp (the signature detail). */
+    .sec-label {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 10.5px; line-height: 16px; font-weight: 500;
+      letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2);
     }
+    .sec-label::before {
+      content: ''; width: 6px; height: 6px; border-radius: 1px;
+      background: var(--accent); flex: none;
+    }
+    .sec-label.quiet::before { background: var(--text-3); }
 
+    /* Open section: no box, a hairline on top and a short red tick where it starts. */
     .hud-card {
       position: relative;
-      background: linear-gradient(180deg, rgba(14, 15, 22, 0.80) 0%, rgba(7, 8, 13, 0.86) 100%);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid rgba(255, 42, 71, 0.16);
-      box-shadow: 0 18px 50px -20px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    }
-    .hud-card::before, .hud-card::after {
-      content: '';
-      position: absolute;
-      width: 10px;
-      height: 10px;
-      pointer-events: none;
+      background: transparent;
+      border: 0;
+      border-top: 1px solid var(--hair);
+      border-radius: 0 !important;
+      box-shadow: none;
     }
     .hud-card::before {
-      top: -1px; left: -1px;
-      border-top: 2px solid rgba(255, 42, 71, 0.65);
-      border-left: 2px solid rgba(255, 42, 71, 0.65);
-      border-top-left-radius: 6px;
+      content: ''; position: absolute; top: -1px; left: 0;
+      width: 24px; height: 1px; background: var(--line); pointer-events: none;
     }
-    .hud-card::after {
-      bottom: -1px; right: -1px;
-      border-bottom: 2px solid rgba(255, 42, 71, 0.65);
-      border-right: 2px solid rgba(255, 42, 71, 0.65);
-      border-bottom-right-radius: 6px;
+    .hud-card:hover::before { background: rgba(255, 55, 65, 0.45); }
+    .hud-card:not(.hud-keep-pad) { padding-left: 0 !important; padding-right: 0 !important; }
+    button.hud-card { transition: background-color 160ms var(--ease); }
+    button.hud-card:hover { background: rgba(232, 228, 225, 0.02); }
+
+    /* Framed module: kept only for the Arthur core and dialogs. */
+    .hud-frame {
+      position: relative;
+      background: var(--bg-2);
+      border: 1px solid var(--line);
+      border-radius: 6px;
     }
+    .hud-frame::before, .hud-frame::after {
+      content: ''; position: absolute; width: 10px; height: 10px; pointer-events: none;
+    }
+    .hud-frame::before { top: -1px; left: -1px; border-top: 1px solid var(--accent); border-left: 1px solid var(--accent); border-top-left-radius: 6px; }
+    .hud-frame::after { bottom: -1px; right: -1px; border-bottom: 1px solid var(--accent); border-right: 1px solid var(--accent); border-bottom-right-radius: 6px; }
 
     .hud-glass {
-      background: rgba(10, 11, 17, 0.88);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-      border: 1px solid rgba(255, 42, 71, 0.24);
-      box-shadow: 0 20px 65px rgba(0, 0, 0, 0.92), 0 0 36px rgba(225, 29, 56, 0.14);
+      background: var(--bg-3);
+      border: 1px solid var(--line);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
     }
 
+    /* Thin separators between open columns. */
+    .sep-y > * + * { border-top: 1px solid var(--hair); }
+    @media (min-width: 1024px) {
+      .lg-sep-x > * + * { border-left: 1px solid var(--hair); }
+      .lg-sep-x.sep-y > * + * { border-top: 0; }
+    }
+
+    /* Talk to Arthur: part of the command strip, not a floating pill. */
     .talk-pill {
-      background: linear-gradient(90deg, rgba(16, 8, 12, 0.92) 0%, rgba(45, 10, 18, 0.85) 50%, rgba(16, 8, 12, 0.92) 100%);
-      border: 1px solid rgba(255, 42, 71, 0.55);
-      box-shadow: 0 0 32px rgba(225, 29, 56, 0.28), inset 0 0 18px rgba(255, 42, 71, 0.14);
+      background: var(--bg-3);
+      border: 1px solid var(--line);
+      transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
     }
-    .talk-pill:hover {
-      border-color: rgba(255, 107, 129, 0.85);
-      box-shadow: 0 0 42px rgba(255, 42, 71, 0.42), inset 0 0 22px rgba(255, 42, 71, 0.22);
-    }
+    .talk-pill:hover { border-color: rgba(255, 55, 65, 0.45); background: #161722; }
+    .talk-pill:active { transform: scale(0.99); }
 
-    .core-title-glow { text-shadow: 0 0 24px rgba(255, 42, 71, 0.72), 0 0 48px rgba(225, 29, 56, 0.35); }
-    .clock-glow { text-shadow: 0 0 16px rgba(255, 42, 71, 0.55); }
+    .core-title-glow { text-shadow: none; }
+    .clock-glow { text-shadow: none; }
 
     .nav-active {
-      background: linear-gradient(90deg, rgba(225, 29, 56, 0.22) 0%, rgba(225, 29, 56, 0.03) 100%);
-      border-left: 2px solid #FF2A47;
-      color: #FFFFFF;
-      box-shadow: inset 0 0 20px rgba(225, 29, 56, 0.08);
+      background: rgba(232, 228, 225, 0.04);
+      border-left: 1px solid var(--accent);
+      color: var(--text);
     }
-    .nav-idle { border-left: 2px solid transparent; color: #8E95A8; }
-    .nav-idle:hover { color: #F2F4F8; background: rgba(255, 255, 255, 0.04); }
+    .nav-idle { border-left: 1px solid transparent; color: var(--text-2); }
+    .nav-idle:hover { color: var(--text); background: rgba(232, 228, 225, 0.03); }
 
-    .view-enter { animation: hudIn 240ms cubic-bezier(0.16, 1, 0.3, 1); }
+    input, textarea, select { caret-color: var(--accent); }
+    input[type=range] { accent-color: var(--accent-2); }
+    :focus-visible { outline: 1px solid rgba(255, 55, 65, 0.6); outline-offset: 2px; }
+
+    .view-enter { animation: hudIn 320ms var(--ease); }
     @keyframes hudIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 
     .scrollbar-thin::-webkit-scrollbar { width: 4px; height: 4px; }
     .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
-    .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(255, 42, 71, 0.28); border-radius: 9999px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(232, 228, 225, 0.12); border-radius: 2px; }
   </style>
 </head>
-<body class="min-h-screen hud-bg text-[#F2F4F8] selection:bg-crimson/40 selection:text-white">
+<body class="min-h-screen hud-bg text-[#E8E4E1] selection:bg-crimson/40 selection:text-white">
   <div class="flex min-h-screen w-full overflow-x-hidden">
     <!-- Left Tactical Rail -->
-    <aside id="left-rail" class="hidden md:flex md:flex-col w-56 shrink-0 bg-[#05060A]/90 backdrop-blur-2xl border-r border-crimson/15 z-30 transition-all">
-      <div class="px-4 h-16 flex items-center gap-3 border-b border-crimson/15">
-        <button id="btn-brand-home" type="button" class="flex items-center gap-2.5 text-left group">
-          <div class="w-8 h-8 rounded-full border border-crimson-bright/60 bg-crimson/15 flex items-center justify-center shadow-[0_0_16px_rgba(255,42,71,0.35)]">
-            <span class="w-2.5 h-2.5 rounded-full bg-crimson-bright"></span>
-          </div>
-          <div>
-            <div class="font-hud text-xs font-bold tracking-[0.22em] text-white group-hover:text-crimson-hot transition-colors">A.R.T.H.U.R.</div>
-            <div class="font-tech text-[9px] uppercase tracking-[0.2em] text-crimson-hot/80">Command Center</div>
-          </div>
+    <aside id="left-rail" class="hidden md:flex md:flex-col w-48 shrink-0 bg-[#07080C] border-r border-white/[0.06] z-30">
+      <div class="px-4 h-14 flex items-center">
+        <button id="btn-brand-home" type="button" class="flex items-center gap-2.5 text-left">
+          <span class="w-2 h-2 rounded-sm bg-crimson-bright"></span>
+          <span class="leading-tight">
+            <span class="block font-brand text-[12px] tracking-[0.18em] text-white">A.R.T.H.U.R.</span>
+            <span class="block font-tech text-[10px] text-[#64626C]">Command center</span>
+          </span>
         </button>
       </div>
 
-      <nav id="desktop-nav" class="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto scrollbar-thin"></nav>
+      <nav id="desktop-nav" class="flex-1 pt-2 pb-4 px-2 space-y-0.5 overflow-y-auto scrollbar-thin"></nav>
 
-      <!-- Live Voice Status & Spectrum Module -->
-      <div class="p-3 border-t border-crimson/15 space-y-2.5">
-        <div class="rounded-xl bg-black/55 border border-crimson/20 p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="font-hud text-[9px] tracking-[0.18em] text-[#9AA0B4]">VOICE PIPELINE</span>
-            <span id="rail-vad-badge" class="font-tech text-[9px] text-crimson-hot">STANDBY</span>
-          </div>
-          <canvas id="rail-waveform" width="180" height="28" class="w-full h-7 rounded bg-black/40"></canvas>
-          <div class="flex items-center justify-between font-tech text-[9px] text-[#7E859A]">
-            <span id="rail-db">RMS: 0.00</span>
-            <span id="rail-preroll">BUF: 600ms</span>
-          </div>
-          <button id="btn-rail-mic" type="button" class="w-full py-2 rounded-lg bg-crimson/15 hover:bg-crimson/25 border border-crimson-bright/45 text-xs font-hud tracking-widest text-white flex items-center justify-center gap-2 transition-all">
+      <!-- Voice pipeline: open block, no box -->
+      <div class="px-4 py-4 border-t border-white/[0.06] space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="font-tech text-[10px] tracking-[0.14em] uppercase text-[#85838D]">Voice</span>
+          <span id="rail-vad-badge" class="font-tech text-[10px] text-[#85838D]">STANDBY</span>
+        </div>
+        <canvas id="rail-waveform" width="180" height="28" class="w-full h-7"></canvas>
+        <div class="flex items-center justify-between font-tech text-[10px] text-[#64626C]">
+          <span id="rail-db">RMS: 0.00</span>
+          <span id="rail-preroll">BUF: 600ms</span>
+        </div>
+        <div class="flex items-center gap-1">
+          <button id="btn-rail-mic" type="button" class="flex-1 h-8 rounded bg-[#12131C] hover:bg-[#181924] border border-white/[0.07] text-[12px] text-white flex items-center justify-center gap-2 transition-colors">
             <i id="rail-mic-icon" data-lucide="mic" class="w-3.5 h-3.5 text-crimson-bright"></i>
             <span id="rail-mic-text">ARM VOICE</span>
           </button>
-          <button id="btn-focus-mode" type="button" class="w-full py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 text-[11px] font-tech text-[#B8BECE] flex items-center justify-center gap-1.5 transition-colors">
-            <i data-lucide="maximize-2" class="w-3 h-3 text-crimson-hot"></i>
-            <span>Focus Mode</span>
+          <button id="btn-focus-mode" type="button" title="Focus mode" aria-label="Focus mode" class="w-8 h-8 rounded hover:bg-white/[0.04] text-[#85838D] hover:text-white flex items-center justify-center transition-colors">
+            <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+            <span class="sr-only">Focus Mode</span>
           </button>
         </div>
       </div>
@@ -150,46 +185,47 @@
     <!-- Main Viewport Column -->
     <div class="flex-1 flex flex-col min-w-0 min-h-screen relative">
       <!-- Top HUD Horizon -->
-      <header class="h-16 px-4 md:px-6 flex items-center justify-between gap-3 bg-[#05060A]/80 backdrop-blur-2xl border-b border-crimson/15 sticky top-0 z-20">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <button id="btn-mobile-menu" type="button" class="md:hidden p-2 rounded-lg text-[#9AA0B4] hover:text-white hover:bg-white/10" aria-label="Menu">
-            <i data-lucide="menu" class="w-5 h-5"></i>
+      <header class="h-14 px-4 md:px-6 flex items-center justify-between gap-4 bg-[#090A10] border-b border-white/[0.06] sticky top-0 z-20">
+        <div class="flex items-center gap-3 min-w-0">
+          <button id="btn-mobile-menu" type="button" class="md:hidden p-2 rounded text-[#85838D] hover:text-white hover:bg-white/[0.06]" aria-label="Menu">
+            <i data-lucide="menu" class="w-4 h-4"></i>
           </button>
-          <button id="btn-kill-switch-top" type="button" class="flex items-center gap-2 px-3 py-1 rounded-md bg-black/60 border border-crimson/25 hover:border-crimson-bright/60 transition-colors" title="Toggle Global Kill Switch">
-            <span class="font-hud text-[9px] tracking-[0.16em] text-[#8E95A8] hidden sm:inline">SYSTEM STATUS</span>
-            <span id="kill-switch-dot" class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399]"></span>
+          <button id="btn-kill-switch-top" type="button" class="flex items-center gap-2 h-8 px-2.5 rounded hover:bg-white/[0.04] transition-colors" title="Toggle Global Kill Switch">
+            <span class="font-tech text-[10px] tracking-[0.14em] text-[#64626C] hidden sm:inline">SYSTEM</span>
+            <span id="kill-switch-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
             <span id="kill-switch-label" class="font-hud text-[10px] tracking-[0.16em] text-emerald-400">OPTIMAL</span>
           </button>
         </div>
 
-        <div class="text-center hidden sm:block">
-          <div id="hud-date" class="font-tech text-[10px] tracking-[0.18em] text-[#8E95A8] uppercase"></div>
-          <div id="live-clock" class="font-hud text-base md:text-lg font-bold tracking-[0.14em] text-crimson-hot clock-glow leading-tight"></div>
+        <div class="hidden sm:flex items-baseline gap-3 font-tech">
+          <span id="hud-date" class="text-[10px] tracking-[0.14em] text-[#64626C] uppercase"></span>
+          <span id="live-clock" class="text-[13px] text-white tabular-nums"></span>
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
           <div class="relative hidden lg:block">
-            <i data-lucide="search" class="w-3.5 h-3.5 text-[#787F94] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-            <input id="global-search" type="text" placeholder="Search OS / Cmd (⌘K)..." class="w-48 xl:w-56 pl-8 pr-3 py-1.5 rounded-lg bg-black/60 border border-white/10 focus:border-crimson-bright/60 text-xs font-tech text-white placeholder-[#686E82] outline-none transition-all" />
+            <i data-lucide="search" class="w-3.5 h-3.5 text-[#64626C] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input id="global-search" type="text" placeholder="Search" class="w-48 xl:w-56 h-8 pl-8 pr-10 rounded bg-[#0D0E16] border border-white/[0.07] focus:border-crimson-bright/50 text-[13px] text-white placeholder-[#64626C] outline-none transition-colors" />
+            <kbd class="absolute right-2 top-1/2 -translate-y-1/2 px-1 rounded-sm border border-white/[0.1] font-tech text-[10px] text-[#64626C] pointer-events-none">⌘K</kbd>
           </div>
 
-          <button id="btn-header-interrupt" type="button" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg bg-crimson/25 border border-crimson-bright/70 text-white font-hud text-[10px] tracking-widest hover:bg-crimson/40 transition-colors">
+          <button id="btn-header-interrupt" type="button" class="hidden items-center gap-1.5 h-8 px-3 rounded bg-crimson hover:bg-crimson-bright text-white font-hud text-[11px] tracking-[0.12em] transition-colors">
             <i data-lucide="square" class="w-3 h-3 fill-current"></i>
             <span>STOP</span>
           </button>
 
-          <button id="btn-exit-focus" type="button" class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.06] border border-crimson/35 text-xs font-tech text-white hover:bg-crimson/20">
-            <i data-lucide="minimize-2" class="w-3.5 h-3.5"></i>
-            <span>Exit Focus</span>
+          <button id="btn-exit-focus" type="button" class="hidden items-center gap-1.5 h-8 px-2.5 rounded hover:bg-white/[0.04] border border-white/[0.07] text-[12px] text-white">
+            <i data-lucide="minimize-2" class="w-3.5 h-3.5 text-[#85838D]"></i>
+            <span>Exit focus</span>
           </button>
 
-          <button id="btn-auth-open" type="button" class="flex items-center gap-2.5 pl-3 pr-2 py-1 rounded-lg bg-black/55 hover:bg-crimson/15 border border-white/10 hover:border-crimson/45 transition-colors" title="Sign In / Gaze / Passkey">
+          <button id="btn-auth-open" type="button" class="flex items-center gap-2.5 h-9 pl-3 pr-1.5 rounded hover:bg-white/[0.04] transition-colors" title="Sign In / Gaze / Passkey">
             <div class="text-right hidden sm:block leading-tight">
-              <div id="operator-name" class="text-xs font-semibold text-white"></div>
-              <div id="operator-role" class="font-tech text-[9px] uppercase tracking-wider text-crimson-hot"></div>
+              <div id="operator-name" class="text-[12px] font-medium text-white"></div>
+              <div id="operator-role" class="font-tech text-[10px] text-[#85838D]"></div>
             </div>
-            <div class="w-7 h-7 rounded-full border border-crimson-bright/60 bg-crimson/20 flex items-center justify-center">
-              <i data-lucide="scan-face" class="w-3.5 h-3.5 text-crimson-hot"></i>
+            <div class="w-7 h-7 rounded-full bg-[#12131C] border border-white/[0.08] flex items-center justify-center">
+              <i data-lucide="scan-face" class="w-3.5 h-3.5 text-[#85838D]"></i>
             </div>
           </button>
         </div>
@@ -211,44 +247,37 @@
       <main id="workspace-root" class="flex-1 p-4 md:p-5 max-w-[1640px] w-full mx-auto pb-24"></main>
 
       <!-- Bottom Iconic "TALK TO ARTHUR" Bar -->
-      <footer id="bottom-bar" class="fixed bottom-0 right-0 left-0 md:left-56 z-20 px-4 py-2.5 bg-[#040509]/88 backdrop-blur-2xl border-t border-crimson/20 flex items-center justify-between gap-3 transition-all">
-        <div class="hidden lg:flex items-center gap-4 text-[11px] font-tech text-[#8E95A8]">
-          <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>ZERO-PAID ROUTER</span>
-          <span class="flex items-center gap-1.5"><i data-lucide="volume-2" class="w-3.5 h-3.5 text-crimson-hot"></i><span id="footer-tts-label">MODEL: CHATTERBOX-TURBO</span></span>
-          <span id="footer-wake-status" class="text-crimson-hot">WAKE: "ARTHUR" STANDBY</span>
-        </div>
-
-        <button id="btn-talk-pill" type="button" class="mx-auto talk-pill px-6 sm:px-10 py-2 rounded-full flex items-center gap-3.5 transition-all cursor-pointer">
-          <span class="flex items-center gap-1">
-            <span class="w-1 h-3 rounded-full bg-crimson-bright animate-pulse"></span>
-            <span class="w-1 h-5 rounded-full bg-crimson-hot animate-pulse"></span>
-            <span class="w-1 h-2.5 rounded-full bg-crimson-bright animate-pulse"></span>
+      <footer id="bottom-bar" class="fixed bottom-0 right-0 left-0 md:left-48 z-20 h-14 px-4 md:px-6 bg-[#090A10] border-t border-white/[0.06] flex items-center gap-4">
+        <!-- Talk to Arthur: the voice end of the command interface -->
+        <button id="btn-talk-pill" type="button" class="talk-pill flex-1 max-w-2xl h-10 px-3 rounded flex items-center gap-3 text-left cursor-pointer">
+          <span class="w-6 h-6 rounded-sm bg-crimson/15 flex items-center justify-center shrink-0">
+            <i data-lucide="mic" class="w-3.5 h-3.5 text-crimson-bright"></i>
           </span>
-          <div class="text-center leading-tight">
-            <div id="talk-pill-title" class="font-hud text-[11px] sm:text-xs font-bold tracking-[0.22em] text-white">TALK TO ARTHUR</div>
-            <div id="talk-pill-sub" class="font-tech text-[10px] text-crimson-hot">Click to arm mic · Hold Space for Push-to-Talk</div>
-          </div>
-          <span class="flex items-center gap-1">
-            <span class="w-1 h-2.5 rounded-full bg-crimson-bright animate-pulse"></span>
-            <span class="w-1 h-5 rounded-full bg-crimson-hot animate-pulse"></span>
-            <span class="w-1 h-3 rounded-full bg-crimson-bright animate-pulse"></span>
+          <span class="min-w-0 flex-1 flex items-baseline gap-3">
+            <span id="talk-pill-title" class="font-hud text-[12px] tracking-[0.14em] text-white whitespace-nowrap">TALK TO ARTHUR</span>
+            <span id="talk-pill-sub" class="hidden sm:inline font-tech text-[11px] text-[#85838D] truncate">Click to arm mic · Hold Space for Push-to-Talk</span>
           </span>
+          <kbd class="hidden sm:inline px-1.5 rounded-sm border border-white/[0.1] font-tech text-[10px] text-[#64626C]">SPACE</kbd>
         </button>
 
-        <div class="hidden sm:flex items-center gap-2">
-          <button id="btn-voice-lab" type="button" class="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-crimson/20 border border-white/10 hover:border-crimson/40 font-hud text-[10px] tracking-widest text-[#D8DCE8] transition-colors">VOICE LAB</button>
+        <div class="hidden xl:flex items-center gap-4 font-tech text-[11px] text-[#64626C] ml-auto whitespace-nowrap">
+          <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>ZERO-PAID ROUTER</span>
+          <span class="flex items-center gap-1.5"><i data-lucide="volume-2" class="w-3.5 h-3.5"></i><span id="footer-tts-label">MODEL: CHATTERBOX-TURBO</span></span>
+          <span id="footer-wake-status" class="text-[#85838D]">WAKE: "ARTHUR" STANDBY</span>
         </div>
+
+        <button id="btn-voice-lab" type="button" class="hidden sm:inline-flex ml-auto xl:ml-0 h-8 px-3 items-center whitespace-nowrap rounded hover:bg-white/[0.04] border border-white/[0.07] font-hud text-[11px] tracking-[0.12em] text-[#ABA7AA] hover:text-white transition-colors">VOICE LAB</button>
       </footer>
     </div>
   </div>
 
   <!-- Mobile Drawer -->
   <div id="mobile-drawer" class="hidden fixed inset-0 z-50 md:hidden">
-    <div id="mobile-drawer-backdrop" class="absolute inset-0 bg-black/80 backdrop-blur-sm"></div>
-    <div class="relative w-64 max-w-[82vw] h-full bg-[#06070C] border-r border-crimson/25 flex flex-col">
+    <div id="mobile-drawer-backdrop" class="absolute inset-0 bg-black/80"></div>
+    <div class="relative w-64 max-w-[82vw] h-full bg-[#0B0C12] border-r border-crimson/25 flex flex-col">
       <div class="px-4 h-16 flex items-center justify-between border-b border-crimson/20">
-        <span class="font-hud text-xs font-bold tracking-[0.22em] text-white">A.R.T.H.U.R.</span>
-        <button id="btn-mobile-close" type="button" class="p-1.5 text-[#9AA0B4] hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+        <span class="font-hud text-xs font-semibold tracking-[0.22em] text-white">A.R.T.H.U.R.</span>
+        <button id="btn-mobile-close" type="button" class="p-1.5 text-[#85838D] hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
       <nav id="mobile-nav" class="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto"></nav>
     </div>
@@ -256,31 +285,31 @@
 
   <!-- Slide-over Inspector Drawer -->
   <div id="modal-root" class="hidden fixed inset-0 z-50 flex items-center justify-end">
-    <div id="modal-backdrop" class="absolute inset-0 bg-black/75 backdrop-blur-sm"></div>
-    <div id="modal-panel" class="relative w-full max-w-xl h-full bg-[#07080D]/95 backdrop-blur-2xl border-l border-crimson/25 overflow-y-auto scrollbar-thin p-6 shadow-2xl"></div>
+    <div id="modal-backdrop" class="absolute inset-0 bg-black/75"></div>
+    <div id="modal-panel" class="relative w-full max-w-xl h-full bg-[#0D0E16]/95 border-l border-crimson/25 overflow-y-auto scrollbar-thin p-6 shadow-2xl"></div>
   </div>
 
   <!-- Centered Dialog -->
   <div id="dialog-root" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div id="dialog-backdrop" class="absolute inset-0 bg-black/80 backdrop-blur-md"></div>
+    <div id="dialog-backdrop" class="absolute inset-0 bg-black/80"></div>
     <div id="dialog-panel" class="relative w-full max-w-lg rounded-2xl hud-glass p-6 shadow-2xl max-h-[90vh] overflow-y-auto scrollbar-thin"></div>
   </div>
 
   <!-- Functional Auth + Real On-Device Computer-Vision GAZE + Passkey Modal -->
-  <div id="auth-overlay" class="hidden fixed inset-0 z-50 bg-[#020205]/95 backdrop-blur-3xl flex items-center justify-center p-4">
-    <div class="w-full max-w-xl rounded-2xl hud-card p-6 sm:p-7 space-y-5 shadow-[0_0_110px_rgba(225,29,56,0.25)] max-h-[92vh] overflow-y-auto scrollbar-thin">
+  <div id="auth-overlay" class="hidden fixed inset-0 z-50 bg-[#090A10]/95 flex items-center justify-center p-4">
+    <div class="w-full max-w-xl rounded-xl hud-glass p-6 sm:p-7 space-y-5 max-h-[92vh] overflow-y-auto scrollbar-thin">
       <div class="flex items-center justify-between">
         <div>
-          <div class="font-hud text-sm font-bold tracking-[0.24em] text-white">A.R.T.H.U.R. · OPERATOR AUTH</div>
+          <div class="font-hud text-sm font-semibold tracking-[0.24em] text-white">A.R.T.H.U.R. · OPERATOR AUTH</div>
           <div class="font-tech text-[10px] text-crimson-hot uppercase tracking-widest mt-0.5">Real On-Device Gaze CV · WebAuthn Passkey · HMAC Magic Link</div>
         </div>
-        <button id="btn-auth-close" type="button" class="p-1.5 rounded-lg text-[#8E95A8] hover:text-white hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+        <button id="btn-auth-close" type="button" class="p-1.5 rounded-lg text-[#85838D] hover:text-white hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
 
       <div class="grid grid-cols-3 gap-2">
-        <button type="button" data-auth-tab="gaze" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all">GAZE + KEY</button>
-        <button type="button" data-auth-tab="passkey" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all">PASSKEY</button>
-        <button type="button" data-auth-tab="magic" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all">MAGIC LINK</button>
+        <button type="button" data-auth-tab="gaze" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-colors">GAZE + KEY</button>
+        <button type="button" data-auth-tab="passkey" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-colors">PASSKEY</button>
+        <button type="button" data-auth-tab="magic" class="auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-colors">MAGIC LINK</button>
       </div>
 
       <div id="auth-body" class="space-y-4"></div>
@@ -557,25 +586,25 @@
       // Calls with leads (task E), away mode and the brief (task F), in the Operations view, in the kit's style.
       function wireLiveOperations(root) {
         const p = LIVE.picture; if (!p) return;
-        const card = (title, inner) => `<div class="hud-card rounded-xl p-5 space-y-3"><div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">${title}</div>${inner}</div>`;
-        const row = (tag, text, tone) => `<div class="flex items-start gap-2 text-xs text-[#D8DCE8]"><span class="px-1.5 py-0.5 rounded font-tech text-[9px] ${tone}">${tag}</span><span>${escapeHtml(text)}</span></div>`;
+        const card = (title, inner) => `<div class="hud-card rounded-xl p-5 space-y-3"><div class="sec-label">${title}</div>${inner}</div>`;
+        const row = (tag, text, tone) => `<div class="flex items-start gap-2 text-xs text-[#E8E4E1]"><span class="px-1.5 py-0.5 rounded font-tech text-[9px] ${tone}">${tag}</span><span>${escapeHtml(text)}</span></div>`;
         const blocks = [];
         if (p.calls) {
           const c = p.calls;
           const rows = c.agreed.map(x => row('BOOKED', `${x.when}: ${x.org}`, 'bg-emerald-500/20 text-emerald-300'))
             .concat(c.offered.map(x => row('OFFERED', `${x.org}: ${x.slots.join(' or ')}`, 'bg-crimson/20 text-crimson-hot')));
-          const waiting = c.waiting.map(x => `<form data-free-for="${escapeHtml(x.org)}" class="flex flex-wrap items-center gap-2 pt-1"><span class="text-xs font-bold text-white">${escapeHtml(x.org)}</span>${c.can_answer ? `<input type="text" placeholder="When you're free, e.g. Thursday after 5" class="flex-1 min-w-[160px] bg-black/70 border border-white/15 focus:border-crimson-bright rounded-lg px-3 py-1.5 text-xs font-tech text-white outline-none" /><button type="submit" class="px-3 py-1.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">PROPOSE TIMES</button>` : '<span class="font-tech text-[10px] text-amber-300">WANTS A CALL</span>'}</form>`).join('');
-          blocks.push(card('CALLS WITH LEADS', (rows.join('') || '<div class="font-tech text-xs text-[#8E95A8]">No calls booked or offered yet.</div>') + (waiting ? `<div class="pt-2 border-t border-white/[0.07] space-y-2"><div class="font-tech text-[10px] uppercase text-[#8E95A8]">Waiting for a time from you</div>${waiting}</div>` : '')));
+          const waiting = c.waiting.map(x => `<form data-free-for="${escapeHtml(x.org)}" class="flex flex-wrap items-center gap-2 pt-1"><span class="text-xs font-semibold text-white">${escapeHtml(x.org)}</span>${c.can_answer ? `<input type="text" placeholder="When you're free, e.g. Thursday after 5" class="flex-1 min-w-[160px] bg-black/70 border border-white/15 focus:border-crimson-bright rounded-lg px-3 py-1.5 text-xs font-tech text-white outline-none" /><button type="submit" class="px-3 py-1.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">PROPOSE TIMES</button>` : '<span class="font-tech text-[10px] text-amber-300">WANTS A CALL</span>'}</form>`).join('');
+          blocks.push(card('CALLS WITH LEADS', (rows.join('') || '<div class="font-tech text-xs text-[#85838D]">No calls booked or offered yet.</div>') + (waiting ? `<div class="pt-2 border-t border-white/[0.07] space-y-2"><div class="font-tech text-[10px] uppercase text-[#85838D]">Waiting for a time from you</div>${waiting}</div>` : '')));
         }
         if (p.away) {
           const a = p.away;
           const acting = a.acting.length ? `Acting founder: ${a.acting.join(', ')} (gets the approval cards).` : 'No acting founder set: approvals wait for you. In chat: "acting founder: Name until 15/12".';
           const inner = a.on
-            ? `<div class="text-sm text-white">ON ${a.back_on ? '· BACK ' + escapeHtml(a.back_on) : '· UNTIL YOU SAY "I\'M BACK"'}</div><div class="font-tech text-xs text-[#9AA0B4]">${a.held} held for the morning digest · ${a.urgent} urgent sent straight away</div>${(a.held_preview || []).map(h => row('HELD', h, 'bg-white/10 text-white')).join('')}<div class="font-tech text-[11px] text-[#8E95A8]">${escapeHtml(acting)}</div><button type="button" id="btn-away-off" class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 font-hud text-[10px] tracking-widest text-emerald-300">I'M BACK</button>`
-            : `<p class="text-xs text-[#A8B0C2] leading-relaxed">Only urgent things reach your chat: money, legal or registration, children, press, a lead asking for a call within 48 hours, and system failures. Everything else waits for one digest each morning.</p><form id="away-form" class="flex flex-wrap items-center gap-2"><label class="font-tech text-[10px] uppercase text-[#8E95A8]">Back on</label><input id="away-until" type="date" class="bg-black/70 border border-white/15 rounded-lg px-3 py-1.5 text-xs font-tech text-white outline-none" /><button type="submit" class="px-3.5 py-1.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">TURN ON AWAY MODE</button></form><div class="font-tech text-[11px] text-[#8E95A8]">${escapeHtml(acting)}</div>`;
+            ? `<div class="text-sm text-white">ON ${a.back_on ? '· BACK ' + escapeHtml(a.back_on) : '· UNTIL YOU SAY "I\'M BACK"'}</div><div class="font-tech text-xs text-[#85838D]">${a.held} held for the morning digest · ${a.urgent} urgent sent straight away</div>${(a.held_preview || []).map(h => row('HELD', h, 'bg-white/10 text-white')).join('')}<div class="font-tech text-[11px] text-[#85838D]">${escapeHtml(acting)}</div><button type="button" id="btn-away-off" class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 font-hud text-[10px] tracking-widest text-emerald-300">I'M BACK</button>`
+            : `<p class="text-xs text-[#ABA7AA] leading-relaxed">Only urgent things reach your chat: money, legal or registration, children, press, a lead asking for a call within 48 hours, and system failures. Everything else waits for one digest each morning.</p><form id="away-form" class="flex flex-wrap items-center gap-2"><label class="font-tech text-[10px] uppercase text-[#85838D]">Back on</label><input id="away-until" type="date" class="bg-black/70 border border-white/15 rounded-lg px-3 py-1.5 text-xs font-tech text-white outline-none" /><button type="submit" class="px-3.5 py-1.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">TURN ON AWAY MODE</button></form><div class="font-tech text-[11px] text-[#85838D]">${escapeHtml(acting)}</div>`;
           blocks.push(card(`AWAY MODE · ${a.on ? 'ON' : 'OFF'}`, inner));
         }
-        if (p.brief) blocks.push(card(`TODAY'S BRIEF · ${escapeHtml(String(p.brief.mode).toUpperCase())}`, `<pre class="whitespace-pre-wrap font-sans text-xs text-[#C8CEE0] leading-relaxed max-h-80 overflow-y-auto scrollbar-thin">${escapeHtml(p.brief.text)}</pre><button type="button" id="btn-read-brief" class="px-3.5 py-1.5 rounded-lg bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-white">READ IT TO ME</button>`));
+        if (p.brief) blocks.push(card(`TODAY'S BRIEF · ${escapeHtml(String(p.brief.mode).toUpperCase())}`, `<pre class="whitespace-pre-wrap font-sans text-xs text-[#ABA7AA] leading-relaxed max-h-80 overflow-y-auto scrollbar-thin">${escapeHtml(p.brief.text)}</pre><button type="button" id="btn-read-brief" class="px-3.5 py-1.5 rounded-lg bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-white">READ IT TO ME</button>`));
         if (!blocks.length) return;
         root.insertAdjacentHTML('beforeend', `<div class="mt-4 grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">${blocks.join('')}</div>`);
         root.querySelectorAll('[data-free-for]').forEach(f => f.addEventListener('submit', e => {
@@ -599,7 +628,7 @@
         if (state.voice.pipelineLogs.length > 18) state.voice.pipelineLogs.pop();
         const box = document.getElementById('voice-log-box');
         if (box) {
-          box.innerHTML = state.voice.pipelineLogs.map(l => `<div class="font-tech text-[11px] flex gap-2"><span class="text-[#7E859A]">${l.time}</span><span class="text-crimson-hot">[${l.type}]</span><span class="text-[#D8DCE8]">${escapeHtml(l.msg)}</span></div>`).join('');
+          box.innerHTML = state.voice.pipelineLogs.map(l => `<div class="font-tech text-[11px] flex gap-2"><span class="text-[#64626C]">${l.time}</span><span class="text-crimson-hot">[${l.type}]</span><span class="text-[#E8E4E1]">${escapeHtml(l.msg)}</span></div>`).join('');
         }
       }
 
@@ -726,7 +755,7 @@
             else if (state.orbState === 'LISTENING' || state.orbState === 'WAKE_DETECTED') val = 0.18 + Math.abs(Math.sin(t * 1.8 + i * 0.4)) * 0.48;
             else val = 0.07 + Math.abs(Math.sin(t * 0.6 + i * 0.35)) * 0.08;
             const bh = Math.max(3, val * (h - 4));
-            ctx.fillStyle = state.orbState === 'ERROR' ? '#F59E0B' : (val > 0.45 ? '#FF6B81' : '#E11D38');
+            ctx.fillStyle = state.orbState === 'ERROR' ? '#F59E0B' : (val > 0.45 ? '#FF5A62' : '#C82335');
             ctx.fillRect(i * (bw + 2) + 1, (h - bh) / 2, bw, bh);
           }
         };
@@ -998,16 +1027,16 @@
           } else {
             // Animated synthetic operator portrait for testing the real CV pipeline when camera is blocked
             synthT += 0.04;
-            ctx.fillStyle = '#090b12';
+            ctx.fillStyle = '#0D0E16';
             ctx.fillRect(0, 0, w, h);
             const ox = Math.sin(synthT * 0.9) * 5, oy = Math.cos(synthT * 0.7) * 3;
             const grd = ctx.createRadialGradient(w / 2 + ox, h * 0.45 + oy, 8, w / 2, h / 2, 95);
-            grd.addColorStop(0, '#442029'); grd.addColorStop(0.55, '#1d1218'); grd.addColorStop(1, '#090b12');
+            grd.addColorStop(0, '#442029'); grd.addColorStop(0.55, '#1d1218'); grd.addColorStop(1, '#0D0E16');
             ctx.fillStyle = grd;
             ctx.beginPath(); ctx.ellipse(w / 2 + ox, h * 0.46 + oy, 46, 62, 0, 0, Math.PI * 2); ctx.fill();
             // Subtle eyes with periodic blink (triggers real liveness delta!)
             const blink = Math.sin(synthT * 1.4) > 0.93 ? 1.5 : 5;
-            ctx.fillStyle = '#ff6b81';
+            ctx.fillStyle = '#FF5A62';
             ctx.beginPath(); ctx.ellipse(w / 2 - 17 + ox, h * 0.41 + oy, 7, blink, 0, 0, Math.PI * 2); ctx.fill();
             ctx.beginPath(); ctx.ellipse(w / 2 + 17 + ox, h * 0.41 + oy, 7, blink, 0, 0, Math.PI * 2); ctx.fill();
           }
@@ -1029,7 +1058,7 @@
 
           // Draw futuristic Crimson HUD targeting reticle over the live canvas
           const matched = state.gaze.enrolledProfile && sim >= 0.78 && state.gaze.livenessPassed;
-          ctx.strokeStyle = matched ? '#34D399' : '#FF2A47';
+          ctx.strokeStyle = matched ? '#6FA98A' : '#FF303B';
           ctx.lineWidth = 1.6;
           const rx = w * 0.22, ry = h * 0.14, rw = w * 0.56, rh = h * 0.72, cl = 16;
           // 4 corner brackets
@@ -1055,8 +1084,8 @@
           if (unlockBtn) {
             unlockBtn.disabled = !matched;
             unlockBtn.className = matched
-              ? 'w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-hud text-xs font-bold tracking-[0.2em] transition-all'
-              : 'w-full py-2.5 rounded-lg bg-white/10 text-[#7E859A] font-hud text-xs tracking-[0.2em] cursor-not-allowed';
+              ? 'w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-hud text-xs font-semibold tracking-[0.2em] transition-colors'
+              : 'w-full py-2.5 rounded-lg bg-white/10 text-[#64626C] font-hud text-xs tracking-[0.2em] cursor-not-allowed';
           }
         };
         loop();
@@ -1087,14 +1116,14 @@
       // 5. 3D HOLOGRAPHIC WIREFRAME + PARTICLE ORB
       // =========================================================================
       const ORB_CONFIG = {
-        IDLE:           { speed: 0.45, amp: 0.05, glow: 0.95, color: [0.90, 0.11, 0.22], ringSpeed: 0.28, label: 'IDLE' },
-        WAKE_DETECTED:  { speed: 2.50, amp: 0.25, glow: 1.70, color: [1.00, 0.22, 0.34], ringSpeed: 2.10, label: 'WAKE DETECTED' },
-        LISTENING:      { speed: 1.25, amp: 0.16, glow: 1.38, color: [1.00, 0.18, 0.30], ringSpeed: 1.05, label: 'LISTENING' },
-        PROCESSING:     { speed: 2.10, amp: 0.19, glow: 1.30, color: [0.98, 0.16, 0.28], ringSpeed: 2.50, label: 'PROCESSING' },
-        TASK_EXECUTION: { speed: 1.60, amp: 0.14, glow: 1.32, color: [1.00, 0.26, 0.24], ringSpeed: 1.55, label: 'EXECUTING TASK' },
-        SPEAKING:       { speed: 1.55, amp: 0.24, glow: 1.58, color: [1.00, 0.20, 0.32], ringSpeed: 1.20, label: 'SPEAKING' },
-        INTERRUPTED:    { speed: 2.70, amp: 0.08, glow: 1.00, color: [1.00, 0.48, 0.22], ringSpeed: 0.35, label: 'INTERRUPTED' },
-        ERROR:          { speed: 0.15, amp: 0.02, glow: 0.45, color: [0.64, 0.20, 0.14], ringSpeed: 0.04, label: 'HALTED / OFFLINE' }
+        IDLE:           { speed: 0.45, amp: 0.05, glow: 0.76, color: [0.90, 0.11, 0.22], ringSpeed: 0.28, label: 'IDLE' },
+        WAKE_DETECTED:  { speed: 2.50, amp: 0.25, glow: 1.36, color: [1.00, 0.22, 0.34], ringSpeed: 2.10, label: 'WAKE DETECTED' },
+        LISTENING:      { speed: 1.25, amp: 0.16, glow: 1.10, color: [1.00, 0.18, 0.30], ringSpeed: 1.05, label: 'LISTENING' },
+        PROCESSING:     { speed: 2.10, amp: 0.19, glow: 1.04, color: [0.98, 0.16, 0.28], ringSpeed: 2.50, label: 'PROCESSING' },
+        TASK_EXECUTION: { speed: 1.60, amp: 0.14, glow: 1.06, color: [1.00, 0.26, 0.24], ringSpeed: 1.55, label: 'EXECUTING TASK' },
+        SPEAKING:       { speed: 1.55, amp: 0.24, glow: 1.26, color: [1.00, 0.20, 0.32], ringSpeed: 1.20, label: 'SPEAKING' },
+        INTERRUPTED:    { speed: 2.70, amp: 0.08, glow: 0.80, color: [1.00, 0.48, 0.22], ringSpeed: 0.35, label: 'INTERRUPTED' },
+        ERROR:          { speed: 0.15, amp: 0.02, glow: 0.36, color: [0.64, 0.20, 0.14], ringSpeed: 0.04, label: 'HALTED / OFFLINE' }
       };
 
       let orbRuntime = { rafId: null, renderer: null, resizeObserver: null, curSpeed: 0.45, curAmp: 0.05, curGlow: 0.95, curColor: [0.90, 0.11, 0.22], time: 0 };
@@ -1157,7 +1186,7 @@
             const sphere = new THREE.Mesh(new THREE.IcosahedronGeometry(0.92, 5), new THREE.ShaderMaterial({ vertexShader: coreVS, fragmentShader: coreFS, uniforms, transparent: true }));
             scene.add(sphere);
 
-            const lattice = new THREE.Mesh(new THREE.IcosahedronGeometry(1.08, 2), new THREE.MeshBasicMaterial({ color: 0xff2a47, wireframe: true, transparent: true, opacity: 0.24 }));
+            const lattice = new THREE.Mesh(new THREE.IcosahedronGeometry(1.08, 2), new THREE.MeshBasicMaterial({ color: 0xff303b, wireframe: true, transparent: true, opacity: 0.24 }));
             scene.add(lattice);
 
             const pCount = 1400, pPos = new Float32Array(pCount * 3), pSeed = new Float32Array(pCount);
@@ -1179,11 +1208,11 @@
             }));
             scene.add(particles);
 
-            const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.006, 8, 128), new THREE.MeshBasicMaterial({ color: 0xff2a47, transparent: true, opacity: 0.45 }));
+            const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.006, 8, 128), new THREE.MeshBasicMaterial({ color: 0xff303b, transparent: true, opacity: 0.45 }));
             ring1.rotation.x = Math.PI * 0.42; scene.add(ring1);
-            const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.0045, 8, 128, Math.PI * 1.4), new THREE.MeshBasicMaterial({ color: 0xff6b81, transparent: true, opacity: 0.30 }));
+            const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.0045, 8, 128, Math.PI * 1.4), new THREE.MeshBasicMaterial({ color: 0xff5a62, transparent: true, opacity: 0.30 }));
             ring2.rotation.x = -Math.PI * 0.34; ring2.rotation.y = Math.PI * 0.18; scene.add(ring2);
-            const pedestal = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.38, 64), new THREE.MeshBasicMaterial({ color: 0xe11d38, side: THREE.DoubleSide, transparent: true, opacity: 0.12 }));
+            const pedestal = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.38, 64), new THREE.MeshBasicMaterial({ color: 0xc82335, side: THREE.DoubleSide, transparent: true, opacity: 0.12 }));
             pedestal.rotation.x = Math.PI / 2; pedestal.position.y = -1.24; scene.add(pedestal);
 
             orbRuntime.renderer = renderer; webglOk = true;
@@ -1227,7 +1256,7 @@
             const cx = c.width / 2, cy = c.height / 2, r = Math.min(cx, cy) * 0.45;
             ctx.clearRect(0, 0, c.width, c.height);
             const g = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r * 1.4);
-            g.addColorStop(0, 'rgba(255,42,71,0.95)'); g.addColorStop(0.55, 'rgba(225,29,56,0.4)'); g.addColorStop(1, 'rgba(3,3,6,0)');
+            g.addColorStop(0, 'rgba(255,48,59,0.95)'); g.addColorStop(0.55, 'rgba(200,35,53,0.4)'); g.addColorStop(1, 'rgba(3,3,6,0)');
             ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r * 1.4, 0, Math.PI * 2); ctx.fill();
           };
           draw2d();
@@ -1334,10 +1363,10 @@
         const pending = state.approvals.filter(a => a.status === 'PENDING').length;
         const html = NAV_ITEMS.map(item => {
           const active = state.activeView === item.id;
-          const badge = item.id === 'approvals' && pending > 0 ? `<span class="px-1.5 py-0.2 rounded bg-crimson/25 text-crimson-hot font-tech text-[10px]">${pending}</span>` : '';
+          const badge = item.id === 'approvals' && pending > 0 ? `<span class="font-tech text-[11px] text-crimson-bright tabular-nums">${pending}</span>` : '';
           return `
-            <button type="button" data-nav="${item.id}" class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-semibold tracking-wide transition-all ${active ? 'nav-active' : 'nav-idle'}">
-              <span class="flex items-center gap-2.5"><i data-lucide="${item.icon}" class="w-4 h-4 ${active ? 'text-crimson-bright' : ''}"></i><span>${item.label}</span></span>
+            <button type="button" data-nav="${item.id}" class="w-full h-9 flex items-center justify-between px-3 rounded-r text-left whitespace-nowrap text-[13px] font-medium transition-colors ${active ? 'nav-active' : 'nav-idle'}">
+              <span class="flex items-center gap-2.5"><i data-lucide="${item.icon}" class="w-4 h-4 ${active ? 'text-crimson-bright' : 'text-[#64626C]'}"></i><span>${item.label}</span></span>
               ${badge}
             </button>
           `;
@@ -1380,20 +1409,20 @@
         if (state.focusMode) {
           root.innerHTML = `
             <div class="min-h-[calc(100vh-10rem)] flex flex-col items-center justify-center max-w-2xl mx-auto text-center space-y-4">
-              <div class="font-hud text-[10px] tracking-[0.28em] text-crimson-hot uppercase">NEURAL INTERFACE · FOCUS MODE</div>
+              <div class="sec-label">NEURAL INTERFACE · FOCUS MODE</div>
               <div class="relative flex items-center justify-center">
                 <div id="orb-canvas-host" class="w-80 h-80 sm:w-96 sm:h-96 cursor-pointer"></div>
                 <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                  <div class="font-hud text-xl sm:text-2xl font-extrabold tracking-[0.28em] text-white core-title-glow">A.R.T.H.U.R.</div>
+                  <div class="font-brand text-lg sm:text-xl tracking-[0.26em] text-white">A.R.T.H.U.R.</div>
                   <div class="font-tech text-[10px] tracking-[0.24em] text-crimson-hot mt-1">ANANTAM CORE v0.2</div>
                 </div>
               </div>
-              <div id="orb-state-badge" class="px-3 py-0.5 rounded-full bg-crimson/20 border border-crimson-bright/50 font-hud text-[10px] tracking-[0.24em] text-white">${cfg.label}</div>
-              <div id="orb-state-detail" class="font-tech text-xs text-[#B8BECE]">${escapeHtml(state.orbDetail)}</div>
+              <div id="orb-state-badge" class="font-tech text-[10px] tracking-[0.16em] text-crimson-hot">${cfg.label}</div>
+              <div id="orb-state-detail" class="font-tech text-xs text-[#ABA7AA]">${escapeHtml(state.orbDetail)}</div>
               <div id="live-heard-ribbon" class="font-tech text-xs text-crimson-hot min-h-[16px]">${state.voice.lastHeardRaw ? 'HEARD: "' + escapeHtml(state.voice.lastHeardRaw) + '"' : ''}</div>
               <form id="cmd-form" class="w-full flex items-center gap-2 pt-2">
-                <input id="cmd-input" type="text" placeholder='Type a command or say "Arthur"...' class="flex-1 bg-black/70 border border-crimson/35 focus:border-crimson-bright rounded-xl px-4 py-2.5 text-sm font-tech text-white outline-none" />
-                <button type="submit" class="px-5 py-2.5 rounded-xl bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-widest">SEND</button>
+                <input id="cmd-input" type="text" placeholder='Type a command or say "Arthur"' class="flex-1 h-10 bg-[#0D0E16] border border-white/[0.08] focus:border-crimson-bright/50 rounded px-4 text-[13px] text-white placeholder-[#64626C] outline-none transition-colors" />
+                <button type="submit" class="h-10 px-5 rounded bg-white/[0.9] hover:bg-white text-[#090A10] font-hud text-[12px] tracking-[0.12em] transition-colors">SEND</button>
               </form>
             </div>
           `;
@@ -1403,139 +1432,140 @@
           return;
         }
 
+        const toneOf = (t) => ({ ok: 'text-emerald-400', warn: 'text-amber-300', bad: 'text-crimson-bright', live: 'text-crimson-hot' }[t] || 'text-[#ABA7AA]');
         root.innerHTML = `
-          <div class="space-y-4">
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-              <!-- Left: AI Core Overview (Fixed crisp top alignment!) -->
-              <div class="lg:col-span-3 hud-card rounded-xl p-4 flex flex-col justify-start gap-3">
-                <div class="flex items-center justify-between">
-                  <span class="font-hud text-[10px] tracking-[0.2em] text-crimson-hot uppercase">AI CORE OVERVIEW</span>
-                  <span class="font-tech text-[9px] text-emerald-400">SYNCED</span>
+          <div>
+            <!-- One surface: overview · Arthur core · live feed -->
+            <section class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-0 items-stretch">
+              <!-- AI Core Overview -->
+              <div class="lg:col-span-3 lg:pr-8 flex flex-col gap-4">
+                <div class="flex items-center justify-between h-6">
+                  <span class="sec-label">AI CORE OVERVIEW</span>
+                  <span class="font-tech text-[10px] text-[#64626C]">SYNCED</span>
                 </div>
-                <div class="space-y-2 flex-1">
+                <div class="sep-y">
                   ${[
-                    { icon: 'cpu', label: 'Arthur Core', val: state.killSwitch ? 'Halted' : 'Active · Gate Enforced', tone: state.killSwitch ? 'text-crimson-bright' : 'text-emerald-400' },
-                    { icon: 'mic', label: 'Voice Pipeline', val: `${state.voice.ttsEngine} · ${state.voice.armed ? 'LIVE' : 'STANDBY'}`, tone: state.voice.armed ? 'text-crimson-hot' : 'text-[#9AA0B4]' },
-                    { icon: 'scan-face', label: 'Gaze Biometrics', val: state.gaze.enrolledProfile ? `Enrolled (${state.gaze.enrolledProfile.name})` : 'Not Enrolled (Local)', tone: state.gaze.enrolledProfile ? 'text-emerald-400' : 'text-amber-300' },
-                    { icon: 'network', label: 'Departments', val: `${activeDepts} Running · ${state.departments.length} Loaded`, tone: 'text-white' },
-                    { icon: 'shield-check', label: 'Approvals', val: `${pendingApprovals.length} Pending Review`, tone: 'text-amber-300' },
-                    { icon: 'lock', label: 'Operator', val: `${state.currentUser.name} (${state.currentUser.role})`, tone: 'text-crimson-hot' }
+                    { icon: 'cpu', label: 'Arthur Core', val: state.killSwitch ? 'Halted' : 'Active · Gate Enforced', tone: state.killSwitch ? 'bad' : 'ok' },
+                    { icon: 'mic', label: 'Voice Pipeline', val: `${state.voice.ttsEngine} · ${state.voice.armed ? 'LIVE' : 'STANDBY'}`, tone: state.voice.armed ? 'live' : '' },
+                    { icon: 'scan-face', label: 'Gaze Biometrics', val: state.gaze.enrolledProfile ? `Enrolled (${state.gaze.enrolledProfile.name})` : 'Not Enrolled (Local)', tone: state.gaze.enrolledProfile ? 'ok' : '' },
+                    { icon: 'network', label: 'Departments', val: `${activeDepts} Running · ${state.departments.length} Loaded`, tone: '' },
+                    { icon: 'shield-check', label: 'Approvals', val: `${pendingApprovals.length} Pending Review`, tone: pendingApprovals.length ? 'warn' : '' },
+                    { icon: 'lock', label: 'Operator', val: `${state.currentUser.name} (${state.currentUser.role})`, tone: '' }
                   ].map(row => `
-                    <div class="flex items-center gap-3 px-3 py-2 rounded-lg bg-white/[0.025] border border-white/[0.05]">
-                      <div class="w-7 h-7 rounded-lg bg-crimson/15 border border-crimson/35 flex items-center justify-center shrink-0">
-                        <i data-lucide="${row.icon}" class="w-3.5 h-3.5 text-crimson-hot"></i>
-                      </div>
-                      <div class="min-w-0">
-                        <div class="text-xs font-semibold text-white leading-tight">${row.label}</div>
-                        <div class="font-tech text-[10px] ${row.tone} truncate">${escapeHtml(row.val)}</div>
+                    <div class="flex items-center gap-3 min-h-12 py-2">
+                      <i data-lucide="${row.icon}" class="w-4 h-4 text-[#64626C] shrink-0"></i>
+                      <div class="min-w-0 flex-1 flex flex-col lg:flex-col xl:flex-row max-lg:flex-row xl:items-baseline justify-between xl:gap-3 max-lg:gap-3">
+                        <span class="text-[13px] text-white whitespace-nowrap">${row.label}</span>
+                        <span class="font-tech text-[11px] ${toneOf(row.tone)} truncate xl:text-right">${escapeHtml(row.val)}</span>
                       </div>
                     </div>
                   `).join('')}
                 </div>
               </div>
 
-              <!-- Center: Holographic A.R.T.H.U.R. Core -->
-              <div class="lg:col-span-6 hud-card rounded-xl p-4 sm:p-5 flex flex-col items-center justify-between relative overflow-hidden">
-                <div class="w-full flex items-center justify-between text-[10px] font-tech text-[#8E95A8]">
-                  <span id="orb-state-badge" class="px-2.5 py-0.5 rounded bg-crimson/20 border border-crimson-bright/45 font-hud text-[9px] tracking-[0.2em] text-white">${cfg.label}</span>
+              <!-- A.R.T.H.U.R. core: the one framed module -->
+              <div class="lg:col-span-6 hud-frame px-5 sm:px-6 pt-4 pb-5 flex flex-col items-center relative overflow-hidden">
+                <div class="w-full flex items-center justify-between font-tech text-[10px] text-[#64626C]">
+                  <span id="orb-state-badge" class="font-tech text-[10px] tracking-[0.16em] text-crimson-hot">${cfg.label}</span>
                   <span>PRE-ROLL ${state.voice.preRollMs}ms · VAD ${state.voice.endpointSilenceMs}ms</span>
                 </div>
 
-                <div class="relative flex items-center justify-center my-1">
+                <div class="relative flex items-center justify-center my-2">
                   <div id="orb-canvas-host" class="w-64 h-60 sm:w-72 sm:h-64 cursor-pointer" title="Click to arm/mute Arthur voice"></div>
                   <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                    <div class="font-hud text-lg sm:text-xl font-extrabold tracking-[0.26em] text-white core-title-glow">A.R.T.H.U.R.</div>
-                    <div class="font-tech text-[10px] tracking-[0.22em] text-crimson-hot mt-0.5">AI CORE · v0.2</div>
+                    <div class="font-brand text-base sm:text-lg tracking-[0.26em] text-white">A.R.T.H.U.R.</div>
+                    <div class="font-tech text-[10px] tracking-[0.18em] text-[#85838D] mt-1">AI CORE · v0.2</div>
                   </div>
                 </div>
 
-                <div id="orb-state-detail" class="font-tech text-[11px] text-[#C8CEE0] tracking-wider text-center">${escapeHtml(state.orbDetail)}</div>
-                <div id="live-heard-ribbon" class="font-tech text-[11px] text-crimson-hot min-h-[16px] text-center">${state.voice.lastHeardRaw ? 'HEARD: "' + escapeHtml(state.voice.lastHeardRaw) + '"' : ''}</div>
+                <div id="orb-state-detail" class="font-tech text-[11px] text-[#ABA7AA] text-center">${escapeHtml(state.orbDetail)}</div>
+                <div id="live-heard-ribbon" class="font-tech text-[11px] text-crimson-hot min-h-[16px] text-center mt-1">${state.voice.lastHeardRaw ? 'HEARD: "' + escapeHtml(state.voice.lastHeardRaw) + '"' : ''}</div>
 
-                <form id="cmd-form" class="w-full mt-2 flex items-center gap-2">
-                  <input id="cmd-input" type="text" placeholder='Type a command or say "Arthur"...' class="flex-1 bg-black/65 border border-crimson/30 focus:border-crimson-bright rounded-lg px-3.5 py-2 text-xs sm:text-sm font-tech text-white placeholder-[#686E82] outline-none" />
-                  <button type="submit" class="px-4 py-2 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-[0.2em] transition-colors">SEND</button>
+                <!-- Command input: part of the core -->
+                <form id="cmd-form" class="w-full mt-3 h-10 flex items-center rounded bg-[#090A10] border border-white/[0.08] focus-within:border-crimson-bright/50 transition-colors">
+                  <i data-lucide="chevron-right" class="w-4 h-4 text-crimson-bright ml-3 shrink-0"></i>
+                  <input id="cmd-input" type="text" placeholder='Type a command or say "Arthur"' class="flex-1 min-w-0 bg-transparent px-2 text-[13px] text-white placeholder-[#64626C] outline-none" />
+                  <button type="submit" class="h-full px-4 border-l border-white/[0.08] font-hud text-[11px] tracking-[0.14em] text-[#ABA7AA] hover:text-white hover:bg-white/[0.03] transition-colors">SEND</button>
                 </form>
 
-                <div class="w-full mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
-                  <button type="button" id="sim-wake" class="px-2.5 py-1 rounded bg-crimson/15 hover:bg-crimson/30 border border-crimson/40 font-tech text-[10px] text-white">TEST "ARTHUR"</button>
-                  <button type="button" id="sim-barge" class="px-2.5 py-1 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/35 font-tech text-[10px] text-amber-200">TEST BARGE-IN</button>
-                  <button type="button" id="sim-backch" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 font-tech text-[10px] text-[#C8CEE0]">TEST "HMM"</button>
-                  <button type="button" id="sim-gaze" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-crimson/20 border border-crimson/35 font-tech text-[10px] text-crimson-hot">TEST GAZE CV</button>
+                <div class="w-full mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-tech text-[10px] text-[#64626C]">
+                  <button type="button" id="sim-wake" class="hover:text-white transition-colors">TEST "ARTHUR"</button>
+                  <button type="button" id="sim-barge" class="hover:text-white transition-colors">TEST BARGE-IN</button>
+                  <button type="button" id="sim-backch" class="hover:text-white transition-colors">TEST "HMM"</button>
+                  <button type="button" id="sim-gaze" class="hover:text-white transition-colors">TEST GAZE CV</button>
                 </div>
               </div>
 
-              <!-- Right: Live Intelligence Feed -->
-              <div class="lg:col-span-3 hud-card rounded-xl p-4 flex flex-col justify-between gap-2.5">
-                <div class="flex items-center justify-between">
-                  <span class="font-hud text-[10px] tracking-[0.2em] text-crimson-hot uppercase">LIVE INTELLIGENCE FEED</span>
-                  <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-tech text-[9px]">● LIVE</span>
+              <!-- Live Intelligence Feed -->
+              <div class="lg:col-span-3 lg:pl-8 flex flex-col gap-4">
+                <div class="flex items-center justify-between h-6">
+                  <span class="sec-label">LIVE INTELLIGENCE FEED</span>
+                  <span class="flex items-center gap-1.5 font-tech text-[10px] text-emerald-400"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>LIVE</span>
                 </div>
-                <div class="space-y-2 flex-1 overflow-y-auto scrollbar-thin max-h-64">
+                <div class="sep-y flex-1 overflow-y-auto scrollbar-thin max-h-72">
                   ${state.activityLog.slice(0, 5).map(a => `
-                    <div class="p-2.5 rounded-lg bg-white/[0.025] border border-white/[0.06] flex items-start justify-between gap-2">
+                    <div class="py-2.5">
                       <div class="min-w-0">
-                        <div class="text-xs font-medium text-[#ECEEF4] leading-snug">${escapeHtml(a.text)}</div>
-                        <div class="font-tech text-[10px] text-[#7E859A] mt-0.5">${escapeHtml(a.dept)} · ${a.time}</div>
+                        <div class="text-[13px] text-white leading-snug">${escapeHtml(a.text)}</div>
+                        <div class="font-tech text-[10px] mt-0.5"><span class="text-[#64626C]">${a.time} · ${escapeHtml(a.dept)}</span> <span class="${a.tag === 'WARN' ? 'text-amber-300' : a.tag === 'LIVE' ? 'text-emerald-400' : 'text-[#85838D]'}">· ${a.tag}</span></div>
                       </div>
-                      <span class="font-tech text-[9px] px-1.5 py-0.5 rounded ${a.tag === 'WARN' ? 'bg-amber-500/20 text-amber-300' : a.tag === 'LIVE' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-crimson/20 text-crimson-hot'}">${a.tag}</span>
                     </div>
-                  `).join('')}
+                  `).join('') || '<div class="py-3 font-tech text-[11px] text-[#64626C]">Nothing yet</div>'}
                 </div>
-                <div class="p-2.5 rounded-lg bg-black/50 border border-crimson/20 text-[11px] font-tech text-[#C8CEE0] leading-snug">
-                  <span class="text-crimson-hot">ARTHUR:</span> ${lastMsg ? escapeHtml(lastMsg.text.slice(0, 120)) + (lastMsg.text.length > 120 ? '...' : '') : ''}
+                <div class="pl-3 border-l border-crimson-bright/60 text-[12px] text-[#ABA7AA] leading-relaxed">
+                  <span class="font-tech text-[10px] tracking-[0.14em] text-[#85838D] block mb-0.5">ARTHUR</span>${lastMsg ? escapeHtml(lastMsg.text.slice(0, 120)) + (lastMsg.text.length > 120 ? '...' : '') : ''}
                 </div>
               </div>
-            </div>
+            </section>
 
-            <!-- Bottom Row -->
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div class="lg:col-span-5 hud-card rounded-xl p-4 space-y-3">
-                <div class="flex items-center justify-between">
-                  <span class="font-hud text-[10px] tracking-[0.2em] text-crimson-hot uppercase">ACTIVE DEPARTMENTS</span>
-                  <button type="button" data-jump="departments" class="font-tech text-[10px] text-[#9AA0B4] hover:text-white">VIEW ALL →</button>
+            <!-- Departments · Operations · Router: open columns with hairlines -->
+            <section class="mt-10 pt-6 border-t border-white/[0.06] grid grid-cols-1 lg:grid-cols-12 sep-y lg-sep-x">
+              <div class="lg:col-span-5 py-6 lg:py-0 lg:pr-8 space-y-4">
+                <div class="flex items-center justify-between h-6">
+                  <span class="sec-label">ACTIVE DEPARTMENTS</span>
+                  <button type="button" data-jump="departments" class="font-tech text-[10px] text-[#85838D] hover:text-white transition-colors">VIEW ALL →</button>
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6">
                   ${state.departments.slice(0, 4).map(d => `
-                    <button type="button" data-open-dept="${d.id}" class="text-left p-3 rounded-lg bg-white/[0.025] hover:bg-crimson/10 border border-white/[0.06] hover:border-crimson/40 transition-all">
-                      <div class="flex items-center justify-between">
-                        <span class="text-xs font-bold text-white">${escapeHtml(d.name)}</span>
-                        <span class="font-tech text-[9px] uppercase ${d.status === 'active' ? 'text-emerald-400' : 'text-[#7E859A]'}">● ${d.status}</span>
+                    <button type="button" data-open-dept="${d.id}" class="text-left py-3 border-b border-white/[0.06] hover:bg-white/[0.02] transition-colors group">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-[13px] font-medium text-white truncate">${escapeHtml(d.name)}</span>
+                        <span class="flex items-center gap-1.5 font-tech text-[10px] uppercase ${d.status === 'active' ? 'text-emerald-400' : 'text-[#64626C]'}"><span class="w-1.5 h-1.5 rounded-full ${d.status === 'active' ? 'bg-emerald-400' : 'bg-[#64626C]'}"></span>${d.status}</span>
                       </div>
-                      <div class="font-tech text-[10px] text-[#8E95A8] mt-1 truncate">${d.activeTasks} active · ${d.pendingApprovals} pending</div>
+                      <div class="font-tech text-[10px] text-[#85838D] mt-1 truncate">${d.activeTasks} active · ${d.pendingApprovals} pending</div>
                     </button>
-                  `).join('')}
+                  `).join('') || '<div class="py-3 font-tech text-[11px] text-[#64626C]">No departments loaded</div>'}
                 </div>
               </div>
 
-              <div class="lg:col-span-4 hud-card rounded-xl p-4 space-y-3">
-                <div class="flex items-center justify-between">
-                  <span class="font-hud text-[10px] tracking-[0.2em] text-crimson-hot uppercase">OPERATIONS TIMELINE</span>
-                  <button type="button" data-jump="operations" class="font-tech text-[10px] text-[#9AA0B4] hover:text-white">FULL LOG →</button>
+              <div class="lg:col-span-4 py-6 lg:py-0 lg:px-8 space-y-4">
+                <div class="flex items-center justify-between h-6">
+                  <span class="sec-label">OPERATIONS TIMELINE</span>
+                  <button type="button" data-jump="operations" class="font-tech text-[10px] text-[#85838D] hover:text-white transition-colors">FULL LOG →</button>
                 </div>
-                <div class="space-y-3">
+                <div class="space-y-5">
                   ${state.operations.slice(0, 2).map(op => `
-                    <div class="space-y-1">
-                      <div class="flex items-center justify-between text-xs"><span class="font-semibold text-white truncate">${escapeHtml(op.title)}</span><span class="font-tech text-[10px] text-crimson-hot">${op.progress}%</span></div>
-                      <div class="h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-gradient-to-r from-crimson to-crimson-hot" style="width:${op.progress}%"></div></div>
-                      <div class="font-tech text-[10px] text-[#7E859A]">${escapeHtml(op.department)} · ${op.startedAt}</div>
+                    <div class="space-y-2">
+                      <div class="flex items-baseline justify-between gap-3"><span class="text-[13px] text-white truncate">${escapeHtml(op.title)}</span><span class="font-tech text-[11px] text-white tabular-nums">${op.progress}%</span></div>
+                      <div class="h-0.5 bg-white/[0.08]"><div class="h-full ${op.progress >= 100 ? 'bg-[#85838D]' : 'bg-crimson-bright'}" style="width:${op.progress}%"></div></div>
+                      <div class="font-tech text-[10px] text-[#64626C]">${escapeHtml(op.department)} · ${op.startedAt}</div>
                     </div>
-                  `).join('')}
+                  `).join('') || '<div class="font-tech text-[11px] text-[#64626C]">No operations running</div>'}
                 </div>
               </div>
 
-              <div class="lg:col-span-3 hud-card rounded-xl p-4 space-y-2.5">
-                <div class="font-hud text-[10px] tracking-[0.2em] text-crimson-hot uppercase">VOICE & ROUTER STACK</div>
-                <div class="grid grid-cols-2 gap-2">
+              <div class="lg:col-span-3 py-6 lg:py-0 lg:pl-8 space-y-4">
+                <div class="flex items-center h-6"><span class="sec-label">VOICE & ROUTER STACK</span></div>
+                <div class="sep-y">
                   ${state.providers.map(pr => `
-                    <div class="px-2.5 py-2 rounded-lg bg-white/[0.025] border border-white/[0.06]">
-                      <div class="text-[11px] font-semibold text-white truncate">${pr.name}</div>
-                      <div class="font-tech text-[9px] ${pr.active ? 'text-emerald-400' : 'text-crimson-bright'}">${pr.status}</div>
+                    <div class="h-9 flex items-center justify-between gap-3">
+                      <span class="text-[13px] text-white truncate">${pr.name}</span>
+                      <span class="font-tech text-[10px] ${pr.active ? 'text-emerald-400' : 'text-crimson-bright'} whitespace-nowrap">${pr.status}</span>
                     </div>
-                  `).join('')}
+                  `).join('') || '<div class="py-2 font-tech text-[11px] text-[#64626C]">No providers reported</div>'}
                 </div>
               </div>
-            </div>
+            </section>
           </div>
         `;
 
@@ -1567,13 +1597,13 @@
         root.innerHTML = `
           <div class="hud-card rounded-xl flex flex-col h-[calc(100vh-11rem)] min-h-[480px] overflow-hidden">
             <div class="px-5 py-3.5 border-b border-crimson/20 flex items-center justify-between">
-              <div><div class="font-hud text-xs tracking-[0.2em] text-white">UNIFIED ARTHUR CONVERSATION</div><div class="font-tech text-[10px] text-[#8E95A8]">Voice & Text share the same Dispatcher thread</div></div>
+              <div><div class="font-hud text-xs tracking-[0.2em] text-white">UNIFIED ARTHUR CONVERSATION</div><div class="font-tech text-[10px] text-[#85838D]">Voice & Text share the same Dispatcher thread</div></div>
               <button id="btn-conv-speak" type="button" class="px-3 py-1.5 rounded-lg bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-white">ARM VOICE</button>
             </div>
             <div id="chat-scroll" class="flex-1 overflow-y-auto scrollbar-thin p-5 space-y-3.5">
               ${conv.messages.map(m => `
                 <div class="flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}">
-                  <div class="max-w-[82%] rounded-xl px-4 py-3 text-sm ${m.role === 'user' ? 'bg-crimson/20 border border-crimson/45 text-white' : 'bg-white/[0.04] border border-white/10 text-[#ECEEF4]'}">
+                  <div class="max-w-[82%] rounded-xl px-4 py-3 text-sm ${m.role === 'user' ? 'bg-crimson/20 border border-crimson/45 text-white' : 'bg-white/[0.04] border border-white/10 text-[#E8E4E1]'}">
                     <div class="font-tech text-[10px] text-crimson-hot mb-1">${m.role === 'user' ? (m.source === 'voice' ? 'OPERATOR · VOICE' : 'OPERATOR · TEXT') : 'A.R.T.H.U.R.'} · ${m.time}</div>
                     <p>${escapeHtml(m.text)}</p>
                   </div>
@@ -1598,12 +1628,12 @@
           if (d) {
             root.innerHTML = `
               <div class="space-y-4">
-                <button id="btn-dept-back" type="button" class="font-tech text-xs text-crimson-hot hover:text-white">← BACK TO DEPARTMENTS</button>
+                <button id="btn-dept-back" type="button" class="font-tech text-xs text-[#85838D] hover:text-white transition-colors">← BACK TO DEPARTMENTS</button>
                 <div class="hud-card rounded-xl p-6 space-y-3">
-                  <div class="flex items-center justify-between"><h2 class="font-hud text-lg font-bold tracking-wider text-white">${escapeHtml(d.name)}</h2><span class="font-tech text-xs text-emerald-400 uppercase">● ${d.status}</span></div>
-                  <p class="text-sm text-[#B8BECE]">${escapeHtml(d.purpose)}</p>
-                  <div class="font-tech text-xs text-[#7E859A]">Module: app/departments/${escapeHtml(d.module)}</div>
-                  <div class="flex flex-wrap gap-2 pt-2">${d.permissions.map(p => `<span class="px-2 py-1 rounded bg-white/[0.05] border border-white/10 font-tech text-[11px] text-[#D8DCE8]">${p}</span>`).join('')}</div>
+                  <div class="flex items-center justify-between"><h2 class="font-hud text-xl tracking-[0.06em] text-white">${escapeHtml(d.name)}</h2><span class="font-tech text-xs text-emerald-400 uppercase">● ${d.status}</span></div>
+                  <p class="text-sm text-[#ABA7AA]">${escapeHtml(d.purpose)}</p>
+                  <div class="font-tech text-xs text-[#64626C]">Module: app/departments/${escapeHtml(d.module)}</div>
+                  <div class="flex flex-wrap gap-2 pt-2">${d.permissions.map(p => `<span class="px-2 py-1 rounded bg-white/[0.05] border border-white/10 font-tech text-[11px] text-[#E8E4E1]">${p}</span>`).join('')}</div>
                 </div>
               </div>
             `;
@@ -1614,10 +1644,10 @@
         root.innerHTML = `
           <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             ${state.departments.map(d => `
-              <button type="button" data-dept="${d.id}" class="text-left hud-card rounded-xl p-5 hover:border-crimson-bright/60 transition-all space-y-3">
-                <div class="flex items-center justify-between"><span class="font-hud text-sm font-bold tracking-wider text-white">${escapeHtml(d.name)}</span><span class="font-tech text-[10px] uppercase ${d.status === 'active' ? 'text-emerald-400' : 'text-[#8E95A8]'}">● ${d.status}</span></div>
-                <p class="text-xs text-[#A8B0C2] leading-relaxed">${escapeHtml(d.purpose)}</p>
-                <div class="pt-2 border-t border-white/[0.06] flex justify-between font-tech text-[11px] text-crimson-hot"><span>${d.activeTasks} ACTIVE · ${d.pendingApprovals} PENDING</span><span>OPEN →</span></div>
+              <button type="button" data-dept="${d.id}" class="group text-left hud-card rounded-xl p-5 transition-colors space-y-3">
+                <div class="flex items-center justify-between"><span class="text-[14px] font-medium text-white">${escapeHtml(d.name)}</span><span class="font-tech text-[10px] uppercase ${d.status === 'active' ? 'text-emerald-400' : 'text-[#85838D]'}">● ${d.status}</span></div>
+                <p class="text-xs text-[#ABA7AA] leading-relaxed">${escapeHtml(d.purpose)}</p>
+                <div class="pt-2 border-t border-white/[0.06] flex justify-between font-tech text-[11px] text-[#85838D]"><span>${d.activeTasks} ACTIVE · ${d.pendingApprovals} PENDING</span><span class="group-hover:text-white transition-colors">OPEN →</span></div>
               </button>
             `).join('')}
           </div>
@@ -1632,19 +1662,19 @@
         root.innerHTML = `
           <div class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="flex flex-wrap gap-1.5">${filters.map(f => `<button type="button" data-sf="${f}" class="px-3 py-1.5 rounded-lg font-hud text-[10px] tracking-widest border ${state.socialFilter === f ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#9AA0B4]'}">${f.replace(/_/g, ' ')}</button>`).join('')}</div>
+              <div class="flex flex-wrap gap-1.5">${filters.map(f => `<button type="button" data-sf="${f}" class="px-3 py-1.5 rounded-lg font-hud text-[10px] tracking-widest border ${state.socialFilter === f ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#85838D]'}">${f.replace(/_/g, ' ')}</button>`).join('')}</div>
               <button id="btn-request-post" type="button" class="px-3.5 py-1.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">+ NEW POST</button>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               ${filtered.map(p => `
                 <div class="hud-card rounded-xl p-4 flex flex-col justify-between gap-3">
                   <div class="space-y-2">
-                    <div class="flex items-center justify-between font-tech text-[10px]"><span class="text-crimson-hot">${p.platform} · ${p.format}</span><span class="px-2 py-0.5 rounded bg-white/10 text-white">${p.status.replace(/_/g, ' ')}</span></div>
-                    <h3 class="text-sm font-bold text-white">${escapeHtml(p.title)}</h3>
-                    <p class="text-xs text-[#A8B0C2] leading-relaxed">${escapeHtml(p.caption)}</p>
+                    <div class="flex items-center justify-between font-tech text-[10px]"><span class="text-[#85838D]">${p.platform} · ${p.format}</span><span class="px-2 py-0.5 rounded bg-white/10 text-white">${p.status.replace(/_/g, ' ')}</span></div>
+                    <h3 class="text-sm font-semibold text-white">${escapeHtml(p.title)}</h3>
+                    <p class="text-xs text-[#ABA7AA] leading-relaxed">${escapeHtml(p.caption)}</p>
                   </div>
                   <div class="pt-3 border-t border-white/[0.07] flex items-center justify-between">
-                    <button type="button" data-inspect-post="${p.id}" class="font-tech text-xs text-crimson-hot hover:text-white">INSPECT / EDIT</button>
+                    <button type="button" data-inspect-post="${p.id}" class="font-tech text-xs text-[#85838D] hover:text-white transition-colors">INSPECT / EDIT</button>
                     ${p.status === 'AWAITING_APPROVAL' && userCan('posts.approve') ? `<button type="button" data-approve-post="${p.id}" class="px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 font-tech text-[10px] text-emerald-300">APPROVE</button>` : ''}
                     ${p.status === 'SCHEDULED' ? `<button type="button" data-stop-post="${p.id}" class="px-2.5 py-1 rounded bg-crimson/25 border border-crimson/50 font-tech text-[10px] text-crimson-hot">STOP VETO</button>` : ''}
                   </div>
@@ -1665,7 +1695,7 @@
         const panel = document.getElementById('modal-panel');
         panel.innerHTML = `
           <div class="space-y-4">
-            <div class="flex justify-between items-start"><div><div class="font-tech text-xs text-crimson-hot">${p.platform} · ${p.format}</div><h2 class="font-hud text-base font-bold text-white mt-1">${escapeHtml(p.title)}</h2></div><button id="modal-close" type="button" class="p-1 text-[#9AA0B4] hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+            <div class="flex justify-between items-start"><div><div class="font-tech text-xs text-crimson-hot">${p.platform} · ${p.format}</div><h2 class="font-hud text-base font-semibold text-white mt-1">${escapeHtml(p.title)}</h2></div><button id="modal-close" type="button" class="p-1 text-[#85838D] hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button></div>
             <textarea id="edit-caption" rows="4" class="w-full rounded-lg bg-black/70 border border-white/15 p-3 text-sm font-tech text-white outline-none">${escapeHtml(p.caption)}</textarea>
             <div class="flex flex-wrap gap-2">
               <button id="btn-save-cap" type="button" class="px-3.5 py-2 rounded-lg bg-white/10 text-xs font-hud tracking-widest text-white">SAVE</button>
@@ -1715,19 +1745,19 @@
         const list = state.approvals.filter(a => a.status === state.approvalFilter);
         root.innerHTML = `
           <div class="space-y-4">
-            <div class="flex gap-1.5 flex-wrap">${['PENDING', 'APPROVED', 'REJECTED'].map(t => `<button type="button" data-af="${t}" class="px-3 py-1.5 rounded-lg font-hud text-[10px] tracking-widest border ${state.approvalFilter === t ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#9AA0B4]'}">${t} (${state.approvals.filter(x => x.status === t).length})</button>`).join('')}</div>
+            <div class="flex gap-1.5 flex-wrap">${['PENDING', 'APPROVED', 'REJECTED'].map(t => `<button type="button" data-af="${t}" class="px-3 py-1.5 rounded-lg font-hud text-[10px] tracking-widest border ${state.approvalFilter === t ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#85838D]'}">${t} (${state.approvals.filter(x => x.status === t).length})</button>`).join('')}</div>
             <div class="space-y-3">
               ${list.map(a => {
                 const allowed = userCan(a.requiredPermission);
                 return `
                   <div class="hud-card rounded-xl p-5 space-y-3">
-                    <div class="flex flex-wrap justify-between gap-2"><div><div class="text-sm font-bold text-white">${escapeHtml(a.title)}</div><div class="font-tech text-[11px] text-[#8E95A8]">${escapeHtml(a.department)} · Required: ${a.requiredPermission} · ${a.requestedAt}</div></div><span class="px-2 py-0.5 rounded font-tech text-[10px] ${a.risk === 'High' ? 'bg-crimson/25 text-crimson-hot' : 'bg-white/10 text-white'}">${a.risk} RISK</span></div>
-                    <p class="text-xs text-[#C8CEE0]">${escapeHtml(a.summary)}</p>
+                    <div class="flex flex-wrap justify-between gap-2"><div><div class="text-sm font-semibold text-white">${escapeHtml(a.title)}</div><div class="font-tech text-[11px] text-[#85838D]">${escapeHtml(a.department)} · Required: ${a.requiredPermission} · ${a.requestedAt}</div></div><span class="px-2 py-0.5 rounded font-tech text-[10px] ${a.risk === 'High' ? 'bg-crimson/25 text-crimson-hot' : 'bg-white/10 text-white'}">${a.risk} RISK</span></div>
+                    <p class="text-xs text-[#ABA7AA]">${escapeHtml(a.summary)}</p>
                     <div class="flex flex-wrap gap-1.5">${a.gateChecks.map(g => `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-tech text-[10px]">✓ ${escapeHtml(g)}</span>`).join('')}</div>
                     ${a.status === 'PENDING' ? (allowed ? `<div class="pt-2 flex gap-2"><button type="button" data-apr-act="APPROVE" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button><button type="button" data-apr-act="REJECT" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-crimson-hot">REJECT</button></div>` : `<div class="font-tech text-[11px] text-amber-300">🔒 Locked: Role "${state.currentUser.role}" lacks "${a.requiredPermission}".</div>`) : ''}
                   </div>
                 `;
-              }).join('') || '<div class="hud-card rounded-xl p-8 text-center font-tech text-xs text-[#8E95A8]">Queue clear.</div>'}
+              }).join('') || '<div class="hud-card rounded-xl p-8 text-center font-tech text-xs text-[#85838D]">Queue clear.</div>'}
             </div>
           </div>
         `;
@@ -1743,21 +1773,21 @@
         root.innerHTML = `
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div class="space-y-3">
-              <div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">ACTIVE WORKFLOWS</div>
+              <div class="sec-label">ACTIVE WORKFLOWS</div>
               ${state.operations.map(op => `
                 <div class="hud-card rounded-xl p-5 space-y-3">
-                  <div class="flex justify-between"><span class="text-sm font-bold text-white">${escapeHtml(op.title)}</span><span class="font-tech text-xs text-crimson-hot">${op.progress}%</span></div>
-                  <div class="h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full bg-crimson-bright" style="width:${op.progress}%"></div></div>
-                  <div class="space-y-1 font-tech text-xs">${op.steps.map(s => `<div class="${s.done ? 'text-emerald-400' : s.current ? 'text-crimson-hot' : 'text-[#7E859A]'}">${s.done ? '✓' : '○'} ${escapeHtml(s.label)}</div>`).join('')}</div>
+                  <div class="flex justify-between"><span class="text-sm font-semibold text-white">${escapeHtml(op.title)}</span><span class="font-tech text-xs text-white tabular-nums">${op.progress}%</span></div>
+                  <div class="h-0.5 bg-white/[0.08]"><div class="h-full ${op.progress >= 100 ? 'bg-[#85838D]' : 'bg-crimson-bright'}" style="width:${op.progress}%"></div></div>
+                  <div class="space-y-1 font-tech text-xs">${op.steps.map(s => `<div class="${s.done ? 'text-emerald-400' : s.current ? 'text-crimson-hot' : 'text-[#64626C]'}">${s.done ? '✓' : '○'} ${escapeHtml(s.label)}</div>`).join('')}</div>
                 </div>
               `).join('')}
             </div>
             <div class="space-y-3">
-              <div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">GUIDED HUMAN HAND-OFFS</div>
+              <div class="sec-label">GUIDED HUMAN HAND-OFFS</div>
               ${state.handoffs.map(h => `
                 <div class="hud-card rounded-xl p-5 space-y-2.5">
-                  <div class="flex justify-between"><span class="text-sm font-bold text-white">${escapeHtml(h.title)}</span><span class="font-tech text-[10px] text-amber-300">${h.status}</span></div>
-                  <ol class="list-decimal list-inside text-xs text-[#B8BECE] space-y-1">${h.steps.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol>
+                  <div class="flex justify-between"><span class="text-sm font-semibold text-white">${escapeHtml(h.title)}</span><span class="font-tech text-[10px] text-amber-300">${h.status}</span></div>
+                  <ol class="list-decimal list-inside text-xs text-[#ABA7AA] space-y-1">${h.steps.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol>
                   ${h.status !== 'DONE' ? `<button type="button" data-ho="${h.id}" class="px-3 py-1 rounded bg-emerald-500/20 text-emerald-300 font-tech text-xs">MARK DONE</button>` : ''}
                 </div>
               `).join('')}
@@ -1775,10 +1805,10 @@
             ${state.teamMembers.map(m => `
               <div class="hud-card rounded-xl p-5 space-y-3">
                 <div class="flex justify-between items-start">
-                  <div><div class="text-sm font-bold text-white">${escapeHtml(m.name)} <span class="ml-2 px-2 py-0.5 rounded bg-crimson/20 text-crimson-hot font-tech text-[10px]">${m.role}</span></div><div class="font-tech text-xs text-[#8E95A8]">${escapeHtml(m.email)} · ${m.lastActive}</div></div>
+                  <div><div class="text-sm font-semibold text-white">${escapeHtml(m.name)} <span class="ml-2 font-tech text-[10px] text-[#85838D]">${m.role}</span></div><div class="font-tech text-xs text-[#85838D]">${escapeHtml(m.email)} · ${m.lastActive}</div></div>
                   <button type="button" data-impersonate="${m.id}" class="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-crimson/25 border border-white/10 font-tech text-[10px] text-white">SWITCH USER</button>
                 </div>
-                <div class="flex flex-wrap gap-1">${m.grants.slice(0, 7).map(g => `<span class="px-1.5 py-0.5 rounded bg-white/[0.04] font-tech text-[10px] text-[#C8CEE0]">${g}</span>`).join('')}</div>
+                <div class="flex flex-wrap gap-1">${m.grants.slice(0, 7).map(g => `<span class="px-1.5 py-0.5 rounded bg-white/[0.04] font-tech text-[10px] text-[#ABA7AA]">${g}</span>`).join('')}</div>
               </div>
             `).join('')}
           </div>
@@ -1796,7 +1826,7 @@
         root.innerHTML = `
           <div class="space-y-4 max-w-5xl">
             <div class="flex flex-wrap gap-2">
-              ${tabs.map(t => `<button type="button" data-stab="${t.id}" class="px-3.5 py-2 rounded-lg font-hud text-[10px] tracking-widest border ${state.settingsTab === t.id ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#9AA0B4]'}">${t.label}</button>`).join('')}
+              ${tabs.map(t => `<button type="button" data-stab="${t.id}" class="px-3.5 py-2 rounded-lg font-hud text-[10px] tracking-widest border ${state.settingsTab === t.id ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#85838D]'}">${t.label}</button>`).join('')}
             </div>
 
             ${state.settingsTab === 'voice' ? `
@@ -1805,14 +1835,14 @@
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 class="font-hud text-sm tracking-wider text-white">OPEN-SOURCE VOICE ENGINE</h3>
-                      <p class="text-xs text-[#9AA0B4]">Zero-paid-AI local TTS with Chatterbox Turbo expressiveness & Kokoro-82M CPU fallback.</p>
+                      <p class="text-xs text-[#85838D]">Zero-paid-AI local TTS with Chatterbox Turbo expressiveness & Kokoro-82M CPU fallback.</p>
                     </div>
                     <button id="btn-audition-voice" type="button" class="px-3.5 py-1.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">AUDITION</button>
                   </div>
 
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label class="font-tech text-[10px] uppercase text-[#8E95A8]">Voice Model Backend</label>
+                      <label class="font-tech text-[10px] uppercase text-[#85838D]">Voice Model Backend</label>
                       <select id="set-tts-engine" class="mt-1 w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-xs font-tech text-white">
                         <option value="chatterbox-turbo" ${state.voice.ttsEngine === 'chatterbox-turbo' ? 'selected' : ''}>Chatterbox Turbo (MIT · Expressive & 23 Langs)</option>
                         <option value="kokoro-82m" ${state.voice.ttsEngine === 'kokoro-82m' ? 'selected' : ''}>Kokoro-82M (Apache 2.0 · Fast CPU)</option>
@@ -1821,36 +1851,36 @@
                       </select>
                     </div>
                     <div>
-                      <label class="font-tech text-[10px] uppercase text-[#8E95A8]">Wake Word (Phonetic Fuzzy Match)</label>
+                      <label class="font-tech text-[10px] uppercase text-[#85838D]">Wake Word (Phonetic Fuzzy Match)</label>
                       <input id="set-wake" type="text" value="${escapeHtml(state.voice.wakePhrase)}" class="mt-1 w-full rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-xs font-tech text-white outline-none" />
                     </div>
                   </div>
 
                   <!-- Expressive Delivery Presets -->
                   <div class="space-y-1.5">
-                    <div class="font-tech text-[10px] uppercase text-[#8E95A8]">Expressionistic Delivery Preset</div>
+                    <div class="font-tech text-[10px] uppercase text-[#85838D]">Expressionistic Delivery Preset</div>
                     <div class="grid grid-cols-3 gap-2">
                       ${[
                         { id: 'composed', label: 'COMPOSED', sub: 'Calm Jarvis' },
                         { id: 'expressive', label: 'EXPRESSIVE', sub: 'Warm & Dynamic' },
                         { id: 'urgent', label: 'TACTICAL', sub: 'Crisp Alerts' }
-                      ].map(pr => `<button type="button" data-vpreset="${pr.id}" class="p-2 rounded-lg border text-left transition-all ${state.voice.voicePreset === pr.id ? 'bg-crimson/20 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#9AA0B4]'}"><div class="font-hud text-[10px] tracking-wider">${pr.label}</div><div class="font-tech text-[10px] opacity-75">${pr.sub}</div></button>`).join('')}
+                      ].map(pr => `<button type="button" data-vpreset="${pr.id}" class="p-2 rounded-lg border text-left transition-colors ${state.voice.voicePreset === pr.id ? 'bg-crimson/20 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#85838D]'}"><div class="font-hud text-[10px] tracking-wider">${pr.label}</div><div class="font-tech text-[10px] opacity-75">${pr.sub}</div></button>`).join('')}
                     </div>
                   </div>
 
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label class="font-tech text-[10px] uppercase text-[#8E95A8]">Expressiveness / Exaggeration: <span id="val-expr" class="text-crimson-hot">${state.voice.expressiveness}</span></label>
+                      <label class="font-tech text-[10px] uppercase text-[#85838D]">Expressiveness / Exaggeration: <span id="val-expr" class="text-crimson-hot">${state.voice.expressiveness}</span></label>
                       <input id="set-expr" type="range" min="0.2" max="1.0" step="0.05" value="${state.voice.expressiveness}" class="w-full accent-crimson mt-1" />
                     </div>
                     <div>
-                      <label class="font-tech text-[10px] uppercase text-[#8E95A8]">Endpoint Silence: <span id="val-endpt" class="text-crimson-hot">${state.voice.endpointSilenceMs}ms</span></label>
+                      <label class="font-tech text-[10px] uppercase text-[#85838D]">Endpoint Silence: <span id="val-endpt" class="text-crimson-hot">${state.voice.endpointSilenceMs}ms</span></label>
                       <input id="set-endpt" type="range" min="600" max="1800" step="100" value="${state.voice.endpointSilenceMs}" class="w-full accent-crimson mt-1" />
                     </div>
                   </div>
 
                   <div>
-                    <label class="font-tech text-[10px] uppercase text-[#8E95A8]">Browser Live Voice (${availableVoices.length} available)</label>
+                    <label class="font-tech text-[10px] uppercase text-[#85838D]">Browser Live Voice (${availableVoices.length} available)</label>
                     <select id="set-bvoice" class="mt-1 w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-xs font-tech text-white">
                       ${availableVoices.length ? availableVoices.map(v => `<option value="${escapeHtml(v.name)}" ${v.name === state.voice.selectedBrowserVoice ? 'selected' : ''}>${escapeHtml(v.name)} (${v.lang})</option>`).join('') : '<option value="">Default System Voice</option>'}
                     </select>
@@ -1861,17 +1891,17 @@
                 <div class="lg:col-span-5 hud-card rounded-xl p-5 flex flex-col justify-between gap-4">
                   <div class="space-y-3">
                     <h3 class="font-hud text-sm tracking-wider text-white">TWO-STAGE INTERRUPTION LAB</h3>
-                    <p class="text-xs text-[#9AA0B4]">Test how Arthur classifies sound while speaking: transient noise vs. backchannels vs. genuine barge-in.</p>
+                    <p class="text-xs text-[#85838D]">Test how Arthur classifies sound while speaking: transient noise vs. backchannels vs. genuine barge-in.</p>
                     <div class="grid grid-cols-1 gap-2">
-                      <button id="lab-test-noise" type="button" class="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-left font-tech text-xs text-[#D8DCE8]">1. Simulate 140ms Desk Click (NOISE -> Ignored)</button>
-                      <button id="lab-test-backch" type="button" class="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-left font-tech text-xs text-[#D8DCE8]">2. Simulate "hmm / okay" (BACKCHANNEL -> Keep Speaking)</button>
+                      <button id="lab-test-noise" type="button" class="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-left font-tech text-xs text-[#E8E4E1]">1. Simulate 140ms Desk Click (NOISE -> Ignored)</button>
+                      <button id="lab-test-backch" type="button" class="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-left font-tech text-xs text-[#E8E4E1]">2. Simulate "hmm / okay" (BACKCHANNEL -> Keep Speaking)</button>
                       <button id="lab-test-barge" type="button" class="px-3 py-2 rounded-lg bg-crimson/15 hover:bg-crimson/30 border border-crimson/45 text-left font-tech text-xs text-white">3. Simulate "Wait, show December only" (BARGE-IN -> Cancel)</button>
                     </div>
                   </div>
                   <div class="space-y-1.5">
-                    <div class="font-hud text-[9px] tracking-[0.2em] text-crimson-hot">REAL-TIME PIPELINE TRACE</div>
+                    <div class="sec-label">REAL-TIME PIPELINE TRACE</div>
                     <div id="voice-log-box" class="h-40 overflow-y-auto scrollbar-thin rounded-lg bg-black/65 border border-white/10 p-3 space-y-1.5">
-                      ${state.voice.pipelineLogs.map(l => `<div class="font-tech text-[11px] flex gap-2"><span class="text-[#7E859A]">${l.time}</span><span class="text-crimson-hot">[${l.type}]</span><span class="text-[#D8DCE8]">${escapeHtml(l.msg)}</span></div>`).join('')}
+                      ${state.voice.pipelineLogs.map(l => `<div class="font-tech text-[11px] flex gap-2"><span class="text-[#64626C]">${l.time}</span><span class="text-crimson-hot">[${l.type}]</span><span class="text-[#E8E4E1]">${escapeHtml(l.msg)}</span></div>`).join('')}
                     </div>
                   </div>
                 </div>
@@ -1883,9 +1913,9 @@
                 <h3 class="font-hud text-sm tracking-wider text-white">GRADUATED AUTONOMY LANES</h3>
                 ${state.autonomyLanes.map(l => `
                   <div class="p-3.5 rounded-lg bg-white/[0.03] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
-                    <div><div class="text-sm font-bold text-white">${l.label} <span class="font-tech text-[10px] text-[#8E95A8]">(${l.id})</span></div><div class="font-tech text-[11px] text-[#9AA0B4]">Streak ${l.streak}/${l.threshold} · Vetoes ${l.vetoesRecent}/${l.vetoLimit} · ${l.vetoHours}h window</div></div>
+                    <div><div class="text-sm font-semibold text-white">${l.label} <span class="font-tech text-[10px] text-[#85838D]">(${l.id})</span></div><div class="font-tech text-[11px] text-[#85838D]">Streak ${l.streak}/${l.threshold} · Vetoes ${l.vetoesRecent}/${l.vetoLimit} · ${l.vetoHours}h window</div></div>
                     <div class="flex gap-2">
-                      <button type="button" data-lane-grant="${l.id}" ${!userCan('decisions.founder') ? 'disabled' : ''} class="px-2.5 py-1 rounded font-tech text-[11px] border ${l.standingGrant ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-white/5 border-white/10 text-[#9AA0B4]'} disabled:opacity-40">${l.standingGrant ? 'STANDING: ON' : 'APPROVAL REQ'}</button>
+                      <button type="button" data-lane-grant="${l.id}" ${!userCan('decisions.founder') ? 'disabled' : ''} class="px-2.5 py-1 rounded font-tech text-[11px] border ${l.standingGrant ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-white/5 border-white/10 text-[#85838D]'} disabled:opacity-40">${l.standingGrant ? 'STANDING: ON' : 'APPROVAL REQ'}</button>
                       <button type="button" data-lane-pause="${l.id}" ${!userCan('decisions.founder') ? 'disabled' : ''} class="px-2.5 py-1 rounded font-tech text-[11px] border ${l.paused ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : 'bg-white/5 border-white/10 text-white'} disabled:opacity-40">${l.paused ? 'PAUSED' : 'PAUSE'}</button>
                     </div>
                   </div>
@@ -1898,14 +1928,14 @@
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 class="font-hud text-sm tracking-wider text-white">ON-DEVICE GAZE, PASSKEYS & SESSIONS</h3>
-                    <p class="text-xs text-[#9AA0B4]">Gaze runs a 256-dim local cosine-similarity + liveness check in browser RAM. Zero biometric uploads.</p>
+                    <p class="text-xs text-[#85838D]">Gaze runs a 256-dim local cosine-similarity + liveness check in browser RAM. Zero biometric uploads.</p>
                   </div>
                   <button id="btn-open-gaze-set" type="button" class="px-4 py-2 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">OPEN GAZE & AUTH GATE</button>
                 </div>
                 <div class="p-3.5 rounded-lg bg-white/[0.03] border border-white/[0.07] flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div>
                     <div class="font-semibold text-white">Local Gaze Profile: <span class="font-tech text-crimson-hot">${state.gaze.enrolledProfile ? state.gaze.enrolledProfile.name + ' (Enrolled ' + state.gaze.enrolledProfile.enrolledAt + ')' : 'None Enrolled'}</span></div>
-                    <div class="font-tech text-[10px] text-[#8E95A8]">Stored strictly in local browser storage</div>
+                    <div class="font-tech text-[10px] text-[#85838D]">Stored strictly in local browser storage</div>
                   </div>
                   ${state.gaze.enrolledProfile ? `<button id="btn-wipe-gaze-set" type="button" class="px-2.5 py-1 rounded bg-crimson/20 text-crimson-hot font-tech text-[10px]">WIPE LOCAL BIOMETRICS</button>` : ''}
                 </div>
@@ -1971,30 +2001,30 @@
         stopGazeEngine();
         document.querySelectorAll('.auth-tab-btn').forEach(btn => {
           const active = btn.dataset.authTab === state.authTab;
-          btn.className = `auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-all ${active ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#8E95A8] hover:text-white'}`;
+          btn.className = `auth-tab-btn py-2 rounded-lg font-hud text-[10px] tracking-widest border transition-colors ${active ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#85838D] hover:text-white'}`;
         });
         const body = document.getElementById('auth-body');
 
         if (state.authTab === 'gaze') {
           body.innerHTML = `
             <div class="space-y-4">
-              <div class="relative mx-auto w-72 h-52 rounded-xl border border-crimson/50 bg-black overflow-hidden shadow-[0_0_35px_rgba(225,29,56,0.18)]">
+              <div class="relative mx-auto w-72 h-52 rounded-xl border border-crimson/50 bg-black overflow-hidden">
                 <video id="gaze-video" class="hidden" autoplay muted playsinline></video>
                 <canvas id="gaze-canvas" width="288" height="208" class="w-full h-full object-cover"></canvas>
                 <div class="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 font-tech text-[10px] text-crimson-hot" id="gaze-sim-readout">${state.gaze.enrolledProfile ? 'READY' : 'NOT ENROLLED'}</div>
                 <div class="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 font-tech text-[10px] text-emerald-400" id="gaze-live-readout">LIVENESS: STANDBY</div>
               </div>
 
-              <div id="gaze-status-readout" class="font-tech text-xs text-center text-[#C8CEE0] min-h-[32px]">Start live camera (or synthetic CV feed) to enroll your local 256-dim face signature and verify liveness.</div>
+              <div id="gaze-status-readout" class="font-tech text-xs text-center text-[#ABA7AA] min-h-[32px]">Start live camera (or synthetic CV feed) to enroll your local 256-dim face signature and verify liveness.</div>
 
               <div class="grid grid-cols-2 gap-2">
                 <button id="btn-gaze-cam" type="button" class="py-2 rounded-lg bg-white/[0.06] hover:bg-crimson/20 border border-white/15 font-hud text-[10px] tracking-widest text-white">START CAMERA</button>
                 <button id="btn-gaze-synth" type="button" class="py-2 rounded-lg bg-white/[0.06] hover:bg-crimson/20 border border-white/15 font-hud text-[10px] tracking-widest text-crimson-hot">SYNTHETIC FEED</button>
                 <button id="btn-gaze-enroll" type="button" class="py-2 rounded-lg bg-crimson/20 hover:bg-crimson/35 border border-crimson/50 font-hud text-[10px] tracking-widest text-white">ENROLL LOCAL FACE</button>
-                <button id="btn-gaze-wipe" type="button" class="py-2 rounded-lg bg-white/[0.03] hover:bg-white/[0.09] border border-white/10 font-hud text-[10px] tracking-widest text-[#9AA0B4]">WIPE BIOMETRICS</button>
+                <button id="btn-gaze-wipe" type="button" class="py-2 rounded-lg bg-white/[0.03] hover:bg-white/[0.09] border border-white/10 font-hud text-[10px] tracking-widest text-[#85838D]">WIPE BIOMETRICS</button>
               </div>
 
-              <button id="btn-gaze-unlock" type="button" disabled class="w-full py-2.5 rounded-lg bg-white/10 text-[#7E859A] font-hud text-xs tracking-[0.2em] cursor-not-allowed">CONFIRM PASSKEY & UNLOCK</button>
+              <button id="btn-gaze-unlock" type="button" disabled class="w-full py-2.5 rounded-lg bg-white/10 text-[#64626C] font-hud text-xs tracking-[0.2em] cursor-not-allowed">CONFIRM PASSKEY & UNLOCK</button>
             </div>
           `;
           document.getElementById('btn-gaze-cam').addEventListener('click', () => startGazeEngine(false));
@@ -2012,7 +2042,7 @@
             <div class="space-y-4 text-center py-3">
               <div class="w-16 h-16 mx-auto rounded-full bg-crimson/15 border border-crimson-bright/60 flex items-center justify-center"><i data-lucide="fingerprint" class="w-8 h-8 text-crimson-hot"></i></div>
               <div class="font-hud text-sm text-white">FIDO2 / WEBAUTHN PASSKEY</div>
-              <p class="font-tech text-xs text-[#9AA0B4]">WebAuthn API: <span class="${ok ? 'text-emerald-400' : 'text-amber-300'}">${ok ? 'AVAILABLE' : 'FALLBACK'}</span></p>
+              <p class="font-tech text-xs text-[#85838D]">WebAuthn API: <span class="${ok ? 'text-emerald-400' : 'text-amber-300'}">${ok ? 'AVAILABLE' : 'FALLBACK'}</span></p>
               <button id="btn-run-pk" type="button" class="w-full py-2.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-[0.2em]">AUTHENTICATE PASSKEY</button>
             </div>
           `;
@@ -2020,7 +2050,7 @@
         } else {
           body.innerHTML = `
             <form id="magic-form" class="space-y-3">
-              <label class="font-tech text-[10px] uppercase text-[#8E95A8]">Select Operator Account (Role-Based Access Enforcement)</label>
+              <label class="font-tech text-[10px] uppercase text-[#85838D]">Select Operator Account (Role-Based Access Enforcement)</label>
               <select id="auth-demo-user" class="w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-sm font-tech text-white">
                 ${state.teamMembers.map(m => `<option value="${m.id}" ${m.id === state.currentUser.id ? 'selected' : ''}>${escapeHtml(m.name)} — ${m.role} (${m.grants.length} grants)</option>`).join('')}
               </select>
@@ -2052,15 +2082,15 @@
         bar.classList.remove('hidden');
         bar.innerHTML = hits.length
           ? `<div class="flex flex-wrap gap-2">${hits.map((h, i) => `<button type="button" data-sr="${i}" class="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-crimson/20 border border-white/10 text-xs font-tech text-white"><span class="text-crimson-hot mr-1.5">[${h.kind}]</span>${escapeHtml(h.label)}</button>`).join('')}</div>`
-          : `<div class="font-tech text-xs text-[#8E95A8]">No matches for "${escapeHtml(q)}".</div>`;
+          : `<div class="font-tech text-xs text-[#85838D]">No matches for "${escapeHtml(q)}".</div>`;
         bar.querySelectorAll('[data-sr]').forEach(b => b.addEventListener('click', () => { hits[Number(b.dataset.sr)].run(); bar.classList.add('hidden'); document.getElementById('global-search').value = ''; }));
       }
 
       function toggleFocusMode() {
         state.focusMode = !state.focusMode;
         const rail = document.getElementById('left-rail'), exitBtn = document.getElementById('btn-exit-focus'), bottomBar = document.getElementById('bottom-bar');
-        if (state.focusMode) { rail.classList.add('md:hidden'); exitBtn.classList.remove('hidden'); exitBtn.classList.add('flex'); bottomBar.classList.remove('md:left-56'); state.activeView = 'command'; }
-        else { rail.classList.remove('md:hidden'); exitBtn.classList.add('hidden'); exitBtn.classList.remove('flex'); bottomBar.classList.add('md:left-56'); }
+        if (state.focusMode) { rail.classList.add('md:hidden'); exitBtn.classList.remove('hidden'); exitBtn.classList.add('flex'); bottomBar.classList.remove('md:left-48'); state.activeView = 'command'; }
+        else { rail.classList.remove('md:hidden'); exitBtn.classList.add('hidden'); exitBtn.classList.remove('flex'); bottomBar.classList.add('md:left-48'); }
         renderWorkspace();
       }
 
@@ -2073,7 +2103,7 @@
       }
       function applyKillSwitchUI() {
         document.getElementById('system-alert-banner').classList.toggle('hidden', !state.killSwitch);
-        document.getElementById('kill-switch-dot').className = state.killSwitch ? 'w-2 h-2 rounded-full bg-crimson-bright animate-pulse' : 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399]';
+        document.getElementById('kill-switch-dot').className = state.killSwitch ? 'w-2 h-2 rounded-full bg-crimson-bright animate-pulse' : 'w-2 h-2 rounded-full bg-emerald-400';
         const lbl = document.getElementById('kill-switch-label');
         lbl.textContent = state.killSwitch ? 'HALTED' : 'OPTIMAL';
         lbl.className = 'font-hud text-[10px] tracking-[0.16em] ' + (state.killSwitch ? 'text-crimson-bright' : 'text-emerald-400');
