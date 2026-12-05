@@ -200,6 +200,11 @@ def build_adapters(*, client: httpx.Client | None = None,
     adapters = {name: openai_compatible(p, client=shared, env=env) for name, p in PROVIDERS.items()}
     for provider in LOCAL_URLS:                               # Anantam's own machines (children's data allowed)
         adapters[provider] = local_ollama(provider, client=client, env=env)
+    if (env if env is not None else os.environ).get("CLAUDE_LANE_DIRECT") == "1":
+        # Direct calls to the founder's Claude plan (Agent SDK, capped). Off by default: the claude-lane route
+        # outranks the free models, so without this switch Claude work goes through the queued lane only.
+        from app.router.claude_lane_sdk import Budget, claude_lane_adapter
+        adapters["claude_lane"] = claude_lane_adapter(Budget.from_env(env))
     return adapters
 
 
