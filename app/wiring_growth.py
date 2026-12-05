@@ -38,7 +38,8 @@ def lead_from(d: dict) -> Lead:
     return Lead(org=d["org"], email=d["email"], kind=d["kind"], why_fit=d["why_fit"], source=d["source"],
                 contact_name=d.get("contact_name", ""), campaign_id=d.get("campaign_id"), stage=Stage(d["stage"]),
                 touches=list(d.get("touches", [])), follow_ups=d.get("follow_ups", 0), next_on=d.get("next_on"),
-                owner=d.get("owner"), id=d["id"])
+                owner=d.get("owner"), reply_kind=d.get("reply_kind", ""), promising=d.get("promising", False),
+                id=d["id"])
 
 
 def campaign_from(d: dict) -> Campaign:
