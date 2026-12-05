@@ -301,6 +301,8 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     org.scheduler.add(Job("reminders", time(18, 43), org.send_reminders))
     from app.wiring_growth import attach_growth
     attach_growth(org, env)
+    from app.wiring_away import attach_away
+    attach_away(org)                   # last: it holds what reaches an away founder, after everything is wired
     if journal is not None:
         saved = journal.records("scheduler")
         if saved:
