@@ -44,10 +44,8 @@ loaded Tailwind, three.js, Lucide and Google Fonts from CDNs. The router used na
 - One long-lived connection per open page (ends after 30 minutes and reconnects).
 - After changing the page, rebuild `vendor/tailwind.css` (command in `vendor/tailwind.config.js`).
 
-## Visual redesign (5 Dec 2026)
+## Colours (5 Dec 2026)
 
-Dhruva's redesign directive plus the unslop method (Damir Sokolovsky, CC BY 4.0) replaced the kit's look and kept its behaviour.
-One neutral ramp (#090A10 / #0D0E16 / #12131C), red (#FF303B, #C82335) only for the selection, the core and real alarms,
-hairlines instead of boxed cards (`.hud-card` is now an open section), one framed module (`.hud-frame`, the Arthur core),
-Inter for interface text, JetBrains Mono for telemetry, Rajdhani for buttons, Orbitron only for the wordmark.
-Sidebar is narrower (w-48); Talk to Arthur is a command strip in the footer. Every id, handler and data path is unchanged.
+A trial redesign (open sections, Inter, new palette) was rejected by Dhruva: he prefers the kit's own fonts and red corner
+frames. The kit's look stays; only the colours changed: solid black page, neutral dark greys instead of blue-greys, and a
+deeper blood red (#D00018, #FF1F2D, #FF4A4F instead of #E11D38, #FF2A47, #FF6B81), also in the orb.
