@@ -94,7 +94,8 @@ class TestDayInTheLife(unittest.TestCase):
         self.assertTrue(any("Brief for Thu 03 Dec" in t for _, t, _ in self.tg.sent))
 
         # The founder notes an upcoming session; the PA reads it back.
-        self.tg_send(100, "We have a workshop at the Sector 15 NGO school on 3/12")
+        today = datetime.now(timezone(timedelta(hours=5, minutes=30)))        # messages carry the real clock
+        self.tg_send(100, f"We have a workshop at the Sector 15 NGO school on {today.day}/{today.month}")
         self.tg_send(100, "yes")
         self.assertIn("Noted for", self.last_to(100))
 
