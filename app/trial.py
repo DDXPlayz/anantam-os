@@ -251,6 +251,9 @@ class Trial:
             self.org.fetch_media(), self.say("yes")])
         s("Team notes get routed", lambda: self.say(
             "notes: the Instagram grid looks messy; we should pitch two CSR teams; Riya can mentor robotics"))
+        s("Founder asks for an Instagram post", lambda: self.say(
+            "Arthur, make an Instagram post about our robotics club building line-following robots for the first "
+            "time"))
         s("Sample leads and a campaign", lambda: [
             self.say("lead: Example Foundation | csr@example.org | csr | Funds STEM labs in Delhi government "
                      "schools | Priya Sharma"),
@@ -396,7 +399,11 @@ def main(argv: list[str] | None = None) -> int:
     path = os.path.join(out, "report.md")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(trial.report())
-    print(f"Report: {path}")
+    posts = [r for r in trial.org.desk.requests.values() if r.action.kind == "post"]
+    print(f"\nReport: {path}")
+    print(f"Posts drafted: {len(posts)} ({', '.join(sorted({r.drafted_by for r in posts})) or 'none'}); "
+          f"emails captured: {len(MemorySMTP.sent)}; Claude lane jobs done: "
+          f"{sum(1 for j in trial.lane_done if 'error' not in j)}")
     return 1 if any(st["error"] for st in trial.steps) else 0
 
 

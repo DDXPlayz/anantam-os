@@ -65,9 +65,14 @@ APPROVED_REPLY = {
 }
 
 
+def action_label(action) -> str:
+    """'Post for instagram', or just 'Email' when the kind and the channel are the same word."""
+    kind = action.kind.replace("_", " ")
+    return kind.capitalize() if action.kind == action.channel else f"{kind.capitalize()} for {action.channel}"
+
+
 def card_text(r: ApprovalRequest) -> str:
-    kind = r.action.kind.capitalize()
-    return (f"{kind} for {r.action.channel} ({TIER_LABEL.get(r.action.tier, 'Tier ' + str(r.action.tier))})"
+    return (f"{action_label(r.action)} ({TIER_LABEL.get(r.action.tier, 'Tier ' + str(r.action.tier))})"
             f"\n\n{r.draft}\n\nDrafted by {r.drafted_by}.")
 
 
