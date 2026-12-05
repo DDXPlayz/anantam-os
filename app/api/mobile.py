@@ -5,7 +5,8 @@ replaced by the same live feed as the command center (/api/v1/live, ADR-0009) an
 /dashboard/talk. Its scripts and fonts come from /api/v1/ui/vendor/, so nothing loads from outside sites.
 
   GET /mobile                              short address, redirects to the app
-  GET /api/v1/mobile/                      the app for a signed-in person; a sign-in page otherwise
+  GET /api/v1/mobile/                      the app for a signed-in person; otherwise /login (ADR-0012)
+  GET /api/v1/mobile/account.js            the phone's account, sign-in and team screens
   GET /api/v1/mobile/manifest.webmanifest  what a phone needs to install it (public: holds no data)
   GET /api/v1/mobile/sw.js                 service worker: an offline notice only, it never stores data
   GET /api/v1/mobile/offline.html, icon-*.png
@@ -23,6 +24,7 @@ from app.dashboard.auth import COOKIE
 HERE = Path(__file__).resolve().parent.parent / "dashboard"
 PAGE = HERE / "arthur-mobile.html"
 ASSETS = HERE / "mobile"
+ACCOUNT_JS = HERE / "mobile-account.js"
 ICONS = {"icon-192.png", "icon-512.png", "icon-maskable-512.png"}
 BASE = "/api/v1/mobile/"
 PAGE_HEADERS = {"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Content-Security-Policy": PAGE_CSP}
@@ -91,26 +93,6 @@ __BODY__
 __SCRIPT__
 </body></html>"""
 
-SIGN_IN_BODY = """<p>Send <b>dashboard</b> to Arthur on Telegram or WhatsApp. Open the link on this phone, or paste it
-here (an installed app on an iPhone needs the paste).</p>
-<form id="f"><input id="link" type="url" placeholder="Paste your sign-in link" autocomplete="off" required />
-<button type="submit">SIGN IN</button></form><p id="err" style="color:#FF6B81"></p>"""
-
-SIGN_IN_SCRIPT = """<script>
-document.getElementById('f').addEventListener('submit', function (e) {
-  e.preventDefault();
-  var t = '';
-  try {
-    t = new URL(document.getElementById('link').value.trim(), location.href).searchParams.get('t') || '';
-  } catch (_) {}
-  if (!t) {
-    document.getElementById('err').textContent = 'That is not a sign-in link. Ask Arthur for a new one.';
-    return;
-  }
-  location.href = '/dashboard/login?next=mobile&t=' + encodeURIComponent(t);
-});
-</script>"""
-
 OFFLINE_BODY = """<p>No connection to Arthur right now. Nothing is kept on this phone, so the app needs the server.</p>
 <button type="button" onclick="location.href='/api/v1/mobile/'">TRY AGAIN</button>"""
 
@@ -129,8 +111,8 @@ def build_mobile_router(state) -> APIRouter:
 
     @router.get(BASE, response_class=HTMLResponse)
     def page(request: Request) -> HTMLResponse:
-        if state.auth.person_from_session(request.cookies.get(COOKIE)) is None:
-            return HTMLResponse(_shell(SIGN_IN_BODY, SIGN_IN_SCRIPT), status_code=401, headers=PAGE_HEADERS)
+        if state.auth.person_from_session(request.cookies.get(COOKIE)) is None:      # the shared sign-in, ADR-0012
+            return RedirectResponse("/login?next=" + BASE, status_code=303)
         return HTMLResponse(PAGE.read_text(encoding="utf-8"), headers=PAGE_HEADERS)
 
     @router.get(BASE + "offline.html", response_class=HTMLResponse)
@@ -146,6 +128,10 @@ def build_mobile_router(state) -> APIRouter:
     def service_worker() -> Response:
         return Response(SERVICE_WORKER, media_type="text/javascript",
                         headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": BASE})
+
+    @router.get(BASE + "account.js")
+    def account_js() -> FileResponse:
+        return FileResponse(ACCOUNT_JS, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
     @router.get(BASE + "{name}")
     def icon(name: str) -> FileResponse:
