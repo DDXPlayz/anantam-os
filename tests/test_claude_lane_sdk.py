@@ -172,8 +172,11 @@ class SdkMessageTests(unittest.TestCase):
 
         async def query(prompt, options):
             m.seen_options = options
+            m.seen_env = {k for k in os.environ if k.startswith("ANTHROPIC_")}
+            m.finished = False
             for x in built:
                 yield x
+            m.finished = True
 
         for c in (TextBlock, AssistantMessage, RateLimitInfo, RateLimitEvent, ResultMessage, ClaudeAgentOptions):
             setattr(m, c.__name__, c)
@@ -188,6 +191,21 @@ class SdkMessageTests(unittest.TestCase):
         self.assertEqual((ans.text, ans.model, ans.limit["status"]), ("OK", "claude-sonnet-x", "allowed_warning"))
         self.assertEqual(m.seen_options.tools, [])          # no files, no shell
         self.assertEqual(m.seen_options.setting_sources, [])
+
+    def test_rerouting_settings_are_hidden_from_the_lane_and_restored(self):
+        patch, m = self.fake_sdk(lambda T, A, Info, E, R: [A([T("OK")], "c"), R(result="OK")])
+        with patch, mock.patch.dict(os.environ, {"ANTHROPIC_MODEL": "auto", "ANTHROPIC_BASE_URL": "http://x"}):
+            asyncio.run(lane._sdk_ask("hi", web=False, model=None, system=None))
+            self.assertEqual(m.seen_env, set())
+            self.assertEqual(os.environ["ANTHROPIC_MODEL"], "auto")
+
+    def test_sign_in_failure_is_raised_after_the_stream_ends(self):
+        patch, m = self.fake_sdk(lambda T, A, Info, E, R: [
+            A([T("Not logged in")], "c", error="authentication_failed"), R(is_error=True)])
+        with patch, self.assertRaises(ProviderError) as cm:
+            asyncio.run(lane._sdk_ask("hi", web=False, model=None, system=None))
+        self.assertIn("authentication_failed", str(cm.exception))
+        self.assertTrue(m.finished)
 
     def test_429_result_becomes_a_rejected_limit(self):
         patch, _ = self.fake_sdk(lambda T, A, Info, E, R: [R(is_error=True, api_error_status=429)])
