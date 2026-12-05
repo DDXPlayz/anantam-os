@@ -357,6 +357,8 @@
           lastWakeScore: 0,
           interruptedContext: '',
           isSpeaking: false,
+          echoText: '',
+          echoUntil: 0,
           speechTimer: null,
           pipelineLogs: [
             { time: '21:08:12', type: 'INIT', msg: 'Pre-roll ring buffer (600ms) & two-stage interruption classifier ready.' }
@@ -663,24 +665,62 @@
         return dp[a.length][b.length];
       }
 
+      // Wake word: whole words only, so "another", "mother" or "authority" never wake Arthur.
+      const WAKE_STRONG = ['arthur', 'arther', 'arthor', 'arter', 'aurthur', 'arthurs', 'arthr'];
+      const WAKE_WEAK = ['author', 'other', 'otha', 'artha', 'ather', 'auther', 'arto'];   // only first, or after hey/ok
+      const WAKE_LEAD = new Set(['hey', 'hi', 'ok', 'okay', 'yo', 'hello', 'oi']);
+      function wakeTokens(text) { return String(text || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean); }
+
       function detectWakePhrase(text) {
-        const clean = text.toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+        const tokens = wakeTokens(text);
         const target = state.voice.wakePhrase.toLowerCase().trim();
-        const tokens = clean.split(' ');
-        // 1. Exact alias match
-        for (const alias of [target, ...state.voice.wakeAliases]) {
-          if (!alias) continue;
-          const idx = clean.indexOf(alias);
-          if (idx !== -1) return { matched: true, score: 0.98, remainder: clean.slice(idx + alias.length).trim() };
-        }
-        // 2. Phonetic fuzzy token match (edit distance <= 2 for 5+ char wake words)
-        for (let i = 0; i < tokens.length; i++) {
-          if (tokens[i].length >= 4 && editDist(tokens[i], target) <= 2) {
-            return { matched: true, score: 0.84, remainder: tokens.slice(i + 1).join(' ').trim() };
+        const tt = wakeTokens(target);
+        if (tt.length > 1) {   // a custom wake phrase of several words
+          for (let i = 0; i + tt.length <= tokens.length; i++) {
+            if (tt.every((w, k) => tokens[i + k] === w)) return { matched: true, score: 0.98, index: i + tt.length - 1, remainder: tokens.slice(i + tt.length).join(' ') };
           }
+          return { matched: false, score: 0.12, index: -1, remainder: '' };
         }
-        return { matched: false, score: 0.12, remainder: '' };
+        const strong = new Set([target, ...(target === 'arthur' ? WAKE_STRONG : [])]);
+        for (let i = 0; i < tokens.length; i++) {
+          const t = tokens[i];
+          const lead = i === 0 || WAKE_LEAD.has(tokens[i - 1]);
+          let score = 0;
+          if (strong.has(t)) score = 0.98;
+          else if (t.length >= 5 && t.length <= 8 && editDist(t, target) <= 1) score = 0.86;
+          else if (lead && target === 'arthur' && WAKE_WEAK.includes(t)) score = 0.8;
+          if (score) return { matched: true, score, index: i, remainder: tokens.slice(i + 1).join(' ') };
+        }
+        return { matched: false, score: 0.12, index: -1, remainder: '' };
       }
+
+      // The words said to Arthur, without his name: "good morning, Arthur" -> "good morning",
+      // "hey Arthur, post about X" -> "post about X". Punctuation and the speaker's own words stay.
+      function stripWake(text) {
+        const w = detectWakePhrase(text);
+        if (!w.matched) return String(text || '').trim();
+        const words = String(text).trim().split(/\s+/);
+        const nWake = Math.max(1, wakeTokens(state.voice.wakePhrase).length);
+        let seen = -1, at = -1;
+        for (let k = 0; k < words.length; k++) { seen += wakeTokens(words[k]).length; if (seen >= w.index) { at = k; break; } }
+        if (at < 0) return String(text).trim();
+        let from = at - (nWake - 1);
+        if (from > 0 && WAKE_LEAD.has(wakeTokens(words[from - 1])[0])) from -= 1;
+        const kept = words.slice(0, from).concat(words.slice(at + 1)).join(' ');
+        return kept.replace(/^[\s,.;:!?-]+/, '').replace(/[\s,;:-]+$/, '').replace(/\s+([,.!?])/g, '$1').trim();
+      }
+
+      // Arthur hearing his own voice through the speakers.
+      function isEcho(text) {
+        const spoken = state.voice.echoText;
+        if (!spoken || Date.now() > state.voice.echoUntil) return false;
+        const said = new Set(wakeTokens(spoken));
+        const heard = wakeTokens(text);
+        if (!heard.length) return true;
+        return heard.filter(w => said.has(w)).length / heard.length >= 0.6;
+      }
+
+      const ONLY_CUE = /^(stop|wait|hold on|cancel|shut up|quiet|enough|never ?mind|ok|okay|hmm|hm)[\s.!,]*$/i;
 
       // Two-Stage Interruption Classifier (Noise vs Backchannel vs True Barge-In)
       const BACKCHANNELS = new Set(['hmm', 'hm', 'okay', 'ok', 'right', 'yeah', 'yep', 'uh huh', 'mm hmm', 'got it', 'sure']);
@@ -733,12 +773,17 @@
         draw();
       }
 
+      // Talk control: the first press arms the mic and listens right away (no wake word needed);
+      // a press while listening turns voice off.
       async function toggleVoiceSystem() {
-        if (state.voice.armed) { stopVoiceSystem(); showToast('Voice pipeline disarmed.', 'info'); return; }
+        if (state.voice.armed) {
+          const listening = state.orbState === 'LISTENING' || state.orbState === 'WAKE_DETECTED' || pendingTurn;
+          if (!listening && state.orbState !== 'SPEAKING') { wakeArthur('LISTENING · SPEAK NOW'); return; }
+          stopVoiceSystem(); showToast('Voice off.', 'info'); return;
+        }
         state.voice.armed = true;
         playChime('wake');
-        logVoiceEvent('ARM', `Arming mic + fuzzy wake detector ("${state.voice.wakePhrase}") + ${state.voice.preRollMs}ms pre-roll`);
-
+        logVoiceEvent('ARM', `Mic on · wake word "${state.voice.wakePhrase}" · ${state.voice.endpointSilenceMs}ms end-of-speech`);
         try {
           if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
             micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -750,96 +795,141 @@
             src.connect(analyser);
             state.voice.micActive = true;
           }
-        } catch (_) {
+        } catch (err) {
           state.voice.micActive = false;
-          logVoiceEvent('MIC', 'Browser mic unavailable in preview — simulator & Voice Lab controls active');
+          const blocked = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+          logVoiceEvent('MIC', blocked ? 'Microphone permission refused' : 'No microphone available');
+          if (blocked) { state.voice.armed = false; showToast('Microphone blocked. Allow the mic for this site (padlock in the address bar), then press Talk again.', 'error'); syncVoiceUI(); return; }
         }
+        if (!state.voice.armed) return;
         startContinuousRecognition();
-        setOrbState('IDLE', `LISTENING FOR "${state.voice.wakePhrase.toUpperCase()}" · PRE-ROLL ${state.voice.preRollMs}ms`);
-        syncVoiceUI();
+        wakeArthur('LISTENING · SPEAK NOW (SAY "ARTHUR" ANY TIME LATER)');
+      }
+
+      function wakeArthur(detail) {
+        if (!state.voice.armed) return;
+        state.voice.awakeUntil = Date.now() + 10000;
+        setOrbState('LISTENING', detail || 'LISTENING...');
+      }
+
+      let srBase = 0, srLen = 0, srRestarts = 0, srDropAt = 0, srDropLen = 0, pendingTurn = '';
+      function resultsText(results, from) {
+        let s = '';
+        for (let i = from; i < results.length; i++) s += results[i][0].transcript + ' ';
+        return s.replace(/\s+/g, ' ').trim();
       }
 
       function startContinuousRecognition() {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) { state.voice.speechRecActive = false; return; }
+        if (!SR) {
+          state.voice.speechRecActive = false;
+          showToast('This browser cannot turn speech into text. Use Chrome or Edge, or type to Arthur.', 'warn');
+          syncVoiceUI(); return;
+        }
         try {
-          if (speechRec) { try { speechRec.abort(); } catch (_) {} }
+          if (speechRec) { try { speechRec.onend = null; speechRec.abort(); } catch (_) {} }
           speechRec = new SR();
           speechRec.continuous = true;
           speechRec.interimResults = true;
+          speechRec.maxAlternatives = 1;
           speechRec.lang = 'en-IN';
+          srBase = 0; srLen = 0; srDropAt = 0;
           speechRec.onstart = () => { state.voice.speechRecActive = true; syncVoiceUI(); };
-
-          speechRec.onresult = (event) => {
-            if (!state.voice.armed && !state.voice.pttActive) return;
-            let interim = '', finalChunk = '';
-            for (let i = event.resultIndex; i < event.results.length; i++) {
-              const tr = event.results[i][0].transcript;
-              if (event.results[i].isFinal) finalChunk += tr + ' ';
-              else interim += tr;
-            }
-            const combined = (finalChunk || interim).trim();
-            if (!combined) return;
-            state.voice.lastHeardRaw = combined;
-            updateLiveHeardUI(combined);
-
-            // Two-Stage Barge-In Classifier during Arthur speech
-            if (state.orbState === 'SPEAKING') {
-              const cls = classifyDuringSpeech(combined, combined.length * 45);
-              if (cls === 'NOISE') return;
-              if (cls === 'BACKCHANNEL') {
-                logVoiceEvent('BACKCHANNEL', `Ignored "${combined}" — Arthur continued speaking`);
-                return;
-              }
-              triggerInterruption(`Barge-in classified ("${combined}")`, combined);
-            }
-
-            const now = Date.now();
-            const wake = detectWakePhrase(combined);
-            const isAwake = state.voice.pttActive || now < state.voice.awakeUntil;
-
-            if (wake.matched && !isAwake) {
-              state.voice.lastWakeScore = wake.score;
-              playChime('wake');
-              state.voice.awakeUntil = now + 22000;
-              logVoiceEvent('WAKE', `Matched "${state.voice.wakePhrase}" (score ${wake.score.toFixed(2)})`);
-              setOrbState('WAKE_DETECTED', `WAKE WORD "${state.voice.wakePhrase.toUpperCase()}" (${Math.round(wake.score * 100)}%)`);
-              setTimeout(() => { if (state.orbState === 'WAKE_DETECTED') setOrbState('LISTENING', 'CAPTURING FULL UTTERANCE...'); }, 360);
-              if (wake.remainder) utteranceBuffer = wake.remainder;
-            } else if (isAwake) {
-              if (state.orbState === 'IDLE') setOrbState('LISTENING', 'CAPTURING FULL UTTERANCE...');
-              if (finalChunk.trim()) utteranceBuffer = (utteranceBuffer + ' ' + finalChunk.trim()).trim();
-            }
-
-            if ((wake.matched || isAwake) && (utteranceBuffer || wake.remainder)) {
-              if (endpointTimer) clearTimeout(endpointTimer);
-              endpointTimer = setTimeout(() => {
-                const toSend = (utteranceBuffer || wake.remainder || '').trim();
-                utteranceBuffer = '';
-                if (toSend.length >= 2) {
-                  logVoiceEvent('ENDPOINT', `Dispatched after ${state.voice.endpointSilenceMs}ms silence: "${toSend}"`);
-                  submitToArthur(toSend, 'voice');
-                }
-              }, state.voice.endpointSilenceMs);
-            }
-          };
-
+          speechRec.onresult = (event) => { srRestarts = 0; handleSpeech(event.results); };
           speechRec.onerror = (e) => {
-            if (e.error === 'not-allowed' || e.error === 'service-not-allowed') state.voice.speechRecActive = false;
+            if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+              stopVoiceSystem(); showToast('Microphone blocked. Allow the mic for this site, then press Talk again.', 'error');
+            } else if (e.error === 'audio-capture') {
+              stopVoiceSystem(); showToast('No microphone found.', 'error');
+            } else if (e.error === 'network') {
+              logVoiceEvent('MIC', 'Speech service unreachable, retrying');
+            } else if (e.error !== 'no-speech' && e.error !== 'aborted') logVoiceEvent('MIC', `Recognizer: ${e.error}`);
           };
-          speechRec.onend = () => { if (state.voice.armed) setTimeout(() => { if (state.voice.armed) startContinuousRecognition(); }, 300); };
+          // Chrome ends a continuous session after silence or about a minute: send what was heard, then reopen.
+          speechRec.onend = () => {
+            state.voice.speechRecActive = false;
+            if (pendingTurn) flushTurn();
+            if (!state.voice.armed) return;
+            srRestarts++;
+            setTimeout(() => { if (state.voice.armed) startContinuousRecognition(); }, Math.min(4000, 150 * srRestarts));
+          };
           speechRec.start();
         } catch (_) { state.voice.speechRecActive = false; }
       }
 
+      function handleSpeech(results) {
+        if (!state.voice.armed) return;
+        srLen = results.length;
+        if (srDropAt && Date.now() > srDropAt) { srBase = Math.max(srBase, srDropLen); srDropAt = 0; }
+        const lastIsFinal = results.length && results[results.length - 1].isFinal;
+        const fresh = resultsText(results, srBase);
+        if (!fresh) return;
+        if (isEcho(fresh)) { if (lastIsFinal) srBase = srLen; return; }
+        state.voice.lastHeardRaw = fresh;
+        updateLiveHeardUI(fresh);
+        const now = Date.now();
+
+        // Talking over Arthur: "hmm" is ignored, anything else makes him stop and listen.
+        if (state.voice.isSpeaking) {
+          const cls = classifyDuringSpeech(fresh, fresh.length * 45);
+          if (cls === 'NOISE') return;
+          if (cls === 'BACKCHANNEL') { if (lastIsFinal) { logVoiceEvent('BACKCHANNEL', `Ignored "${fresh}"`); srBase = srLen; } return; }
+          triggerInterruption(`Barge-in ("${fresh}")`, fresh);
+          state.voice.awakeUntil = now + 10000;
+        }
+
+        const awake = state.voice.pttActive || now < state.voice.awakeUntil || !!pendingTurn;
+        if (!awake) {
+          const w = detectWakePhrase(fresh);
+          // Talk in the room, not to Arthur. Keep it ~3s, so "good morning ... Arthur" still counts.
+          if (!w.matched) { if (lastIsFinal && !srDropAt) { srDropAt = now + 3000; srDropLen = srLen; } return; }
+          srDropAt = 0;
+          state.voice.lastWakeScore = w.score;
+          playChime('wake');
+          logVoiceEvent('WAKE', `Heard "${state.voice.wakePhrase}" (score ${w.score.toFixed(2)})`);
+          setOrbState('WAKE_DETECTED', `WAKE WORD "${state.voice.wakePhrase.toUpperCase()}" (${Math.round(w.score * 100)}%)`);
+        }
+        pendingTurn = stripWake(fresh);
+        state.voice.awakeUntil = Math.max(state.voice.awakeUntil, now + 8000);
+        if (state.orbState !== 'WAKE_DETECTED' || pendingTurn) setOrbState('LISTENING', pendingTurn ? `HEARING · "${pendingTurn.slice(-70)}"` : 'LISTENING...');
+        if (endpointTimer) clearTimeout(endpointTimer);
+        endpointTimer = setTimeout(flushTurn, state.voice.pttActive ? 4000 : state.voice.endpointSilenceMs);
+      }
+
+      // End of a turn: send what was said to the Dispatcher.
+      function flushTurn() {
+        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
+        const text = (pendingTurn || '').trim();
+        pendingTurn = ''; srBase = srLen; srDropAt = 0;
+        updateLiveHeardUI('');
+        if (text.length < 2 || ONLY_CUE.test(text)) {
+          if (state.voice.armed && state.orbState !== 'SPEAKING') setOrbState('LISTENING', 'LISTENING...');
+          return;
+        }
+        logVoiceEvent('ENDPOINT', `Sent after ${state.voice.endpointSilenceMs}ms of silence: "${text}"`);
+        submitToArthur(text, 'voice');
+      }
+
+      // Drop back to wake-word standby once the follow-up window closes.
+      setInterval(() => {
+        if (!state.voice.armed || state.voice.pttActive || pendingTurn || state.voice.isSpeaking) return;
+        if (['LISTENING', 'WAKE_DETECTED'].includes(state.orbState) && Date.now() > state.voice.awakeUntil) {
+          setOrbState('IDLE', `STANDBY · SAY "${state.voice.wakePhrase.toUpperCase()}" OR HOLD SPACE`);
+
+          if (liveHeld) refreshLive();
+        }
+      }, 500);
+
       function stopVoiceSystem() {
-        state.voice.armed = false; state.voice.micActive = false; state.voice.speechRecActive = false; state.voice.awakeUntil = 0;
+        state.voice.armed = false; state.voice.micActive = false; state.voice.speechRecActive = false; state.voice.awakeUntil = 0; state.voice.pttActive = false;
+        pendingTurn = '';
         if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
         if (speechRec) { try { speechRec.onend = null; speechRec.abort(); } catch (_) {} speechRec = null; }
         if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
         if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
         analyser = null; freqData = null; state.voice.liveRms = 0;
-        setOrbState('IDLE', 'VOICE STANDBY · CLICK ORB OR HOLD SPACE');
+        updateLiveHeardUI('');
+        setOrbState('IDLE', 'VOICE OFF · PRESS TALK OR HOLD SPACE');
         syncVoiceUI();
       }
 
@@ -851,6 +941,7 @@
       function cancelArthurSpeech() {
         if (state.voice.speechTimer) { clearTimeout(state.voice.speechTimer); state.voice.speechTimer = null; }
         state.voice.isSpeaking = false;
+        state.voice.echoUntil = Date.now() + 1500;
         try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
       }
 
@@ -861,37 +952,54 @@
         else if (preset === 'urgent') { state.voice.expressiveness = 0.72; state.voice.speechRate = 1.12; state.voice.speechPitch = 0.88; }
       }
 
+      // What Arthur says aloud: the first sentences, not a whole brief.
+      function speechText(text) {
+        const flat = String(text || '').replace(/\s+/g, ' ').trim();
+        if (flat.length <= 260) return flat;
+        const parts = flat.match(/[^.!?]+[.!?]+/g) || [flat];
+        let out = '';
+        for (const p of parts) { if ((out + p).length > 260) break; out += p; }
+        return (out || flat.slice(0, 240)).trim() + ' The rest is on screen.';
+      }
+
+      function finishSpeaking() {
+        if (!state.voice.isSpeaking) return;
+        state.voice.isSpeaking = false;
+        if (state.voice.speechTimer) { clearTimeout(state.voice.speechTimer); state.voice.speechTimer = null; }
+        state.voice.echoUntil = Date.now() + 2500;
+        if (state.orbState !== 'SPEAKING') return;
+        if (state.voice.armed) {   // follow-up window: answer without the wake word
+          state.voice.awakeUntil = Date.now() + 8000;
+          setOrbState('LISTENING', 'GO AHEAD · OR SAY "ARTHUR" LATER');
+        } else setOrbState('IDLE', 'AWAITING COMMAND');
+        if (liveHeld) refreshLive();
+      }
+
       function speakArthur(text) {
         cancelArthurSpeech();
         if (state.killSwitch || !state.connected) return;
+        const say = speechText(text);
+        if (!say) return;
         state.voice.isSpeaking = true;
+        state.voice.echoText = say; state.voice.echoUntil = Infinity;
         setOrbState('SPEAKING', `SPEAKING (${state.voice.ttsEngine.toUpperCase()} · ${state.voice.voicePreset.toUpperCase()})`);
-        logVoiceEvent('TTS', `Synthesizing via ${state.voice.ttsEngine} (expr=${state.voice.expressiveness})`);
-
+        logVoiceEvent('TTS', `Speaking ${say.length} chars (expr=${state.voice.expressiveness})`);
+        // Safety net: some browsers never fire onend.
+        state.voice.speechTimer = setTimeout(finishSpeaking, Math.max(3000, say.length * 85) + 2500);
         try {
           if (window.speechSynthesis) {
-            const utt = new SpeechSynthesisUtterance(text.slice(0, 380));
-            const chosen = availableVoices.find(v => v.name === state.voice.selectedBrowserVoice);
+            const utt = new SpeechSynthesisUtterance(say);
+            const chosen = availableVoices.find(v => v.name === state.voice.selectedBrowserVoice)
+              || availableVoices.find(v => /en-(IN|GB)/i.test(v.lang) && /male|daniel|rishi|google uk english male/i.test(v.name))
+              || availableVoices.find(v => /^en/i.test(v.lang));
             if (chosen) utt.voice = chosen;
             utt.rate = state.voice.speechRate;
             utt.pitch = state.voice.speechPitch;
-            utt.onend = () => {
-              state.voice.isSpeaking = false;
-              if (state.orbState === 'SPEAKING') {
-                if (state.voice.armed) state.voice.awakeUntil = Date.now() + 15000;
-                setOrbState('IDLE', state.voice.armed ? `LISTENING FOR "${state.voice.wakePhrase.toUpperCase()}"` : 'AWAITING COMMAND');
-              }
-            };
-            utt.onerror = () => { state.voice.isSpeaking = false; if (state.orbState === 'SPEAKING') setOrbState('IDLE', 'AWAITING COMMAND'); };
+            utt.onend = finishSpeaking;
+            utt.onerror = finishSpeaking;
             window.speechSynthesis.speak(utt);
-            return;
           }
         } catch (_) {}
-
-        state.voice.speechTimer = setTimeout(() => {
-          state.voice.isSpeaking = false;
-          if (state.orbState === 'SPEAKING') setOrbState('IDLE', 'AWAITING COMMAND');
-        }, Math.max(2200, Math.min(6500, text.length * 40)));
       }
 
       function triggerInterruption(reason, newUtterance) {
@@ -1303,17 +1411,61 @@
         const nowStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST';
         conv.messages.push({ id: 'u-' + Date.now(), role: 'user', source, time: nowStr, text });
 
-        setOrbState('PROCESSING', 'DISPATCHER CLASSIFYING INTENT...');
+        setOrbState('PROCESSING', 'THINKING...');
         saveConversation(); renderWorkspace();
-        liveTalk({ text }).then(j => {
-          const reply = (j.messages || []).join('\n\n') || 'Done.';
-          conv.messages.push({ id: 'a-' + Date.now(), role: 'arthur', source: 'system', time: nowIst(), text: reply });
+        const before = new Set(state.approvals.filter(a => a.status === 'PENDING').map(a => a.id));
+        liveTalk({ text }).then(async j => {
+          const msgs = j.messages || [];
+          const reply = msgs.join('\n\n') || 'Done.';
           LIVE.buttons = j.buttons || []; LIVE.panel = j.panel || LIVE.panel;
-          saveConversation(); renderWorkspace(); speakArthur(reply); refreshLive();
+          await refreshLive();
+          // A request that produced something to approve shows its card right in the conversation.
+          const fresh = state.approvals.filter(a => a.status === 'PENDING' && !before.has(a.id));
+          conv.messages.push({ id: 'a-' + Date.now(), role: 'arthur', source: 'system', time: nowIst(), text: reply,
+                               approvals: fresh.map(a => a.id) });
+          state.voice.talkApprovals = fresh.map(a => a.id);
+          saveConversation(); renderWorkspace();
+          let say = msgs[0] || reply;
+          if (fresh.length && !/approv/i.test(say)) say += ' It is waiting for your approval.';
+          speakArthur(say);
+          if (fresh.length) playChime('confirm');
         }).catch(err => {
           conv.messages.push({ id: 'a-' + Date.now(), role: 'arthur', source: 'system', time: nowIst(), text: err.message });
           setOrbState('ERROR', 'COULD NOT REACH THE SERVER'); saveConversation(); renderWorkspace();
         });
+      }
+
+      // An approval card inside the conversation or under the command bar: the same real decision as the Approvals page.
+      function approvalCardHtml(id) {
+        const a = state.approvals.find(x => x.id === id);
+        if (!a) return '';
+        const open = a.status === 'PENDING';
+        return `
+          <div class="mt-2.5 rounded-lg border ${open ? 'border-crimson-bright/50 bg-black/60' : 'border-white/10 bg-black/40'} p-3 space-y-2 text-left">
+            <div class="flex items-center justify-between gap-2"><span class="font-hud text-[10px] tracking-[0.18em] text-crimson-hot">${open ? 'NEEDS YOUR APPROVAL' : a.status}</span><span class="font-tech text-[10px] text-[#8A8A8E]">${escapeHtml(a.department)} · ${a.risk} risk</span></div>
+            <div class="text-xs font-semibold text-white">${escapeHtml(a.title)}</div>
+            <pre class="whitespace-pre-wrap font-sans text-xs text-[#C4C4C7] leading-relaxed max-h-48 overflow-y-auto scrollbar-thin">${escapeHtml(a.summary)}</pre>
+            ${open && a.canApprove !== false ? `<div class="flex flex-wrap gap-1.5 pt-1">
+              <button type="button" data-talk-apr="approve" data-id="${a.id}" class="px-3 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button>
+              <button type="button" data-talk-apr="changes" data-id="${a.id}" class="px-3 py-1 rounded bg-white/[0.05] border border-white/15 font-hud text-[10px] tracking-widest text-[#DCDCDE]">ASK FOR CHANGES</button>
+              <button type="button" data-talk-apr="reject" data-id="${a.id}" class="px-3 py-1 rounded bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-crimson-hot">REJECT</button>
+            </div>` : ''}
+          </div>`;
+      }
+      function wireTalkApprovals(root) {
+        root.querySelectorAll('[data-talk-apr]').forEach(b => b.addEventListener('click', () => {
+          const verb = b.dataset.talkApr, id = b.dataset.id;
+          if (verb === 'changes') {
+            openApprovalChanges(id); return;
+          }
+          b.disabled = true; liveDecide(id, verb);
+        }));
+      }
+      function openApprovalChanges(id) {
+        const a = state.approvals.find(x => x.id === id);
+        if (a && a.linkedPostId && state.socialPosts.some(p => p.id === a.linkedPostId)) { openPostInspector(a.linkedPostId); return; }
+        state.activeView = 'approvals'; renderNav(); renderWorkspace();
+        showToast('Reject it with a note, or tell Arthur what to change.', 'info');
       }
 
       // =========================================================================
@@ -1463,6 +1615,7 @@
                   <button type="button" id="sim-backch" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 font-tech text-[10px] text-[#C4C4C7]">TEST "HMM"</button>
                   <button type="button" id="sim-gaze" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-crimson/20 border border-crimson/35 font-tech text-[10px] text-crimson-hot">TEST GAZE CV</button>
                 </div>
+                <div class="w-full">${(state.voice.talkApprovals || []).filter(id => (state.approvals.find(a => a.id === id) || {}).status === 'PENDING').slice(0, 1).map(approvalCardHtml).join('')}</div>
               </div>
 
               <!-- Right: Live Intelligence Feed -->
@@ -1559,6 +1712,7 @@
         document.getElementById('sim-gaze').addEventListener('click', () => { state.authTab = 'gaze'; openAuthModal(); });
         root.querySelectorAll('[data-jump]').forEach(b => b.addEventListener('click', () => { state.activeView = b.dataset.jump; renderNav(); renderWorkspace(); }));
         root.querySelectorAll('[data-open-dept]').forEach(b => b.addEventListener('click', () => { state.activeView = 'departments'; state.selectedDepartmentId = b.dataset.openDept; renderNav(); renderWorkspace(); }));
+        wireTalkApprovals(root);
       }
 
       // --- B. CONVERSATIONS ---
@@ -1575,7 +1729,8 @@
                 <div class="flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}">
                   <div class="max-w-[82%] rounded-xl px-4 py-3 text-sm ${m.role === 'user' ? 'bg-crimson/20 border border-crimson/45 text-white' : 'bg-white/[0.04] border border-white/10 text-[#ECECEC]'}">
                     <div class="font-tech text-[10px] text-crimson-hot mb-1">${m.role === 'user' ? (m.source === 'voice' ? 'OPERATOR · VOICE' : 'OPERATOR · TEXT') : 'A.R.T.H.U.R.'} · ${m.time}</div>
-                    <p>${escapeHtml(m.text)}</p>
+                    <p class="whitespace-pre-line">${escapeHtml(m.text)}</p>
+                    ${(m.approvals || []).map(approvalCardHtml).join('')}
                   </div>
                 </div>
               `).join('')}
@@ -1589,6 +1744,7 @@
         const s = document.getElementById('chat-scroll'); if (s) s.scrollTop = s.scrollHeight;
         document.getElementById('conv-form').addEventListener('submit', (e) => { e.preventDefault(); const i = document.getElementById('conv-input'); submitToArthur(i.value, 'text'); i.value = ''; });
         document.getElementById('btn-conv-speak').addEventListener('click', toggleVoiceSystem);
+        wireTalkApprovals(root);
       }
 
       // --- C. DEPARTMENTS ---
@@ -2116,17 +2272,21 @@
         window.addEventListener('keydown', (e) => {
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); document.getElementById('global-search').focus(); }
           if (e.key === 'Escape') { closeModal(); closeDialog(); closeAuthModal(); }
-          if (e.code === 'Space' && !e.repeat && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+          if (e.code === 'Space' && !e.repeat && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement.tagName)) {
             e.preventDefault();
             state.voice.pttActive = true;
+            if (state.voice.isSpeaking) triggerInterruption('Push-to-talk pressed');
             if (!state.voice.armed) toggleVoiceSystem();
-            setOrbState('LISTENING', 'PUSH-TO-TALK ACTIVE · SPEAK NOW');
+            else setOrbState('LISTENING', 'PUSH-TO-TALK · SPEAK NOW');
           }
         });
         window.addEventListener('keyup', (e) => {
           if (e.code === 'Space' && state.voice.pttActive) {
             state.voice.pttActive = false;
-            if (state.orbState === 'LISTENING') setOrbState('IDLE', 'PUSH-TO-TALK RELEASED · PROCESSING...');
+            state.voice.awakeUntil = Date.now() + 1500;   // let the last words arrive
+            if (endpointTimer) clearTimeout(endpointTimer);
+            endpointTimer = setTimeout(flushTurn, 700);
+            setOrbState('LISTENING', 'FINISHING...');
           }
         });
 
