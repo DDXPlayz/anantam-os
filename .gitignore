@@ -10,3 +10,6 @@ seed/
 
 # Third-party design references: kept locally, not ours to publish
 docs/design/references/
+
+# Graphify knowledge graph (built locally, not committed)
+graphify-out/
