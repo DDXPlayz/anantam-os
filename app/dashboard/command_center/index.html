@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#050506">
+<title>{{PA}} · {{ORG}} command center</title>
+<link rel="stylesheet" href="/api/v1/ui/app.css">
+</head>
+<body data-csrf="{{CSRF}}" data-pa="{{PA}}" data-name="{{NAME}}" data-org="{{ORG}}" data-person="{{PERSON}}"
+      data-wake="{{WAKE}}">
+<a class="skip" href="#view">Skip to content</a>
+<div class="shell">
+  <aside class="rail" id="rail" aria-label="Sections">
+    <div class="brand"><span class="dot" aria-hidden="true"><i></i></span>
+      <div><b>{{PA}}</b><small>{{ORG}} command center</small></div></div>
+    <nav id="nav"></nav>
+    <div class="rail-foot">
+      <a href="/dashboard" class="muted">Classic dashboard</a>
+      <span class="muted" id="live-dot" role="status">connecting…</span>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <button type="button" class="menu" id="menu" aria-label="Open sections" aria-expanded="false">☰</button>
+      <span class="pill hud" id="status-pill" role="status"><i></i><span>Loading</span></span>
+      <div id="banner" class="banner-slot"></div>
+      <div class="top-right">
+        <div class="clock" id="clock">--:--</div>
+        <div class="muted small-text"><span id="who">{{PERSON}}</span> · <span id="generated">…</span></div>
+      </div>
+    </header>
+    <main id="view" tabindex="-1" aria-live="off"></main>
+  </div>
+</div>
+<div class="dock" id="dock">
+  <form id="dock-form" class="dock-row" autocomplete="off">
+    <button type="button" class="orb-mini" id="dock-orb" aria-label="Go to the conversation"><i></i></button>
+    <input type="text" id="dock-input" maxlength="2000" placeholder="Talk to {{NAME}}: type, or use the microphone"
+           aria-label="Message to {{NAME}}">
+    <button type="submit" class="primary">Send</button>
+    <button type="button" id="talk-record" aria-pressed="false">Record</button>
+    <button type="button" id="talk-listen" aria-pressed="false">Hands-free</button>
+    <button type="button" id="talk-stop" hidden>Stop speaking</button>
+  </form>
+  <div class="dock-reply muted" id="dock-reply" aria-live="polite"></div>
+</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="/api/v1/ui/app.js"></script>
+</body>
+</html>

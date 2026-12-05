@@ -295,6 +295,9 @@ def create_app(state: AppState | None = None) -> FastAPI:
     # -- talking on the dashboard (app/dashboard/talk.py) -------------------
     talk = Talk()
 
+    from app.api.command_center import build_command_center_router
+    app.include_router(build_command_center_router(state, talk))       # the live command center, /api/v1/ui
+
     def talker(request: Request, kind: str, limit: int) -> str:
         person = signed_in(request)
         expected = csrf_token(state.auth, request.cookies.get(COOKIE))

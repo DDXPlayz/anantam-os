@@ -206,12 +206,29 @@ justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
 SCRIPT = """
 const clk=document.getElementById('clock');function tick(){if(clk)clk.textContent=new Date().toLocaleTimeString(
  'en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit'})}tick();setInterval(tick,1000);
-document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{
+function bind(root){
+root.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{
  const t=document.getElementById(b.dataset.copy).innerText;navigator.clipboard.writeText(t).then(()=>{
  b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)})}));
-document.querySelectorAll('form[data-cant]').forEach(f=>f.addEventListener('submit',e=>{
+root.querySelectorAll('form[data-cant]').forEach(f=>f.addEventListener('submit',e=>{
  const i=f.querySelector('input[name=note]');if(!i.value.trim()){e.preventDefault();i.focus();
- i.placeholder='Say in one line what is in the way'}}));
+ i.placeholder='Say in one line what is in the way'}}))}
+bind(document);
+// Live: when anything changes, fetch the page again and swap the lists in place (the conversation stays).
+(()=>{if(!window.EventSource)return;let t=null,held=false;
+ const typing=()=>{const a=document.activeElement;return a&&a.tagName==='INPUT'&&a.value&&!a.closest('#talk')};
+ async function refresh(){if(typing()){held=true;return}held=false;
+  try{const r=await fetch('/dashboard',{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;
+   const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+   const fresh=doc.querySelector('main'),old=document.querySelector('main'),talk=document.getElementById('talk');
+   const slot=fresh&&fresh.querySelector('#talk');if(!fresh||!old)return;
+   if(slot&&talk)slot.replaceWith(talk);
+   const y=window.scrollY;old.replaceWith(fresh);bind(fresh);window.scrollTo(0,y);
+   const h=doc.querySelector('header .pill'),p=document.querySelector('header .pill');
+   if(h&&p)p.replaceWith(h)}catch(e){}}
+ document.addEventListener('focusout',()=>setTimeout(()=>{if(held)refresh()},50));
+ const es=new EventSource('/api/v1/events');
+ es.addEventListener('changed',()=>{clearTimeout(t);t=setTimeout(refresh,400)})})();
 """
 
 
@@ -312,6 +329,7 @@ def render(s: Snapshot, org: str, pa_name: str, csrf: str = "") -> str:
 <style>{CSS}{TALK_CSS}</style></head><body>
 <header><div class="brand"><span class="dot"><i></i></span><h1>{escape(pa_name)}<small>{escape(org)} command
 center</small></h1></div>{status}
+<a class="btn" href="/api/v1/ui">Open the new command center</a>
 <div><div class="clock" id="clock">--:--</div>
 <div class="muted">{escape(pa_name)} · {escape(s.person)} · {escape(s.generated_at)}</div></div>
 </header><main>{banner}
