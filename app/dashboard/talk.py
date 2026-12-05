@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.channels.model import InboundMessage
 from app.pa.wake import split_wake
+from app.workflows.approvals import action_label
 
 TEXT_PER_MINUTE = 30
 VOICE_PER_MINUTE = 10
@@ -149,7 +150,7 @@ class Talk:
         review.current = r.id
         text = " ".join(str(r.draft).split())
         brief = text if len(text) <= 280 else text[:280].rsplit(" ", 1)[0] + "… The rest is beside us."
-        line = (f"{len(waiting)} waiting. {r.action.kind.replace('_', ' ').capitalize()} for {r.action.channel}: "
+        line = (f"{len(waiting)} waiting. {action_label(r.action)}: "
                 f"{brief}\nApproved, rework, or skip?")
         return self._answer(state, person, replies + [line], panel=self._review_panel(waiting))
 

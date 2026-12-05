@@ -283,11 +283,12 @@ def create_app(state: AppState | None = None) -> FastAPI:
         return person
 
     @app.get("/dashboard/login")
-    def dashboard_login(t: str = "") -> RedirectResponse:
+    def dashboard_login(t: str = "", next: str = "") -> RedirectResponse:
         session = state.auth.redeem(t)
         if session is None:
             raise HTTPException(status_code=401, detail="Link expired or already used.")
-        r = RedirectResponse("/dashboard", status_code=303)
+        # Only known pages, never a link from the request: the phone app asks to come back to itself.
+        r = RedirectResponse("/api/v1/mobile/" if next == "mobile" else "/dashboard", status_code=303)
         r.set_cookie(COOKIE, session, max_age=int(SESSION_TTL.total_seconds()), httponly=True,
                      secure=bool(state.base_url and state.base_url.startswith("https")), samesite="lax")
         return r
@@ -350,6 +351,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
     from app.api.live import build_live_router
     app.include_router(build_live_router(state, talk))                 # real data for the command center
     app.include_router(build_command_center_router(state, talk))       # the command center kit, /api/v1/ui
+    from app.api.mobile import build_mobile_router
+    app.include_router(build_mobile_router(state))                     # the phone app, /api/v1/mobile/ (ADR-0011)
 
     def talker(request: Request, kind: str, limit: int) -> str:
         person = signed_in(request)
