@@ -275,6 +275,8 @@ def attach_growth(org, env: dict[str, str]) -> None:
                 org.deliver()
 
         org.scheduler.add(Job("caption_timeout", time(0, 0), caption_timeouts, every=timedelta(hours=1)))
+    from app.wiring_post_requests import attach_post_requests
+    attach_post_requests(org, env, lambda: org_context(org))
     org.strategist.context_extra = lambda: org_context(org)
     org.strategist.backlog = lambda: [f"[{b.department}] {b.text}" for b in org.open_backlog()
                                       if b.department in ("strategy", "social", "outreach", "opportunities")]
