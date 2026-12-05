@@ -35,7 +35,7 @@ function check(ok, what) { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok
   await ctx.addInitScript(fakes);
   const p = await ctx.newPage();
   const errors = []; p.on('pageerror', e => errors.push(e.message));
-  const outside = []; p.on('request', r => { if (!r.url().startsWith(BASE)) outside.push(r.url()); });
+  const outside = []; p.on('request', r => { if (!r.url().startsWith(BASE) && !r.url().startsWith('blob:' + BASE)) outside.push(r.url()); });
   const state = () => p.evaluate(() => fetch('/api/v1/live/state').then(r => r.json()));
   const toast = () => p.textContent('#mob-toast');
 
@@ -100,6 +100,14 @@ function check(ok, what) { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok
   await p.click('[data-mtab="menu"]'); await p.click('[data-menu-go="team"]'); await p.waitForTimeout(400);
   const sw = await p.$('[data-swop]');
   if (sw) { await sw.click(); await p.waitForTimeout(200); check((await toast()).includes('sign in'), 'switch explains own sign-in'); }
+
+  // Voice model: shown honestly (not running in the demo) and saved on the server.
+  await p.click('[data-mtab="menu"]'); await p.click('[data-menu-go="settings"]'); await p.waitForTimeout(400);
+  check((await p.textContent('#mob-tts')).includes('not running'), 'local voices say when they are not running');
+  await p.selectOption('#mob-tts', 'kokoro-82m'); await p.waitForTimeout(1200);
+  const prefs = await p.evaluate(() => fetch('/api/v1/live/prefs').then(r => r.json()));
+  check(prefs.prefs.ttsEngine === 'kokoro-82m', 'voice choice saved for this person');
+  await p.selectOption('#mob-tts', 'chatterbox-turbo'); await p.waitForTimeout(800);
 
   check(errors.length === 0, 'no page errors ' + JSON.stringify(errors));
   check(outside.length === 0, 'nothing loaded from outside ' + JSON.stringify(outside));

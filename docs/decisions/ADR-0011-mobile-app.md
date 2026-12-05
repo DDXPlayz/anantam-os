@@ -24,14 +24,16 @@ switch). It ran on sample data with a fake reply, and loaded Tailwind, three.js,
 - **Talking.** Text goes to `/dashboard/talk` (the dispatcher, as on Telegram). Voice uses the command center's own
   wake-word, echo and barge-in code, unchanged (a test checks they stay identical). Where the browser cannot turn
   speech into text (some iPhones), tapping the core records and sends it to `/dashboard/talk/voice`, which
-  transcribes through the router. Replies are spoken with the phone's own voice; a new approval shows as a card in
-  the chat.
+  transcribes through the router. Replies are spoken by the voice chosen in Voice & Autonomy: Chatterbox or Kokoro
+  on the founder's PC through the router (`/api/v1/live/voice/speak`), or the phone's own voice, which is also the
+  fallback when the local one is not running (the page says so). The choice is saved per person
+  (`/api/v1/live/prefs`, shared with the command center). The design's Piper entry is left out: no Piper route
+  exists. A new approval shows as a card in the chat.
 - **Signing in.** The same `dashboard` link from the PA. `/dashboard/login?next=mobile` returns to the app (only that
   fixed page). Signed out, the app shows a page to paste the link, which an installed app on an iPhone needs.
-- **What stays a question for the founder** (built in the UI, not active): the Chatterbox, Kokoro and Piper voice
-  choices (they would run speech outside the router, the same open question as on the command center), "Gaze /
-  login" face sign-in and passkeys, and "switch operator", which the page refuses: who you are comes from your
-  sign-in, never from the page.
+- **Waiting on the accounts work**: "Gaze / login" (face sign-in and passkeys) and "Switch" on Team will use the
+  shared sign-in API from the accounts thread (`/login`, `/api/v1/auth`). Until then they say so, and "Switch"
+  never changes who you are: that comes from your sign-in, never from the page.
 
 ## Consequences
 

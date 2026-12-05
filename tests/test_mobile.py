@@ -49,10 +49,11 @@ class TestMobilePage(Base):
     def test_no_sample_data_and_wired_to_live_backend(self):
         page = self.c.get("/api/v1/mobile/").text
         for sample in ("Winter Robotics", "Ananya Sharma", "Rohan Verma", "NITI Aayog", "Ghaziabad",
-                       "Ready to wire directly", "22:36 IST", "'apr-1'", "'p-1'"):
+                       "Ready to wire directly", "22:36 IST", "awaiting your go-ahead", "Piper", "'apr-1'", "'p-1'"):
             self.assertNotIn(sample, page)
         for url in ("/api/v1/live/state", "/api/v1/live/events", "/dashboard/talk", "/dashboard/talk/voice",
-                    "/api/v1/live/approvals/", "/api/v1/live/away", "/api/v1/live/jobs/", "/api/v1/autonomy/lanes/"):
+                    "/api/v1/live/approvals/", "/api/v1/live/away", "/api/v1/live/jobs/", "/api/v1/autonomy/lanes/",
+                    "/api/v1/live/voice/engines", "/api/v1/live/voice/speak", "/api/v1/live/prefs"):
             self.assertIn(url, page)
 
     def test_design_kept(self):

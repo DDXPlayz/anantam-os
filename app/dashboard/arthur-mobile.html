@@ -266,7 +266,8 @@
         voice: {
           armed: false, wakePhrase: 'arthur', awakeUntil: 0, isSpeaking: false, speechTimer: null,
           echoText: '', echoUntil: 0, backchannelFilter: true, endpointSilenceMs: 1000,
-          recording: false, voiceName: '', speechRate: 1.0, speechPitch: 0.92
+          recording: false, voiceName: '', speechRate: 1.0, speechPitch: 0.92,
+          ttsEngine: 'chatterbox-turbo', expressiveness: 0.65, engines: {}
         }
       };
 
@@ -371,6 +372,25 @@
 
       function saveConversation() {
         try { sessionStorage.setItem('arthur_mobile_conv', JSON.stringify(state.messages.slice(-60))); } catch (_) {}
+      }
+
+      // Voice settings are kept per person on the server (the same ones the command center uses).
+      const ENGINE_LABELS = [['chatterbox-turbo', 'Chatterbox Turbo (Expressive MIT)'], ['kokoro-82m', 'Kokoro-82M (Fast CPU)'], ['browser-neural', 'Phone voice (always available)']];
+      async function loadVoiceSetup() {
+        try {
+          const [pr, en] = await Promise.all([fetch('/api/v1/live/prefs', { credentials: 'same-origin' }), fetch('/api/v1/live/voice/engines', { credentials: 'same-origin' })]);
+          if (pr.ok) { const j = await pr.json(); const v = j.prefs || {}; state.voice.ttsEngine = v.ttsEngine || state.voice.ttsEngine; state.voice.wakePhrase = v.wakePhrase || 'arthur'; state.voice.endpointSilenceMs = v.endpointSilenceMs || 1000; state.voice.expressiveness = v.expressiveness || 0.65; state.voice.voiceName = v.selectedBrowserVoice || state.voice.voiceName; }
+          if (en.ok) state.voice.engines = (await en.json()).engines || {};
+          if (state.tab === 'settings') renderView();
+        } catch (_) {}
+      }
+      let prefTimer = null;
+      function savePrefs() {
+        clearTimeout(prefTimer);
+        prefTimer = setTimeout(() => {
+          livePost('/api/v1/live/prefs', { ttsEngine: state.voice.ttsEngine, selectedBrowserVoice: state.voice.voiceName })
+            .then(() => showToast('Voice saved.')).catch(e => showToast(e.message));
+        }, 300);
       }
 
       function busyTyping() {
@@ -691,6 +711,7 @@
         state.voice.isSpeaking = false;
         state.voice.echoUntil = Date.now() + 1500;
         try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+        try { arthurAudio.pause(); } catch (_) {}
       }
       function finishSpeaking() {
         if (!state.voice.isSpeaking) return;
@@ -713,6 +734,54 @@
         state.voice.echoText = say; state.voice.echoUntil = Infinity;
         setOrb('SPEAKING', 'SPEAKING · TAP ORB TO INTERRUPT');
         state.voice.speechTimer = setTimeout(finishSpeaking, Math.max(3000, say.length * 85) + 2500);   // some phones never fire onend
+        const engine = state.voice.ttsEngine;
+        if (engine !== 'browser-neural' && state.voice.engines[engine]) {
+          speakLocal(say, engine).catch(() => { if (state.voice.isSpeaking) speakPhone(say); });
+          return;
+        }
+        speakPhone(say);
+      }
+      // Chatterbox or Kokoro on the founder's PC, through the router (POST /api/v1/live/voice/speak).
+      // One audio element, unlocked by the first tap, so phones let it play replies that arrive later.
+      const arthurAudio = new Audio();
+      let audioUrl = null;
+      async function speakLocal(say, engine) {
+        const r = await fetch('/api/v1/live/voice/speak', { method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF': LIVE.csrf },
+          body: JSON.stringify({ text: say, engine, exaggeration: state.voice.expressiveness }) });
+        if (state.voice.speechTimer) clearTimeout(state.voice.speechTimer);
+        state.voice.speechTimer = setTimeout(finishSpeaking, 45000);   // generation can take a few seconds
+        if (!r.ok) {
+          state.voice.engines = Object.assign({}, state.voice.engines, { [engine]: false });
+          showToast(`${engine === 'kokoro-82m' ? 'Kokoro' : 'Chatterbox'} is not running. Using the phone voice.`);
+          throw new Error('no voice server');
+        }
+        if (!state.voice.isSpeaking) return;           // interrupted while it was being made
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        audioUrl = URL.createObjectURL(await r.blob());
+        arthurAudio.src = audioUrl;
+        arthurAudio.onended = finishSpeaking; arthurAudio.onerror = finishSpeaking;
+        await arthurAudio.play();
+        if (state.voice.speechTimer) clearTimeout(state.voice.speechTimer);
+        const secs = isFinite(arthurAudio.duration) ? arthurAudio.duration : 40;
+        state.voice.speechTimer = setTimeout(finishSpeaking, secs * 1000 + 3000);
+      }
+      function unlockAudio() {
+        document.removeEventListener('pointerdown', unlockAudio, true);
+        try {   // a silent sound played inside a tap lets later replies play on iPhone and Android
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const buf = ctx.createBuffer(1, 1, 22050), wav = new Uint8Array(46);
+          const dv = new DataView(wav.buffer), str = (o, t) => [...t].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
+          str(0, 'RIFF'); dv.setUint32(4, 38, true); str(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+          dv.setUint32(24, 8000, true); dv.setUint32(28, 8000, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); str(36, 'data'); dv.setUint32(40, 2, true); dv.setUint16(44, 0x8080, true);
+          arthurAudio.src = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+          arthurAudio.play().catch(() => {});
+          const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start(0); ctx.close();
+          if (window.speechSynthesis) window.speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+        } catch (_) {}
+      }
+      document.addEventListener('pointerdown', unlockAudio, true);
+      function speakPhone(say) {
         try {
           if (window.speechSynthesis) {
             const utt = new SpeechSynthesisUtterance(say);
@@ -1327,11 +1396,9 @@
             <div class="hud-card rounded-2xl p-4 space-y-3">
               <div class="font-tech text-[10px] text-[#8E95A8]">VOICE MODEL</div>
               <select id="mob-tts" class="w-full rounded-xl bg-black/80 border border-white/15 px-3 py-2.5 text-xs font-tech text-white">
-                <option value="browser">Phone voice (on this device)</option>
-                <option value="chatterbox" disabled>Chatterbox Turbo (Expressive MIT) · awaiting your go-ahead</option>
-                <option value="kokoro" disabled>Kokoro-82M (Fast CPU) · awaiting your go-ahead</option>
-                <option value="piper" disabled>Piper TTS (Edge) · awaiting your go-ahead</option>
+                ${ENGINE_LABELS.map(([id, label]) => `<option value="${id}" ${state.voice.ttsEngine === id ? 'selected' : ''}>${label}${id !== 'browser-neural' && !state.voice.engines[id] ? ' · not running' : ''}</option>`).join('')}
               </select>
+              ${state.voice.ttsEngine !== 'browser-neural' && !state.voice.engines[state.voice.ttsEngine] ? '<div class="font-tech text-[10px] text-amber-300">Not running on your PC right now: Arthur uses the phone voice until it starts.</div>' : ''}
               ${availableVoices.length ? `<select id="mob-voice" class="w-full rounded-xl bg-black/80 border border-white/15 px-3 py-2.5 text-xs font-tech text-white">${availableVoices.filter(v => /^en/i.test(v.lang)).map(v => `<option value="${escapeHtml(v.name)}" ${v.name === state.voice.voiceName ? 'selected' : ''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('')}</select>` : ''}
             </div>
             <div class="hud-card rounded-2xl p-4 space-y-2.5">
@@ -1345,7 +1412,8 @@
             </div>
           </div>
         `;
-        const v = document.getElementById('mob-voice'); if (v) v.addEventListener('change', e => { state.voice.voiceName = e.target.value; });
+        document.getElementById('mob-tts').addEventListener('change', e => { state.voice.ttsEngine = e.target.value; savePrefs(); renderView(); });
+        const v = document.getElementById('mob-voice'); if (v) v.addEventListener('change', e => { state.voice.voiceName = e.target.value; savePrefs(); });
         // Pausing a lane takes it back at once; turning one on only follows the approval card Arthur offers (ADR-0005).
         root.querySelectorAll('[data-mpause]').forEach(b => b.addEventListener('click', () => {
           const l = state.autonomyLanes.find(x => x.id === b.dataset.mpause);
@@ -1400,7 +1468,7 @@
         }));
         document.getElementById('btn-menu-kill').addEventListener('click', () => { document.getElementById('menu-sheet-root').classList.add('hidden'); toggleKillSwitch(); });
         document.getElementById('btn-mob-restore').addEventListener('click', () => { if (state.killSwitch) toggleKillSwitch(); });
-        document.getElementById('btn-menu-gaze').addEventListener('click', () => { document.getElementById('menu-sheet-root').classList.add('hidden'); showToast('Face sign-in and passkeys wait for your go-ahead. You are signed in with your Arthur link.'); });
+        document.getElementById('btn-menu-gaze').addEventListener('click', () => { document.getElementById('menu-sheet-root').classList.add('hidden'); showToast('Face sign-in and passkeys arrive with the new sign-in. For now you are signed in with your Arthur link.'); });
         document.getElementById('btn-mob-auth').addEventListener('click', () => go('team'));
         document.getElementById('detail-sheet-backdrop').addEventListener('click', closeDetailSheet);
 
@@ -1410,7 +1478,7 @@
         };
         tick(); setInterval(tick, 1000);
         renderNav(); renderView();
-        refreshLive(); liveConnect();
+        loadVoiceSetup(); refreshLive(); liveConnect();
         setInterval(() => { if (liveHeld && !busyTyping() && !sheetOpen() && !orbBusy()) refreshLive(); }, 5000);
         if ('serviceWorker' in navigator) navigator.serviceWorker.register('/api/v1/mobile/sw.js', { scope: '/api/v1/mobile/' }).catch(() => {});
       }
