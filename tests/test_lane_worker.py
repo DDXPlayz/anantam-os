@@ -132,3 +132,33 @@ class TestLaneWorker(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLaneWorkerInServer(unittest.TestCase):
+    def test_server_does_queued_lane_jobs_by_itself(self):
+        import time
+
+        from fastapi.testclient import TestClient
+
+        from app.api.main import AppState, Secrets, create_app
+        env = dict(ENV, AOS_NO_ROUTER="1", AOS_DB_PATH=os.path.join(tempfile.mkdtemp(), "a.db"),
+                   CLAUDE_LANE_WORKER="free")
+        tg = FakeSender()
+        org = build_org(Settings(), env=env, senders={"telegram": tg})
+        org.lane_worker.router = FakeRouter("VERDICT: Clear mission.")
+        org.critic.request()
+        state = AppState(Secrets(), org.dispatcher, outbox=org.outbox, org=org)
+        old = os.environ.get("AOS_SCHEDULER")
+        os.environ["AOS_SCHEDULER"] = "0"
+        try:
+            with TestClient(create_app(state)):
+                for _ in range(100):
+                    if not org.lane.queued() and org.facts.current("org:anantam", "critique") is not None:
+                        break
+                    time.sleep(0.05)
+        finally:
+            os.environ.pop("AOS_SCHEDULER") if old is None else os.environ.__setitem__("AOS_SCHEDULER", old)
+        critique = org.facts.current("org:anantam", "critique")
+        self.assertIsNotNone(critique)
+        self.assertEqual(critique.writer, "ai:critic (free:groq-large)")
+        self.assertTrue(any("Clear mission" in t and "free model" in t for _, t, _ in tg.sent))
