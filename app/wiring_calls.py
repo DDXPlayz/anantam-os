@@ -141,7 +141,9 @@ def attach_calls(org) -> None:
         else:
             hits = waiting_for_call()
             if not hits:
-                return None                       # not about a lead: let the rest of the PA answer
+                # Never hand this to the open conversation: it would guess at leads that don't exist.
+                return ("No lead is waiting for call times right now. When one asks for a call, I'll tell you, "
+                        "and you can say when you're free.")
             if len(hits) > 1:
                 return ("Which one? " + ", ".join(ld.org for ld in hits[:6])
                         + f". Say: free for {hits[0].org}: {m.group('when').strip()}")

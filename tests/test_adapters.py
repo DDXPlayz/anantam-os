@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app.core.facts import Sensitivity
-from app.router.adapters import PROVIDERS, ProviderError, build_adapters, openai_compatible
+from app.router.adapters import PROVIDERS, REASONING_ROOM, ProviderError, build_adapters, openai_compatible
 from app.router.policy import CallResult, Priority, QueueTicket, Router, default_routes
 
 FAKE_ENV = {"GROQ_API_KEY": "test-groq", "GEMINI_API_KEY": "test-gemini",
@@ -45,7 +45,9 @@ class TestOpenAICompatible(unittest.TestCase):
         self.assertEqual(req.headers["authorization"], "Bearer test-groq")
         body = json.loads(req.content)
         self.assertEqual(body["model"], "openai/gpt-oss-120b")
-        self.assertEqual(body["max_tokens"], 50)
+        # A reasoning model: short thinking, with its own room on top of the 50 the answer may use.
+        self.assertEqual(body["max_tokens"], 50 + REASONING_ROOM)
+        self.assertEqual(body["reasoning_effort"], "low")
 
     def test_cloudflare_account_in_url(self):
         rec = Recorder()

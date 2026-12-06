@@ -112,7 +112,8 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
             return "The draft was stopped by the gate: " + "; ".join(res.decision.reasons)
         org.notify_card(res.request, res.notify)
         org.save_state()
-        return f"The {p['channel']} post about {p['topic'][:60]} is ready for approval."
+        topic = p["topic"] if len(p["topic"]) <= 60 else p["topic"][:60].rsplit(" ", 1)[0] + "…"
+        return f"The {p['channel']} post about {topic} is ready for approval."
 
     def write_now(rid: str) -> str:
         p = pending[rid]
