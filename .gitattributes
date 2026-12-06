@@ -3,3 +3,4 @@
 infra/* text eol=lf
 *.py text eol=lf
 *.ics binary
+*.bat text eol=crlf

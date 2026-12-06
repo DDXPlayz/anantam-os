@@ -340,6 +340,42 @@ def attach_engine(org, env: dict[str, str], context) -> None:
         except OSError:
             return None
 
+    def record_meeting(lead, when_text: str, person: str, start: datetime | None = None) -> str:
+        """A meeting the lead agreed to: stage, fact, a reminder 2 hours before, and a calendar invite."""
+        lead.stage = Stage.MEETING
+        if start is not None:
+            lead.meeting_at = start.isoformat()
+        lead.touches.append({"on": datetime.now(IST).date().isoformat(), "kind": "meeting",
+                             "note": when_text[:120]})
+        f = org.facts.add(Fact(subject=f"org:{lead.org}", kind="meeting", value=f"Meeting agreed: "
+                               f"{when_text[:120]}", source=f"lead:{lead.id}", writer=person,
+                               sensitivity=Sensitivity.INTERNAL))
+        org.events.publish(Event(type="lead.meeting", source="growth", payload={"lead": lead.id, "fact": f.id}))
+        org.save_state()
+        reminder = ""
+        remind = getattr(org, "personal_reminders", None)
+        if start is None and remind is not None and when_text:
+            from app.wiring_personal import parse_reminder
+            parsed = parse_reminder(f"remind me to prepare for the {lead.org} meeting {when_text}",
+                                    datetime.now(timezone.utc))
+            start = parsed[1] if parsed is not None else None
+        if remind is not None and start is not None:
+            import secrets
+            rid = secrets.token_hex(4)
+            at = start - timedelta(hours=2)
+            remind[rid] = {"id": rid, "person": person, "what": f"prepare for the {lead.org} meeting", "done": False,
+                           "at": max(at, datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}
+            reminder = " I'll remind you 2 hours before."
+            invite = meeting_invite(lead, start)
+            if invite:
+                org.message(person, f"Calendar invite for the {lead.org} meeting: tap the file to add it "
+                                    "to your calendar. You can attach it to your email to them too.",
+                            media=[invite])
+                reminder += " Calendar invite sent."
+        return f"Meeting with {lead.org} recorded ({when_text or 'time to confirm'}).{reminder}"
+
+    org.record_meeting = record_meeting
+
     def handler(person: str, msg, text: str) -> str | None:
         if text.startswith("norenew:"):
             if not org.access.can(person, "decisions.founder"):
@@ -392,35 +428,7 @@ def attach_engine(org, env: dict[str, str], context) -> None:
             hits = [ld for ld in org.outreach.leads.values() if key and key in ld.org.lower()]
             if len(hits) != 1:
                 return "Which organisation? Format: meeting: Org | Thu 4pm"
-            lead = hits[0]
-            lead.stage = Stage.MEETING
-            lead.touches.append({"on": datetime.now(IST).date().isoformat(), "kind": "meeting",
-                                 "note": when_text.strip()[:120]})
-            f = org.facts.add(Fact(subject=f"org:{lead.org}", kind="meeting", value=f"Meeting agreed: "
-                                   f"{when_text.strip()[:120]}", source=f"lead:{lead.id}", writer=person,
-                                   sensitivity=Sensitivity.INTERNAL))
-            org.events.publish(Event(type="lead.meeting", source="growth", payload={"lead": lead.id, "fact": f.id}))
-            org.save_state()
-            reminder = ""
-            remind = getattr(org, "personal_reminders", None)
-            if remind is not None and when_text.strip():
-                from app.wiring_personal import parse_reminder
-                parsed = parse_reminder(f"remind me to prepare for the {lead.org} meeting {when_text.strip()}",
-                                        datetime.now(timezone.utc))
-                if parsed is not None:
-                    import secrets
-                    rid = secrets.token_hex(4)
-                    at = parsed[1] - timedelta(hours=2)
-                    remind[rid] = {"id": rid, "person": person, "what": parsed[0], "done": False,
-                                   "at": max(at, datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}
-                    reminder = " I'll remind you 2 hours before."
-                    invite = meeting_invite(lead, parsed[1])
-                    if invite:
-                        org.message(person, f"Calendar invite for the {lead.org} meeting: tap the file to add it "
-                                            "to your calendar. You can attach it to your email to them too.",
-                                    media=[invite])
-                        reminder += " Calendar invite sent."
-            return f"Meeting with {lead.org} recorded ({when_text.strip() or 'time to confirm'}).{reminder}"
+            return record_meeting(hits[0], when_text.strip(), person)
         return None
 
     org.dispatcher.handlers.append(handler)

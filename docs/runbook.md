@@ -12,9 +12,14 @@ buttons, open the dashboard. Sample data only; nothing is sent anywhere.
 ## Stage 1: PA on your PC (10 minutes, needs only the bot token)
 
 1. Copy `.env.example` to `.env`. Fill `TELEGRAM_BOT_TOKEN`; keep `TELEGRAM_MODE=polling`.
-2. `.venv\Scripts\python -m app.run`
-3. Message the bot. It replies with your id. Put it in `TEAM_IDS` and `TEAM_ROLES` (e.g.
-   `TEAM_IDS=telegram:123456=dhruva`, `TEAM_ROLES=dhruva=founder`), restart, and send `help`.
+2. `.venv\Scripts\python -m tools.channel_setup telegram`: type your short name, then message the bot
+   within 3 minutes. It writes `TEAM_IDS`, `TEAM_ROLES` and `TELEGRAM_MODE` into `.env` and sends nothing.
+   (By hand instead: run the app, message the bot, and copy the id it replies with into
+   `TEAM_IDS=telegram:123456=dhruva`, `TEAM_ROLES=dhruva=founder`.)
+3. `.venv\Scripts\python -m app.run`, then send `help` to the bot.
+
+`python -m tools.channel_setup check` says at any time which channels are ready (read-only calls, no tokens
+printed).
 
 To use A.R.T.H.U.R. in a team group, add the bot to the group. In BotFather, turn Group Privacy off
 (/setprivacy → Disable), or reply to the bot instead. It answers only messages that start with "Arthur", and
@@ -48,6 +53,23 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
 5. With the domain: set `TELEGRAM_MODE=webhook` and `TELEGRAM_WEBHOOK_SECRET`, restart, then
    `sudo -u aos /opt/anantam/.venv/bin/python -m tools.set_webhook`.
 6. Stop the PC copy so only one PA answers.
+7. Optional, so the Claude lane runs without your PC: install Claude Code on the server for a normal (non-root)
+   user, run `claude login` there yourself, add the `anantam-lane` connector with `AOS_URL=http://127.0.0.1:8000`,
+   and add the two cron lines at the top of `tools/run_lane.sh`. Allowed under your plan
+   (docs/research/2026-12-05-claude-lane-on-server.md); it shares your plan's limits, so each run is capped.
+
+Moving your PC's data: stop the PC copy, then `scp data\aos.db <server>:~/` and on the server
+`sudo systemctl stop aos && sudo install -o aos -g aos -m 600 ~/aos.db /var/lib/anantam/aos.db && sudo systemctl start aos`.
+
+Updating the server later: `cd ~/anantam-os && git pull && sudo bash infra/deploy.sh`. It runs the tests first
+(nothing changes if they fail), backs up the database, keeps the running code, restarts, and puts the old code
+back by itself if `/health` does not answer within a minute. `sudo bash infra/deploy.sh --rollback` goes back
+by hand. Rehearsed on Ubuntu 24.04 (5 Dec): a good update, an update that crashes at start (rolled back), failing
+tests (stopped before any change), and a manual rollback.
+
+Rehearsed on 5 Dec 2026 in a fresh Ubuntu 24.04 machine without a domain: the script installs everything, the
+service user starts the app, `/health` answers, the nightly backup works, and a hard kill followed by a restart
+keeps the database. Not rehearsed: Caddy and certificates (needs the domain), systemd itself, and an ARM machine.
 
 ## Stage 5: outreach domain and mailboxes (about 45 minutes)
 
@@ -84,6 +106,8 @@ In WhatsApp Manager create a utility template, e.g. `anantam_updates`: "You have
 Reply to see them." Put its name in `WHATSAPP_NUDGE_TEMPLATE`. WhatsApp only allows free-form messages within
 24 hours of your last message; outside that, the PA sends this template once a day and delivers everything
 queued when you reply. Telegram has no such limit, so the PA prefers it when both are set up.
+Run `python -m tools.channel_setup check` afterwards: it confirms the token and phone number id with Meta
+and names anything still missing.
 
 ## Stage 8 (optional): local AI for children's data
 

@@ -98,6 +98,9 @@ def model_id(route: Route, env: dict[str, str]) -> str:
     return override or DEFAULT_MODEL_IDS.get(route.name, route.model)
 
 
+REASONING_ROOM = 1024
+
+
 def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
                       env: dict[str, str] | None = None, timeout: float = 60.0
                       ) -> Callable[[Route, Any], str]:
@@ -125,6 +128,12 @@ def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
         body = {"model": model_id(route, env), "messages": payload["messages"]}
         if "max_tokens" in payload:
             body["max_tokens"] = payload["max_tokens"]
+        if provider.name == "groq" and "gpt-oss" in body["model"]:
+            # A reasoning model: its thinking counts against max_tokens and cut answers off mid-sentence in the
+            # 5 Dec trial. Keep the thinking short and give it its own room on top of the answer's.
+            body["reasoning_effort"] = "low"
+            if "max_tokens" in body:
+                body["max_tokens"] += REASONING_ROOM
         try:
             r = http.post(f"{base}/chat/completions", json=body,
                           headers={"Authorization": f"Bearer {key}"})

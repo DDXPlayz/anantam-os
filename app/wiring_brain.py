@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.core.facts import Status
 from app.departments.notes import BacklogItem
+from app.departments.outreach import REPLY_LABEL, funnel_words
 from app.pa import brain, persona
 from app.pa.speech_acts import Act
 
@@ -36,8 +37,16 @@ def org_status(org, person: str) -> str:
         lines.append(f"Open jobs for this person: {len(jobs)}" + (": " + "; ".join(h.title for h in jobs[:3])
                                                                   if jobs else ""))
     if org.outreach is not None:
-        c = {k: v for k, v in org.outreach.pipeline_counts().items() if v}
-        lines.append("Leads: " + (", ".join(f"{k} {v}" for k, v in c.items()) or "none yet"))
+        depts = sorted({org.outreach.department_of(ld) or "other" for ld in org.outreach.leads.values()})
+        if not depts:
+            lines.append("Leads: none yet")
+        for d in depts:
+            lines.append(f"{d.capitalize()}: {funnel_words(org.outreach.funnel(d))}")
+        hot = org.outreach.promising_leads()[:5]
+        if hot:
+            lines.append("Promising leads: " + "; ".join(
+                f"{ld.org} ({org.outreach.department_of(ld) or 'other'}, {REPLY_LABEL.get(ld.reply_kind, 'replied')})"
+                f": {ld.why_fit[:90]}" for ld in hot))
         camps = [f"{x.name} ({x.status.value})" for x in org.outreach.campaigns.values()]
         if camps:
             lines.append("Campaigns: " + ", ".join(camps))

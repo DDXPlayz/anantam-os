@@ -29,6 +29,17 @@ EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$", re.I)
 OPT_OUT = re.compile(r"\b(no thanks|not interested|unsubscribe|remove me|stop (emailing|writing)|do not contact|"
                      r"don'?t contact|nahi chahiye|mat bhejo)\b", re.I)
 NOT_NOW = re.compile(r"\b(not (right )?now|maybe later|next (year|quarter)|budget (is )?(closed|exhausted))\b", re.I)
+DECLINE = re.compile(r"\b(not (a )?(good )?fit|unable to (support|help|consider)|(can'?t|cannot|won'?t be able to) "
+                     r"(support|help|consider|take this)|have to (decline|pass)|we('ll| will) pass|no budget|"
+                     r"not (in a position|able) to|not something we)\b", re.I)
+WANTS_CALL = re.compile(r"\b(call|meet|meeting|zoom|google meet|teams link|catch up|hop on|speak|schedule|slot|"
+                        r"connect (this|next) week)\b", re.I)
+REPLY_KINDS = ("declined", "not_now", "question", "wants_call", "interested")
+REPLY_LABEL = {"declined": "declined", "not_now": "said not now", "question": "has a question",
+               "wants_call": "wants a call", "interested": "interested"}
+SORT_PROMPT = ("Sort this reply to an outreach email from a student-led STEM nonprofit. Reply with one word: "
+               "declined (a no), not_now (maybe later), question (asks something before deciding), wants_call "
+               "(asks for or agrees to a call or meeting), interested (positive, no call yet).")
 PLACEHOLDERS = {"first_name", "org", "why_line"}
 FOLLOW_UP_GAPS = (4, 7)          # days after first email, then after follow-up 1
 GIVE_UP_AFTER = 10               # days after follow-up 2
@@ -74,6 +85,10 @@ class Lead:
     follow_ups: int = 0
     next_on: date | None = None
     owner: str | None = None
+    reply_kind: str = ""              # how their latest reply was sorted: one of REPLY_KINDS
+    promising: bool = False           # they want a call or are clearly interested
+    proposed_slots: list[str] = field(default_factory=list)   # call times we offered (ISO), awaiting their pick
+    meeting_at: str | None = None     # the call they agreed to (ISO)
     id: str = field(default_factory=lambda: secrets.token_hex(4))
 
     @property
@@ -118,7 +133,17 @@ FOLLOWUP1:
 FOLLOWUP2:
 <text>"""
 
-SECTION = re.compile(r"^(SUBJECT|BODY|FOLLOWUP1|FOLLOWUP2):\s*(.*)$", re.M)
+SECTION = re.compile(r"^(SUBJECT|BODY|FOLLOWUP1|FOLLOWUP2):[ \t]*(.*)$", re.M)
+
+
+LEADING_SUBJECT = re.compile(r"^\s*(?:\*\*)?subject:(?:\*\*)?[^\n]*\n+", re.I)
+LEADING_GREETING = re.compile(r"^(?:dear|hi|hello|hey|greetings)\b[^,.!\n]{0,60}[,!]\s*", re.I)
+
+
+def clean_email_body(text: str) -> str:
+    """A model's email draft without the 'Subject: ...' line it sometimes puts first (the subject is set
+    separately)."""
+    return LEADING_SUBJECT.sub("", text.strip(), count=1).strip()
 
 
 def parse_campaign(text: str) -> dict[str, str] | None:
@@ -126,7 +151,7 @@ def parse_campaign(text: str) -> dict[str, str] | None:
     matches = list(SECTION.finditer(text))
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-        parts[m.group(1)] = (m.group(2) + "\n" + text[m.end():end]).strip()
+        parts[m.group(1)] = (m.group(2) + text[m.end():end]).strip()   # text after m.end() starts with its newline
     if not all(parts.get(k) for k in ("SUBJECT", "BODY", "FOLLOWUP1", "FOLLOWUP2")):
         return None
     for v in parts.values():
@@ -161,6 +186,8 @@ class Outreach:
         self.review_batches = False            # D4: the founder reviews each day's emails as one batch
         self.cleared: set[str] = set()          # review keys the founder approved in a batch
         self.department_of: Callable[[Lead], str | None] = lambda lead: AUDIENCE_DEPARTMENT.get(lead.kind)
+        # Called for each reply from a lead before it is sorted; one that returns True has dealt with it.
+        self.reply_hooks: list[Callable[[Lead, InboundEmail], bool]] = []
         lane.on_result("outreach.campaign", self.on_campaign_written)
 
     # -- leads ----------------------------------------------------------------
@@ -218,7 +245,7 @@ class Outreach:
         c.follow_up_1, c.follow_up_2 = parts["FOLLOWUP1"], parts["FOLLOWUP2"]
         c.status = CampaignStatus.PENDING
         out = self.desk.submit(OutboundAction("email", "email", tier=2, campaign_id=c.id), c.card(),
-                               "ai:outreach (Claude lane)")
+                               f"ai:outreach ({job.written_by})")
         if out.request is not None:
             c.request_id = out.request.id
             self.notify_card(out.request, out.notify)
@@ -247,6 +274,10 @@ class Outreach:
             priority=Priority.BATCH)
         if isinstance(res, CallResult) and isinstance(res.output, str):
             text = res.output.strip().strip('"')
+            # The template already greets them ("Hi Priya,"): drop a second greeting the model added.
+            rest = LEADING_GREETING.sub("", text, count=1)
+            if rest != text and rest:
+                text = rest[0].upper() + rest[1:]
             nums_ok = set(re.findall(r"\d+", text)) <= set(re.findall(r"\d+", lead.why_fit))
             if 10 < len(text) < 300 and nums_ok and "{" not in text:
                 return text
@@ -268,6 +299,24 @@ class Outreach:
             return False
         self.gate.record_sent(action, today)
         lead.touches.append({"on": today.isoformat(), "kind": kind, "note": subject, "message_id": mid,
+                             "mailbox": getattr(self.smtp, "last_used", None)})
+        return True
+
+    def send_reply(self, lead: Lead, subject: str, body: str, today: date, approver: str, kind: str = "reply_sent",
+                   in_reply_to: str | None = None) -> bool:
+        """One email a person approved (not part of a campaign): the gate checks that person's approval."""
+        action = OutboundAction("email", "email", tier=2, recipient=lead.email, approver=approver)
+        if not self.gate.check(action, today).allowed:
+            return False
+        first = next((t for t in lead.touches if t["kind"] == "email"), None)
+        try:
+            mid = self.smtp.send(OutboundEmail(lead.email, subject, body, in_reply_to=in_reply_to),
+                                 prefer=first.get("mailbox") if first else None, department=self.department_of(lead))
+        except EmailError as exc:
+            self.errors.append(str(exc))
+            return False
+        self.gate.record_sent(action, today)
+        lead.touches.append({"on": today.isoformat(), "kind": kind, "note": body[:500], "message_id": mid,
                              "mailbox": getattr(self.smtp, "last_used", None)})
         return True
 
@@ -358,13 +407,25 @@ class Outreach:
             counts["lead_replies"] += 1
             lead.touches.append({"on": now.date().isoformat(), "kind": "reply", "note": m.body[:500],
                                  "message_id": m.message_id})
+            if any(hook(lead, m) for hook in self.reply_hooks):     # e.g. they picked one of the call times
+                counts["handled"] = counts.get("handled", 0) + 1
+                continue
             if OPT_OUT.search(m.body) or OPT_OUT.search(m.subject):
-                lead.stage = Stage.OPTED_OUT
+                lead.stage, lead.reply_kind, lead.promising = Stage.OPTED_OUT, "declined", False
+                lead.touches[-1]["sorted"] = "declined"
                 self.gate.do_not_contact.add(lead.email)
                 counts["opted_out"] += 1
                 continue
+            kind = self.sort_reply(m)
+            lead.reply_kind, lead.touches[-1]["sorted"] = kind, kind
+            counts[kind] = counts.get(kind, 0) + 1
+            if kind == "declined":                          # a polite no: close it, no job for anyone
+                lead.stage, lead.next_on, lead.promising = Stage.LOST, None, False
+                self.events.publish(Event(type="lead.declined", source="outreach", payload={"lead": lead.id}))
+                continue
             lead.stage = Stage.REPLIED
-            self._hand_over(lead, m)
+            lead.promising = kind in ("wants_call", "interested")
+            self._hand_over(lead, m, kind)
         rest = []
         for m in other:
             if self.is_inquiry(m):
@@ -372,7 +433,7 @@ class Outreach:
                 lead, _ = self.add_lead(domain, m.sender, "inbound", f"They wrote to us first: {m.subject[:120]}",
                                         source="inbox", contact_name=m.sender_name)
                 if lead is not None:
-                    lead.stage = Stage.REPLIED
+                    lead.stage, lead.reply_kind, lead.promising = Stage.REPLIED, "interested", True
                     lead.touches.append({"on": now.date().isoformat(), "kind": "reply", "note": m.body[:500],
                                          "message_id": m.message_id})
                     self._hand_over(lead, m)
@@ -397,6 +458,28 @@ class Outreach:
         return isinstance(res, CallResult) and isinstance(res.output, str) and \
             res.output.strip().lower().startswith("inquiry")
 
+    def sort_reply(self, m: InboundEmail) -> str:
+        """declined, not_now, question, wants_call or interested. A free model sorts it; plain rules if none."""
+        if self.router is not None:
+            res = self.router.call("classify", Sensitivity.CONFIDENTIAL, {"messages": [
+                {"role": "system", "content": SORT_PROMPT},
+                {"role": "user", "content": f"Subject: {m.subject}\n\n{m.body[:1500]}"}], "max_tokens": 5},
+                priority=Priority.BATCH)
+            if isinstance(res, CallResult) and isinstance(res.output, str):
+                word = res.output.strip().lower().strip(".!\"' ").replace("-", "_").replace(" ", "_")
+                if word in REPLY_KINDS:
+                    return word
+        body = f"{m.subject}\n{m.body}"
+        if NOT_NOW.search(body):
+            return "not_now"
+        if DECLINE.search(body):
+            return "declined"
+        if WANTS_CALL.search(m.body):
+            return "wants_call"
+        if "?" in m.body:
+            return "question"
+        return "interested"
+
     def draft_reply(self, lead: Lead, m: InboundEmail) -> str:
         fallback = (f"Hi {lead.contact_name.split()[0] if lead.contact_name else 'there'},\n\nThank you for "
                     "getting back to us. [Answer their question here.]\n\nWarm regards,\nTeam Anantam")
@@ -410,16 +493,18 @@ class Outreach:
             {"role": "user", "content": f"Our email:\n{lead.touches[0].get('note', '') if lead.touches else ''}\n\n"
                                         f"Their reply:\n{m.body[:1500]}"}], "max_tokens": 300},
             priority=Priority.INTERACTIVE)
-        if isinstance(res, CallResult) and isinstance(res.output, str) and res.output.strip():
-            return res.output.strip()
+        if isinstance(res, CallResult) and isinstance(res.output, str) and clean_email_body(res.output):
+            return clean_email_body(res.output)
         return fallback
 
-    def _hand_over(self, lead: Lead, m: InboundEmail) -> None:
-        not_now = bool(NOT_NOW.search(m.body))
+    def _hand_over(self, lead: Lead, m: InboundEmail, kind: str = "interested") -> None:
+        why = {"not_now": "They said not now; a kind reply keeps the door open.",
+               "question": "They asked a question before deciding: answer it and keep it moving.",
+               "wants_call": "They want a call. Tell me when you're free and I'll draft the reply with a time.",
+               }.get(kind, "They replied to our outreach. This is a warm lead: you take it from here.")
         h = Handoff(
             title=f"Reply to {lead.contact_name or lead.email} at {lead.org}",
-            why=("They said not now; a kind reply keeps the door open." if not_now
-                 else "They replied to our outreach. This is a warm lead: you take it from here."),
+            why=why,
             steps=["Open the outreach Gmail and find their email (search for the organisation name).",
                    "Read their message (copied below).",
                    "Copy the draft reply, fill in anything in [brackets], and send it from Gmail.",
@@ -438,8 +523,46 @@ class Outreach:
                 lead.stage, lead.owner = Stage.WITH_HUMAN, e.payload.get("by")
 
     # -- reporting ----------------------------------------------------------------------
+    def funnel(self, department: str | None = None) -> dict[str, int]:
+        """The founder's numbers: sent, replied, declined, in conversation, promising, ready for a call."""
+        leads = [ld for ld in self.leads.values()
+                 if department is None or (self.department_of(ld) or "other") == department]
+        live = (Stage.REPLIED, Stage.WITH_HUMAN, Stage.MEETING)
+        return {"leads": len(leads),
+                "sent": sum(1 for ld in leads if any(t["kind"] == "email" for t in ld.touches)),
+                "replied": sum(1 for ld in leads if ld.reply_kind),
+                "declined": sum(1 for ld in leads if ld.reply_kind == "declined"),
+                "in_conversation": sum(1 for ld in leads if ld.reply_kind and ld.stage in live),
+                "promising": sum(1 for ld in leads if ld.promising and ld.stage in live),
+                "ready_for_call": sum(1 for ld in leads if ld.reply_kind == "wants_call" and ld.stage in
+                                      (Stage.REPLIED, Stage.WITH_HUMAN)),
+                "meetings": sum(1 for ld in leads if ld.stage is Stage.MEETING),
+                "won": sum(1 for ld in leads if ld.stage is Stage.WON)}
+
+    def promising_leads(self, department: str | None = None) -> list[Lead]:
+        live = (Stage.REPLIED, Stage.WITH_HUMAN, Stage.MEETING)
+        leads = [ld for ld in self.leads.values() if ld.promising and ld.stage in live
+                 and (department is None or (self.department_of(ld) or "other") == department)]
+        return sorted(leads, key=lambda ld: (ld.reply_kind != "wants_call", ld.org.lower()))
+
     def pipeline_counts(self) -> dict[str, int]:
         counts = {s.value: 0 for s in Stage}
         for lead in self.leads.values():
             counts[lead.stage.value] += 1
         return counts
+
+
+def funnel_words(f: dict[str, int]) -> str:
+    """'3,000 sent, 200 replied, 170 declined, 30 in conversation, 5 promising (2 ready for a call), 1 meeting'."""
+    if not f.get("leads"):
+        return "no leads yet"
+    if not f.get("sent"):
+        return f"{f['leads']:,} leads found, none emailed yet"
+    out = (f"{f['sent']:,} sent, {f['replied']:,} replied, {f['declined']:,} declined, "
+           f"{f['in_conversation']:,} in conversation, {f['promising']:,} promising "
+           f"({f['ready_for_call']:,} ready for a call)")
+    if f.get("meetings"):
+        out += f", {f['meetings']} meeting{'s' if f['meetings'] != 1 else ''}"
+    if f.get("won"):
+        out += f", {f['won']} won"
+    return out
