@@ -23,7 +23,8 @@ mandate and as a reader of configured listing pages.
    `CLAUDE_LANE_MAX_CALLS`. Paid credentials in the environment switch Claude off; nothing falls back to paid.
 3. A free model, through the router like every AI call, does a job only when Claude is missing, failing or at its
    limit, and only for jobs that need no web research. Lead research, trending sounds and opportunity research
-   always wait for Claude, because a model that can't browse would invent emails, sounds and deadlines.
+   always wait for Claude, because a model that can't browse would invent emails, sounds and deadlines. Outreach
+   pitches (campaign emails to real people) also wait for Claude.
 4. Whoever did the job is recorded (`LaneJob.done_by`), shows in `drafted_by`, and the founder's message says
    when a free model wrote it.
 5. `developer.build` never runs in the server: building code is for a development session.

@@ -39,12 +39,13 @@ class LaneJob:
     claimed_at: datetime | None = None
     result: str | None = None
     id: str = field(default_factory=lambda: secrets.token_hex(6))
+    written_by: str = "Claude lane"   # who really wrote the result; anything else is shown on the draft
     done_by: str = ""             # "claude", "free:<route>" (lane worker fallback), or "" (MCP bridge / unknown)
 
 
 def lane_author(job: LaneJob) -> str:
     """Who did a lane job, for drafted_by and fact writers."""
-    return job.done_by.split(" ")[0] if job.done_by.startswith("free:") else "Claude lane"
+    return job.done_by.split(" ")[0] if job.done_by.startswith("free:") else job.written_by
 
 
 def credit(job: LaneJob) -> str:
@@ -94,13 +95,13 @@ class ClaudeLane:
         if job is not None and job.status is JobStatus.CLAIMED:
             job.status, job.claimed_at = JobStatus.QUEUED, None
 
-    def complete(self, job_id: str, result: str) -> LaneJob:
+    def complete(self, job_id: str, result: str, written_by: str = "Claude lane") -> LaneJob:
         job = self.jobs.get(job_id)
         if job is None:
             raise LaneError("unknown job")
         if job.status is JobStatus.DONE:
             raise LaneError("job already completed")
-        job.status, job.result = JobStatus.DONE, result.strip()
+        job.status, job.result, job.written_by = JobStatus.DONE, result.strip(), written_by
         handler = self.handlers.get(job.kind)
         if handler is not None:
             handler(job)

@@ -45,7 +45,7 @@ def lane_job_from(d: dict) -> LaneJob:
     return LaneJob(kind=d["kind"], instructions=d["instructions"], context=d["context"],
                    sensitivity=Sensitivity(d["sensitivity"]), created_at=d["created_at"],
                    status=JobStatus(d["status"]), claimed_at=d.get("claimed_at"), result=d.get("result"),
-                   id=d["id"], done_by=d.get("done_by", ""))
+                   id=d["id"], done_by=d.get("done_by", ""), written_by=d.get("written_by", "Claude lane"))
 
 
 def approval_from(d: dict) -> ApprovalRequest:

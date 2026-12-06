@@ -43,6 +43,20 @@ TRIAL_ENV = {
 NEVER = ("TELEGRAM_BOT_TOKEN", "WHATSAPP_TOKEN", "IG_ACCESS_TOKEN", "FB_PAGE_TOKEN", "YOUTUBE_REFRESH_TOKEN",
          "BUFFER_API_KEY", "OUTREACH_MAILBOXES", "FOUNDER_EMAIL", "PUBLIC_BASE_URL", "LANE_TOKEN")
 
+# Only when the Claude lane did not write the campaign: a plain stand-in so sending, reply sorting and call
+# scheduling still get exercised. Marked in the report; a real campaign is always written by the Claude lane.
+STAND_IN_CAMPAIGN = """SUBJECT: Hands-on STEM sessions with {org}
+BODY:
+Hi {first_name},
+
+{why_line} We're Anantam, a student-led team running hands-on STEM sessions in NGO schools in Delhi.
+Would {org} be open to a 15-minute call?
+
+Team Anantam
+FOLLOWUP1:
+Hi {first_name}, bringing this back to the top of your inbox. Team Anantam
+FOLLOWUP2:
+Hi {first_name}, last note from us. Happy to share more any time. Team Anantam"""
 
 
 def trial_environment(base: dict[str, str], db_path: str) -> dict[str, str]:
@@ -201,6 +215,19 @@ class Trial:
             done += ok
         return done
 
+    def fallbacks(self, now: datetime) -> list[str]:
+        """What happens when the Claude lane doesn't run in time: posts and captions go to free models after their
+        timeouts; campaigns are never written by a free model, so the trial uses a marked stand-in for them."""
+        later = now + timedelta(hours=19)
+        out = [self.job(name, later) for name in ("post_request_timeout", "caption_timeout")]
+        for job in [j for j in self.org.lane.queued() if j.kind == "outreach.campaign"]:
+            self.org.lane.complete(job.id, STAND_IN_CAMPAIGN, written_by="trial stand-in, not the Claude lane")
+            self.lane_done.append({"kind": job.kind, "seconds": 0,
+                                   "result": "(trial stand-in: the Claude lane did not write this campaign)"})
+            self.org.deliver()
+            out.append("campaign: trial stand-in text")
+        return out
+
     def approve_all(self, who: str = FOUNDER) -> list[str]:
         """The founder taps Approve on everything waiting (founder-only items need a second 'confirm')."""
         lines = []
@@ -265,6 +292,7 @@ class Trial:
           lambda: f"{self.run_lane()} jobs done")
         s("Founder approves everything waiting", self.approve_all)
         s("Claude lane, second pass", lambda: f"{self.run_lane()} jobs done")
+        s("Lane jobs left over: the free-model fallbacks (as after the timeouts)", lambda: self.fallbacks(now))
         s("Founder approves the rest", self.approve_all)
         s("Outreach sends (to the in-memory mailbox)", lambda: [
             self.job("email_batch", now), *self.approve_all(), self.job("outreach_send", now),

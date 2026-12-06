@@ -102,7 +102,7 @@ class TestClaudeWrites(Base):
 
     def test_claude_lane_writes_then_card(self):
         r = self.say(100, "make a post about our robotics club building line-following robots")
-        self.assertIn("Claude is writing", r)
+        self.assertIn("queued for Claude", r)
         self.assertEqual(self.post_cards(), [])
         job = self.org.lane.claim_next()
         self.assertEqual(job.kind, "social.post")

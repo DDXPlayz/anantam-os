@@ -133,7 +133,17 @@ FOLLOWUP1:
 FOLLOWUP2:
 <text>"""
 
-SECTION = re.compile(r"^(SUBJECT|BODY|FOLLOWUP1|FOLLOWUP2):\s*(.*)$", re.M)
+SECTION = re.compile(r"^(SUBJECT|BODY|FOLLOWUP1|FOLLOWUP2):[ \t]*(.*)$", re.M)
+
+
+LEADING_SUBJECT = re.compile(r"^\s*(?:\*\*)?subject:(?:\*\*)?[^\n]*\n+", re.I)
+LEADING_GREETING = re.compile(r"^(?:dear|hi|hello|hey|greetings)\b[^,.!\n]{0,60}[,!]\s*", re.I)
+
+
+def clean_email_body(text: str) -> str:
+    """A model's email draft without the 'Subject: ...' line it sometimes puts first (the subject is set
+    separately)."""
+    return LEADING_SUBJECT.sub("", text.strip(), count=1).strip()
 
 
 def parse_campaign(text: str) -> dict[str, str] | None:
@@ -141,7 +151,7 @@ def parse_campaign(text: str) -> dict[str, str] | None:
     matches = list(SECTION.finditer(text))
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-        parts[m.group(1)] = (m.group(2) + "\n" + text[m.end():end]).strip()
+        parts[m.group(1)] = (m.group(2) + text[m.end():end]).strip()   # text after m.end() starts with its newline
     if not all(parts.get(k) for k in ("SUBJECT", "BODY", "FOLLOWUP1", "FOLLOWUP2")):
         return None
     for v in parts.values():
@@ -264,6 +274,10 @@ class Outreach:
             priority=Priority.BATCH)
         if isinstance(res, CallResult) and isinstance(res.output, str):
             text = res.output.strip().strip('"')
+            # The template already greets them ("Hi Priya,"): drop a second greeting the model added.
+            rest = LEADING_GREETING.sub("", text, count=1)
+            if rest != text and rest:
+                text = rest[0].upper() + rest[1:]
             nums_ok = set(re.findall(r"\d+", text)) <= set(re.findall(r"\d+", lead.why_fit))
             if 10 < len(text) < 300 and nums_ok and "{" not in text:
                 return text
@@ -479,8 +493,8 @@ class Outreach:
             {"role": "user", "content": f"Our email:\n{lead.touches[0].get('note', '') if lead.touches else ''}\n\n"
                                         f"Their reply:\n{m.body[:1500]}"}], "max_tokens": 300},
             priority=Priority.INTERACTIVE)
-        if isinstance(res, CallResult) and isinstance(res.output, str) and res.output.strip():
-            return res.output.strip()
+        if isinstance(res, CallResult) and isinstance(res.output, str) and clean_email_body(res.output):
+            return clean_email_body(res.output)
         return fallback
 
     def _hand_over(self, lead: Lead, m: InboundEmail, kind: str = "interested") -> None:

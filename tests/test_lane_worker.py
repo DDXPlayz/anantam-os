@@ -67,12 +67,12 @@ class TestLaneWorker(unittest.TestCase):
         self.assertTrue(w.claude_ready())
 
     def test_web_research_jobs_never_go_to_a_free_model(self):
-        lane, done = lane_with("growth.leads", "social.trends", "opportunity.research")
+        lane, done = lane_with("growth.leads", "social.trends", "opportunity.research", "outreach.campaign")
         router = FakeRouter()
         w = LaneWorker(lane, router, None, mode="auto")
         self.assertFalse(w.step())
         self.assertEqual((done, router.calls), ([], []))
-        self.assertEqual(len(lane.queued()), 3)
+        self.assertEqual(len(lane.queued()), 4)
         self.assertIn("growth.leads", w.status()["waiting_for_claude"])
 
     def test_code_building_never_runs_in_the_server(self):

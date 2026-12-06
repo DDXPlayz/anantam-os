@@ -15,7 +15,8 @@ Modes (env CLAUDE_LANE_WORKER):
 Rules that never bend:
 - Free models go through the router like every other AI call, free routes only (CLAUDE.md).
 - Jobs that need real web research (lead emails, trending sounds, finding opportunities) are never given to a
-  free model, which can't browse and would invent them. They wait for Claude.
+  free model, which can't browse and would invent them. Outreach pitches (emails to real people) are Claude's
+  too (CLAUDE.md). They wait for Claude; the trial uses a marked stand-in campaign instead.
 - `developer.build` writes code: that is for a development session, never the server.
 - Every job done by a free model is labelled (job.done_by) and the founder is told which model wrote it.
 - Claude calls are capped per day (CLAUDE_LANE_MAX_CALLS, default 8): the lane shares the founder's plan.
@@ -31,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from app.workflows.lane import ClaudeLane, LaneJob
 
 MODES = ("off", "auto", "claude", "free")
-NEVER_FREE = ("growth.leads", "social.trends", "opportunity.research")
+NEVER_FREE = ("growth.leads", "social.trends", "opportunity.research", "outreach.campaign")
 NEVER_HERE = ("developer.build",)
 RETRY_AFTER = 30 * 60.0            # a job no route could do now is tried again after this
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -122,7 +123,7 @@ class LaneWorker:
         else:
             job.done_by = by
             try:
-                self.lane.complete(job.id, text)
+                self.lane.complete(job.id, text, written_by="Claude lane" if by == "claude" else by.split(" ")[0])
             except Exception as exc:  # a department's handler failed: record it, the job is done either way
                 self.errors.append(f"{job.kind} handler: {type(exc).__name__}: {str(exc)[:200]}")
             self.retry_at.pop(job.id, None)

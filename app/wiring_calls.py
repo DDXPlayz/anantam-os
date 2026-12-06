@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from app.core.events import Event
 from app.core.facts import Sensitivity
-from app.departments.outreach import Stage
+from app.departments.outreach import Stage, clean_email_body
 from app.departments.scheduling import IST, parse_availability, pick_slot, proposal_template, slot_words
 from app.gate.outbound import OutboundAction
 from app.router.policy import CallResult, Priority
@@ -56,7 +56,7 @@ def attach_calls(org) -> None:
             {"role": "user", "content": f"Name: {first or 'there'}\nOrganisation: {lead.org}\n"
                                         f"Their reply:\n{their[:800]}\n\nTimes:\n{times}"}], "max_tokens": 300},
             priority=Priority.INTERACTIVE)
-        text = res.output.strip() if isinstance(res, CallResult) and isinstance(res.output, str) else ""
+        text = clean_email_body(res.output) if isinstance(res, CallResult) and isinstance(res.output, str) else ""
         if not text or any(slot_words(s) not in text for s in slots):
             return fallback                       # every offered time must be in it exactly as we'll record it
         return text
@@ -141,7 +141,9 @@ def attach_calls(org) -> None:
         else:
             hits = waiting_for_call()
             if not hits:
-                return None                       # not about a lead: let the rest of the PA answer
+                # Never hand this to the open conversation: it would guess at leads that don't exist.
+                return ("No lead is waiting for call times right now. When one asks for a call, I'll tell you, "
+                        "and you can say when you're free.")
             if len(hits) > 1:
                 return ("Which one? " + ", ".join(ld.org for ld in hits[:6])
                         + f". Say: free for {hits[0].org}: {m.group('when').strip()}")
