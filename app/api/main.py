@@ -22,6 +22,7 @@ import contextlib
 import hmac
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs
 from datetime import datetime, timezone
@@ -157,6 +158,23 @@ def create_app(state: AppState | None = None) -> FastAPI:
                         org.scheduler.errors.append(f"tick: {type(exc).__name__}: {exc}")
                     await asyncio.sleep(60)
             tasks.append(asyncio.create_task(loop()))
+        worker = getattr(org, "lane_worker", None) if org is not None else None
+        if worker is not None and worker.enabled:
+            async def lane_loop() -> None:
+                # Claim and finish on the organisation's thread; the slow AI call runs off it.
+                while True:
+                    try:
+                        job = await state.run(worker.claim)
+                        if job is None:
+                            await asyncio.sleep(worker.idle_seconds)
+                            continue
+                        t0 = time.monotonic()
+                        text, by = await asyncio.to_thread(worker.work, job)
+                        await state.run(worker.finish, job, text, by, time.monotonic() - t0)
+                    except Exception as exc:  # never let one bad job stop the worker
+                        org.scheduler.errors.append(f"lane worker: {type(exc).__name__}: {exc}")
+                        await asyncio.sleep(60)
+            tasks.append(asyncio.create_task(lane_loop()))
         token = os.environ.get("TELEGRAM_BOT_TOKEN")
         if org is not None and token and os.environ.get("TELEGRAM_MODE") == "polling":
             from app.channels.telegram_poll import TelegramPoller
