@@ -12,7 +12,6 @@ from app.api.main import AppState, Secrets, create_app
 from app.config import Settings
 from app.dashboard.auth import COOKIE, DashboardAuth, csrf_token
 from app.demo import build_demo
-from app.gate.outbound import OutboundAction
 from app.wiring import build_org
 from tests.test_e2e_loop import FakeSender
 
