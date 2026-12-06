@@ -79,6 +79,11 @@ class WakeService:
         self._audio = bytearray()
         self._send_this = False         # the phrase that woke Arthur also holds the command
         self._skip_current = False      # the phrase that woke Arthur was only the name
+        self._last_phrase = b""         # the phrase that just ended, for engines that decide after the pause
+        self._maybe_audio, self._maybe_said = b"", ""     # the phrase that made Arthur ask "Did you call me?"
+        # Vosk (has flush) only runs during phrases, to keep idle CPU near zero; the voice thread's engines do their
+        # own endpointing and hear every frame.
+        self._phrase_fed = detector is None or hasattr(detector, "flush")
         self._deadline = 0.0            # follow-up window (awake) or "did you call me?" window (maybe)
         self.last_hit: dict | None = None
         self._frames = 0
@@ -125,11 +130,20 @@ class WakeService:
         with self._lock:
             if self.state != "maybe":
                 return
-            fn = getattr(self.gate, "answer_confirm", None)
+            fn = getattr(self.gate, "answer", None) or getattr(self.gate, "answer_confirm", None)
             if fn is not None and fn(answer) == ACT:
-                self._wake(self.last_hit)
+                self._confirmed()
             else:
                 self._set("idle")
+
+    def _confirmed(self) -> None:
+        """The founder said yes to "Did you call me?": send the command they gave with the name, if any."""
+        audio, said = self._maybe_audio, self._maybe_said
+        self._maybe_audio, self._maybe_said = b"", ""
+        self._wake(None, engine="confirmed")
+        if audio and _has_words(said) and not self.seg.speaking:
+            self._audio = bytearray(audio)
+            self._hand_over()
 
     def set_speaking(self, on: bool) -> None:
         self.speaking = bool(on)
@@ -153,18 +167,21 @@ class WakeService:
                     self._audio = bytearray(b"".join(ev[1]))
                     if self.state in ("idle", "maybe"):
                         self._set("hearing" if self.state == "idle" else "maybe")
-                        self._reset_detector()
-                        for f in ev[1]:
-                            self._detect(f)
+                        if self._phrase_fed:
+                            self._reset_detector()
+                            for f in ev[1]:
+                                self._detect(f)
                 elif ev[0] == "frame":
                     self._audio += frame
                     self._frames += 1
                     if self.state == "awake" and self._frames % 5 == 0:
                         self.emit("level", level=round(self.seg.level))     # the notch's orb moves with the voice
-                    if self.state in ("hearing", "maybe"):
+                    if self.state in ("hearing", "maybe") and self._phrase_fed:
                         self._detect(frame)
                 else:
                     self._phrase_end()
+            if not self._phrase_fed and self.state != "awake":
+                self._detect(frame)       # engines with their own endpointing hear everything (openWakeWord, STT)
             self.tick()
 
     def _reset_detector(self) -> None:
@@ -177,20 +194,25 @@ class WakeService:
         self._judge(self.detector.accept(frame))
 
     def _judge(self, hit) -> None:
-        if hit is None or self.state not in ("hearing", "maybe"):
-            return
+        if hit is None or self.state in ("awake", "off"):
+            return                                # (idle is fine: some engines decide just after the pause)
         self.last_hit = {"phrase": getattr(hit, "phrase", ""), "confidence": round(float(hit.confidence), 3),
                          "engine": getattr(hit, "engine", self.engine), "transcript": getattr(hit, "transcript", "")}
+        was_maybe = self.state == "maybe"
         decision = self.gate.decide(hit, arthur_speaking=self.speaking)
         log.info("wake score %.2f -> %s", hit.confidence, decision)
-        if decision == ACT:
+        if decision == ACT and was_maybe and _is_answer(hit):
+            self._confirmed()                     # a spoken "yes" to "Did you call me?"
+        elif decision == ACT:
             self._wake(hit)
         elif decision == CONFIRM:
+            self._maybe_audio = bytes(self._audio or self._last_phrase)
+            self._maybe_said = str(_get(hit, "transcript") or "")
             self._deadline = self.clock() + float(self.cfg["maybe_s"])
             self.state = "maybe"
             self.emit("maybe", confidence=self.last_hit["confidence"])
 
-    def _wake(self, hit) -> None:
+    def _wake(self, hit, engine: str = "hotkey") -> None:
         said_more = bool(hit is not None and _has_words(_get(hit, "transcript")))
         in_phrase = self.seg.speaking
         self._send_this = said_more and in_phrase           # "Arthur, what's on today": send this phrase
@@ -198,10 +220,11 @@ class WakeService:
         self._deadline = self.clock() + float(self.cfg["followup_s"])
         self.state = "awake"
         self.emit("wake", confidence=1.0 if hit is None else round(float(_get(hit, "confidence")), 3),
-                  engine="hotkey" if hit is None else _get(hit, "engine") or self.engine,
+                  engine=engine if hit is None else _get(hit, "engine") or self.engine,
                   said=_get(hit, "transcript") if hit is not None else "")
         if not in_phrase:
-            if said_more and self._audio:                    # decided at the pause (Vosk): the phrase is done
+            if said_more and (self._audio or self._last_phrase):   # decided after the pause: the phrase is done
+                self._audio = self._audio or bytearray(self._last_phrase)
                 self._hand_over()
             else:
                 self._audio.clear()
@@ -218,6 +241,7 @@ class WakeService:
                 return
         elif self.state == "hearing":
             self._set("idle")
+        self._last_phrase = bytes(self._audio)     # engines that decide a moment after the pause still get it
         self._audio.clear()
 
     def _hand_over(self) -> None:
@@ -238,6 +262,16 @@ class WakeService:
 
 def _get(hit, name: str):
     return hit.get(name) if isinstance(hit, dict) else getattr(hit, name, "")
+
+
+ANSWERS = {"yes", "yeah", "yep", "yup", "haan", "ha", "han", "sure", "ok", "okay", "correct", "right", "no", "nope",
+           "nahi"}
+
+
+def _is_answer(hit) -> bool:
+    """A short yes/no reply to "Did you call me?" rather than a command."""
+    words = str(_get(hit, "transcript") or "").lower().replace(",", " ").replace(".", " ").split()
+    return _get(hit, "position") == "followup" and 0 < len(words) <= 3 and words[0] in ANSWERS
 
 
 def _has_words(text) -> bool:
@@ -368,7 +402,10 @@ def main(argv: list[str] | None = None) -> int:
         log.warning("no wake engine: %s. Push-to-talk (the hotkey) still works.", exc)
     if args.check:
         return _check(cfg, engine)
-    svc = WakeService(cfg, detector, engine)
+    score_log = cfg.get("score_log") or str(Path(__file__).resolve().parents[2] / "data" / "wake-scores.jsonl")
+    Path(score_log).parent.mkdir(parents=True, exist_ok=True)
+    gate = make_gate(cfg["act_at"], cfg["confirm_at"], detector=detector, log_path=score_log)
+    svc = WakeService(cfg, detector, engine, gate=gate)
     lower_priority()
     from app.desktop.audio import MicSource
     mic = MicSource(svc.process, device=cfg.get("device"))

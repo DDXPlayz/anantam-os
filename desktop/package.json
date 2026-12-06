@@ -2,7 +2,7 @@
   "name": "arthur-desktop",
   "productName": "Arthur",
   "version": "0.1.0",
-  "description": "A.R.T.H.U.R. on your PC: always-on wake word, notch pop-up and the command center in the tray (ADR-0013).",
+  "description": "A.R.T.H.U.R. on your PC: always-on wake word, notch pop-up and the command center in the tray (ADR-0014).",
   "main": "main.js",
   "private": true,
   "license": "UNLICENSED",

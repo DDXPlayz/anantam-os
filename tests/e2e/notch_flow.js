@@ -1,4 +1,4 @@
-// End-to-end check of the desktop notch pop-up (ADR-0013) against the real server, without Electron.
+// End-to-end check of the desktop notch pop-up (ADR-0014) against the real server, without Electron.
 // The desktop bridge (window.arthurDesktop) is replaced by a fake that this script drives with the same events the
 // wake service sends; the recording goes to the real /dashboard/talk/voice and the reply comes from the Dispatcher.
 // Usage: node tests/e2e/notch_flow.js <base-url> <cookie file> [screenshot dir]   (needs Playwright)

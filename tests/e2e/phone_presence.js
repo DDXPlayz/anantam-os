@@ -1,4 +1,4 @@
-// Phone presence on A.R.T.H.U.R. Mobile (ADR-0013): the "Talk to Arthur" shortcut, screen kept on while the mic is
+// Phone presence on A.R.T.H.U.R. Mobile (ADR-0014): the "Talk to Arthur" shortcut, screen kept on while the mic is
 // armed, the approvals badge on the home-screen icon, and listening resumed when the app comes back to the front.
 // Usage: python -m app.demo (AOS_PORT=8765), then: node tests/e2e/phone_presence.js <base-url> <cookie file>
 const { chromium, devices } = require('playwright');
@@ -27,7 +27,7 @@ function fakes() {
   await ctx.addCookies([{ name: 'aos_session', value: COOKIE, domain: new URL(BASE).hostname, path: '/' }]);
   await ctx.addInitScript(fakes);
   const p = await ctx.newPage();
-  const errors = []; p.on('pageerror', e => errors.push(e.message));
+  const errors = []; p.on('pageerror', e => errors.push(e.message)); p.on('console', m => { if (m.type() === 'error') console.log('console:', m.text()); });
   const results = []; const check = (name, ok, extra = '') => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${extra ? ' · ' + extra : ''}`); };
   const get = expr => p.evaluate(expr);
 

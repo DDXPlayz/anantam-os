@@ -1,5 +1,5 @@
 <#
-  Sets up Arthur as a tray app on this PC (ADR-0013). Run Install-Arthur.cmd, or:
+  Sets up Arthur as a tray app on this PC (ADR-0014). Run Install-Arthur.cmd, or:
     powershell -ExecutionPolicy Bypass -File scripts\desktop\setup-arthur-desktop.ps1 [-NoLaunch]
   Everything goes inside the repo folder (D:\Projects\anantam-os): the Python packages in .venv, the wake model in
   models\, Electron in desktop\node_modules, and the npm and Electron download caches in .cache\. Nothing on C:
@@ -32,6 +32,11 @@ if (-not (Test-Path $Py)) {
 }
 & $Py -m pip install --upgrade pip -q
 & $Py -m pip install -q -r (Join-Path $Repo 'requirements.txt') -r (Join-Path $Repo 'requirements-desktop.txt')
+$voiceReq = Join-Path $Repo 'requirements-voice.txt'     # the voice work's wake engine (openWakeWord), when present
+if (Test-Path $voiceReq) {
+  & $Py -m pip install -q -r $voiceReq
+  if ($LASTEXITCODE -ne 0) { Ok "voice extras did not install; the Vosk check is used instead" }
+}
 Ok "installed into .venv"
 
 # 2. The fallback wake model (Vosk, offline, ~40 MB) ------------------------------------

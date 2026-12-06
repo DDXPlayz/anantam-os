@@ -81,13 +81,16 @@ def _engine_module():
     return wake_engine
 
 
-def make_gate(act_at: float = 0.80, confirm_at: float = 0.55):
-    """The voice thread's WakeGate when it is installed, else LocalGate with the same rules."""
+def make_gate(act_at: float = 0.80, confirm_at: float = 0.55, detector=None, log_path: str = ""):
+    """The voice thread's WakeGate when it is installed (it logs every score and adapts after "no"s), else LocalGate
+    with the same rules."""
     mod = _engine_module()
     gate_cls = getattr(mod, "WakeGate", None) if mod else None
     if gate_cls is not None:
         try:
-            return gate_cls()
+            settings = mod.WakeSettings(act_at=act_at, confirm_at=confirm_at) if hasattr(mod, "WakeSettings") else None
+            log = mod.WakeLog(log_path) if log_path and hasattr(mod, "WakeLog") else None
+            return gate_cls(settings, log=log, detector=detector)
         except Exception as exc:  # noqa: BLE001 - an engine that can't start must not stop the app
             logging.getLogger("arthur.wake").warning("WakeGate failed (%s); using the local gate", exc)
     return LocalGate(act_at=act_at, confirm_at=confirm_at)
@@ -98,6 +101,12 @@ def load_detector(phrase: str = "arthur", vosk_model: str = "", **opts):
     mod = _engine_module()
     reasons = []
     if mod is not None and hasattr(mod, "create_detector"):
+        if vosk_model and "transcriber" not in opts:
+            try:     # local speech-to-text for the engine's name check: room audio never leaves the PC
+                from app.desktop.vosk_detector import VoskTranscriber
+                opts["transcriber"] = VoskTranscriber(vosk_model)
+            except Exception as exc:  # noqa: BLE001
+                reasons.append(f"vosk transcriber: {exc}")
         try:
             det = mod.create_detector(phrase=phrase, **opts)
             return det, getattr(det, "engine", "wake_engine")

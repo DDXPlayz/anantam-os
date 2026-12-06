@@ -51,3 +51,31 @@ class VoskDetector:
         hit = parse_result(self._rec.FinalResult(), self.phrase)
         self.reset()
         return hit
+
+
+class VoskTranscriber:
+    """Full-vocabulary local speech-to-text for the voice thread's wake engine (its transcript name check).
+    Returns app.voice.stt.Transcript: text and the mean word confidence."""
+
+    def __init__(self, model_path: str):
+        from vosk import Model, SetLogLevel
+        SetLogLevel(-1)
+        self._model = Model(model_path)
+
+    def __call__(self, pcm16_mono: bytes):
+        from vosk import KaldiRecognizer
+        from app.voice.stt import Transcript
+        rec = KaldiRecognizer(self._model, 16000)
+        rec.SetWords(True)
+        rec.AcceptWaveform(pcm16_mono)
+        return to_transcript(rec.FinalResult(), Transcript)
+
+
+def to_transcript(raw: str, transcript_cls):
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        data = {}
+    words = data.get("result") or []
+    conf = round(sum(float(w.get("conf", 0)) for w in words) / len(words), 3) if words else None
+    return transcript_cls(str(data.get("text", "")).strip(), conf, "vosk")

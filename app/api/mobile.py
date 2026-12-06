@@ -40,7 +40,7 @@ MANIFEST = {
     "orientation": "portrait",
     "background_color": "#030306",
     "theme_color": "#030306",
-    "shortcuts": [                                          # long-press the home-screen icon (ADR-0013)
+    "shortcuts": [                                          # long-press the home-screen icon (ADR-0014)
         {"name": "Talk to Arthur", "short_name": "Talk", "url": BASE + "?talk=1",
          "icons": [{"src": BASE + "icon-192.png", "sizes": "192x192"}]},
         {"name": "Approvals", "short_name": "Approvals", "url": BASE + "?tab=approvals",

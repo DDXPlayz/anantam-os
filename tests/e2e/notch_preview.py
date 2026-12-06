@@ -1,4 +1,4 @@
-"""A local preview server for the desktop notch check in tests/e2e/notch_flow.js (ADR-0013).
+"""A local preview server for the desktop notch check in tests/e2e/notch_flow.js (ADR-0014).
 
   python -m tests.e2e.notch_preview 8790 /tmp/notch/cookie
 

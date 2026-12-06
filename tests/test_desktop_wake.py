@@ -1,4 +1,4 @@
-"""The desktop wake service (ADR-0013): confidence gate, phrase handling, privacy switch and the local API.
+"""The desktop wake service (ADR-0014): confidence gate, phrase handling, privacy switch and the local API.
 
 Audio is synthetic: loud frames for speech, silence between. A fake wake engine scores a phrase as if it heard
 "Arthur" with a given confidence, so the tests check what the service does with a score, not speech recognition.
@@ -45,6 +45,33 @@ class FakeEngine:
         self.n += 1
         if self.n == self.at and self.scores:
             return WakeHit("arthur", self.scores.pop(0), "fake", self.transcript)
+        return None
+
+    def flush(self):          # decides during the phrase; flush marks it as a phrase-fed engine like Vosk
+        return None
+
+
+class EndpointingEngine:
+    """Like the voice thread's engines: sees every frame, decides ~a few frames after the speaker pauses, and
+    answers "Did you call me?" with a follow-up hit."""
+    sample_rate = 16000
+    engine = "stt:fake"
+
+    def __init__(self, hits):
+        self.hits, self.quiet, self.loud = list(hits), 0, 0
+
+    def reset(self):
+        self.quiet = self.loud = 0
+
+    def accept(self, pcm):
+        if pcm == LOUD:
+            self.loud, self.quiet = self.loud + 1, 0
+            return None
+        self.quiet += 1
+        if self.loud and self.quiet == 45 and self.hits:      # after this test's 700 ms endpoint
+            self.loud = 0
+            conf, said, pos = self.hits.pop(0)
+            return WakeHit("arthur" if pos != "followup" else "", conf, self.engine, said)  # position set below
         return None
 
 
@@ -190,6 +217,43 @@ class ServiceTests(unittest.TestCase):
     def test_engine_missing_is_reported_not_fatal(self):
         with self.assertRaises(EngineUnavailable):
             load_detector("arthur", vosk_model="")
+
+
+class FollowUpHit(WakeHit):
+    position = "followup"
+
+
+class EndpointingTests(unittest.TestCase):
+    def make(self, hits, scores_followup=False):
+        clock = Clock()
+        eng = EndpointingEngine(hits)
+        svc = WakeService(dict(DEFAULTS), eng, eng.engine, gate=LocalGate(clock=clock), clock=clock)
+        events = []
+        svc.emit = lambda kind, **data: events.append((kind, data))    # noqa: E731
+        return svc, events, clock
+
+    def test_decides_after_the_pause_and_still_sends_the_phrase(self):
+        svc, events, clock = self.make([(0.9, "what's on today", "end")])
+        speak(svc, clock)
+        self.assertIn("wake", kinds(events))
+        self.assertEqual(kinds(events)[-1], "utterance")
+        self.assertTrue(svc.take_utterance(events[-1][1]["id"]).startswith(b"RIFF"))
+
+    def test_spoken_yes_sends_the_command_from_the_first_phrase(self):
+        svc, events, clock = self.make([(0.65, "send the report", "end")])
+        speak(svc, clock)
+        self.assertEqual(svc.state, "maybe")
+        hit = FollowUpHit("", 1.0, "answer", "yes")
+        svc.gate.decide = lambda h, arthur_speaking=False: "act"    # the voice thread's gate: "confirmed"
+        svc._judge(hit)
+        self.assertEqual(kinds(events)[-1], "utterance", "the yes itself is not sent as the command")
+
+    def test_yes_button_with_the_voice_threads_gate_name(self):
+        svc, events, clock = self.make([(0.65, "", "end")])
+        speak(svc, clock)
+        svc.gate.answer = lambda text: "act" if text == "yes" else "ignore"
+        svc.confirm("yes")
+        self.assertEqual(svc.state, "awake", "name only: wait for the command")
 
 
 class VoskParseTests(unittest.TestCase):

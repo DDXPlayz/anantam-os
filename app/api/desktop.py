@@ -1,4 +1,4 @@
-"""The notch pop-up for the Arthur desktop app (ADR-0013).
+"""The notch pop-up for the Arthur desktop app (ADR-0014).
 
   GET /api/v1/desktop/notch     the pop-up page the tray app shows when Arthur is called
 

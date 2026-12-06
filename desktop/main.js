@@ -1,5 +1,5 @@
 'use strict';
-// Arthur in the Windows tray (ADR-0013). Starts the Arthur server (if it isn't already running) and the wake
+// Arthur in the Windows tray (ADR-0014). Starts the Arthur server (if it isn't already running) and the wake
 // service, listens to the wake service's events, drops the notch from the top of the screen when Arthur is called,
 // and keeps the command center one click away. Closing a window hides it; Quit is in the tray menu.
 const { app, BrowserWindow, Tray, Menu, nativeImage, globalShortcut, ipcMain, screen, shell, Notification } = require('electron');
