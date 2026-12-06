@@ -311,3 +311,32 @@ class ApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VoiceEngineTogetherTests(unittest.TestCase):
+    """The desktop service with the voice work's real engine and gate (app.voice.wake_engine), fake speech-to-text."""
+
+    def run_phrases(self, heard):
+        from app.desktop.wake_api import load_detector, make_gate
+        from app.voice.stt import Transcript
+        said = iter([Transcript(t, c, "fake") for t, c in heard])
+        det, engine = load_detector("arthur", transcriber=lambda pcm: next(said))
+        gate = make_gate(0.80, 0.55, detector=det)
+        self.assertEqual(type(gate).__name__, "WakeGate", "the voice work's gate, not the local copy")
+        svc = WakeService(dict(DEFAULTS), det, engine, gate=gate)
+        events = []
+        svc.emit = lambda kind, **data: events.append((kind, data))    # noqa: E731
+        clock = Clock()
+        return svc, events, clock
+
+    def test_confident(self):
+        svc, events, clock = self.run_phrases([("arthur what's on today", 0.95)])
+        speak(svc, clock, loud=25, quiet=60)
+        self.assertEqual(kinds(events)[-1], "utterance")
+
+    def test_unsure_then_spoken_yes(self):
+        svc, events, clock = self.run_phrases([("arthur send the report", 0.62), ("yes", 0.9)])
+        speak(svc, clock, loud=25, quiet=60)
+        self.assertEqual(svc.state, "maybe")
+        speak(svc, clock, loud=25, quiet=60)
+        self.assertEqual(kinds(events)[-1], "utterance", "the first phrase's command is sent, not the yes")
