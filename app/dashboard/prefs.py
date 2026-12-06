@@ -12,7 +12,10 @@ from pathlib import Path
 ENGINES = ("chatterbox-turbo", "kokoro-82m", "browser-neural")
 PRESETS = ("composed", "expressive", "urgent")
 DEFAULTS = {"ttsEngine": "chatterbox-turbo", "wakePhrase": "arthur", "endpointSilenceMs": 1000,
-            "expressiveness": 0.65, "voicePreset": "composed", "selectedBrowserVoice": ""}
+            "expressiveness": 0.65, "voicePreset": "composed", "selectedBrowserVoice": "",
+            # Wake word confidence (app/voice/wake_engine.py): a sensitivity, or exact numbers (0 = use it).
+            "wakeSensitivity": "normal", "wakeActAt": 0, "wakeConfirmAt": 0, "wakeLogText": False}
+WAKE_SENSITIVITY = ("low", "normal", "high")
 
 
 def _clean(key: str, value):
@@ -33,6 +36,16 @@ def _clean(key: str, value):
             return round(max(0.2, min(1.0, float(value))), 2)
         except (TypeError, ValueError):
             return None
+    if key == "wakeSensitivity":
+        return value if value in WAKE_SENSITIVITY else None
+    if key in ("wakeActAt", "wakeConfirmAt"):
+        try:
+            v = round(float(value), 2)
+        except (TypeError, ValueError):
+            return None
+        return v if v == 0 or 0.3 <= v <= 0.99 else None
+    if key == "wakeLogText":
+        return bool(value) if isinstance(value, bool) else None
     if key == "selectedBrowserVoice":
         return str(value)[:80]
     return None
