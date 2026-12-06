@@ -160,8 +160,9 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
                               Sensitivity.INTERNAL)
         pending[rid]["job"] = job.id
         org.save_state()
-        return (f"On it. Claude is writing the {channel} post on the next lane run; you'll get the caption and "
-                "cover to approve. Nothing is posted without your yes.")
+        return (f"On it. The {channel} post is queued for Claude, who writes it the next time the Claude lane runs "
+                "on your PC. If that hasn't happened within 6 hours, a free model writes it instead. Either way "
+                "you'll get the caption and cover to approve. Nothing is posted without your yes.")
     org.request_post = request_post
 
     def expire(now) -> int:

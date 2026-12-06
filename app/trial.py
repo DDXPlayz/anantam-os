@@ -251,7 +251,7 @@ class Trial:
         later = now + timedelta(hours=19)
         out = [self.job(name, later) for name in ("post_request_timeout", "caption_timeout")]
         for job in [j for j in self.org.lane.queued() if j.kind == "outreach.campaign"]:
-            self.org.lane.complete(job.id, STAND_IN_CAMPAIGN)
+            self.org.lane.complete(job.id, STAND_IN_CAMPAIGN, written_by="trial stand-in, not the Claude lane")
             self.lane_done.append({"kind": job.kind, "seconds": 0,
                                    "result": "(trial stand-in: the Claude lane did not write this campaign)"})
             self.org.deliver()

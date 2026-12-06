@@ -39,6 +39,7 @@ class LaneJob:
     claimed_at: datetime | None = None
     result: str | None = None
     id: str = field(default_factory=lambda: secrets.token_hex(6))
+    written_by: str = "Claude lane"   # who really wrote the result; anything else is shown on the draft
 
 
 class ClaudeLane:
@@ -73,13 +74,13 @@ class ClaudeLane:
             nxt.status, nxt.claimed_at = JobStatus.CLAIMED, now
         return nxt
 
-    def complete(self, job_id: str, result: str) -> LaneJob:
+    def complete(self, job_id: str, result: str, written_by: str = "Claude lane") -> LaneJob:
         job = self.jobs.get(job_id)
         if job is None:
             raise LaneError("unknown job")
         if job.status is JobStatus.DONE:
             raise LaneError("job already completed")
-        job.status, job.result = JobStatus.DONE, result.strip()
+        job.status, job.result, job.written_by = JobStatus.DONE, result.strip(), written_by
         handler = self.handlers.get(job.kind)
         if handler is not None:
             handler(job)
