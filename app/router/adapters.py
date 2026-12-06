@@ -211,6 +211,7 @@ def build_adapters(*, client: httpx.Client | None = None,
         adapters[provider] = local_ollama(provider, client=client, env=env)
     for provider in LOCAL_SPEECH:                             # A.R.T.H.U.R.'s voice on the founder's PC
         adapters[provider] = local_speech(provider, client=client, env=env)
+    adapters["whisper_local"] = local_whisper(client=client, env=env)   # and A.R.T.H.U.R.'s ears
     if (env if env is not None else os.environ).get("CLAUDE_LANE_DIRECT") == "1":
         # Direct calls to the founder's Claude plan (Agent SDK, capped). Off by default: the claude-lane route
         # outranks the free models, so without this switch Claude work goes through the queued lane only.
@@ -331,9 +332,60 @@ def local_speech(provider: str, *, client: httpx.Client | None = None,
     return call
 
 
+# Local speech to text: faster-whisper behind an OpenAI-shaped server (speaches, port 8000) on the founder's PC.
+# Private addresses only. "transcribe" returns text like every other route; "transcribe_scored" returns the text
+# with Whisper's own confidence, which the wake word check needs (app/voice/stt.py).
+LOCAL_WHISPER_ENV = "WHISPER_URL"
+WHISPER_DEFAULT_MODEL = "Systran/faster-whisper-small.en"
+
+
+def local_whisper(*, client: httpx.Client | None = None,
+                  env: dict[str, str] | None = None) -> Callable[[Route, Any], Any]:
+    env = dict(os.environ) if env is None else env
+    http = client or httpx.Client(timeout=30.0)
+
+    def call(route: Route, payload: dict[str, Any]) -> Any:
+        url = (env.get(LOCAL_WHISPER_ENV) or "").rstrip("/")
+        if not url:
+            raise ProviderError(f"{LOCAL_WHISPER_ENV} not set")
+        if not is_private_url(url):
+            raise ProviderError("whisper-local: refusing a public address")
+        if "audio" not in payload:
+            raise ProviderError("whisper-local: transcription only")
+        data = {"model": env.get("WHISPER_MODEL") or WHISPER_DEFAULT_MODEL, "response_format": "verbose_json",
+                "temperature": "0"}
+        if payload.get("language"):
+            data["language"] = payload["language"]
+        if payload.get("prompt"):
+            data["prompt"] = str(payload["prompt"])[:200]     # e.g. "Arthur": biases Whisper toward the name
+        name = payload.get("filename", "voice.wav")
+        kind = {"webm": "audio/webm", "mp4": "audio/mp4", "ogg": "audio/ogg"}.get(name.rsplit(".", 1)[-1],
+                                                                                   "audio/wav")
+        try:
+            r = http.post(f"{url}/v1/audio/transcriptions", data=data, files={"file": (name, payload["audio"], kind)})
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"whisper-local: {type(exc).__name__}") from exc
+        if r.status_code != 200:
+            raise _error("whisper-local", r)
+        try:
+            body = r.json()
+        except ValueError as exc:
+            raise ProviderError("whisper-local: unexpected response") from exc
+        if payload.get("scored"):
+            from app.voice.stt import transcript_from_verbose
+            return transcript_from_verbose(body, engine="whisper-local")
+        return str(body.get("text", "")).strip()
+
+    return call
+
+
 def with_availability(routes: list[Route], env: dict[str, str]) -> list[Route]:
     """Switch off cloud routes whose key (or URL) isn't on the server yet, so the router skips them."""
     for r in routes:
+        if r.provider == "whisper_local":
+            url = env.get(LOCAL_WHISPER_ENV) or ""
+            r.available = bool(url) and is_private_url(url)
+            continue
         if r.provider in LOCAL_SPEECH:
             url = env.get(LOCAL_SPEECH[r.provider]) or ""
             r.available = bool(url) and is_private_url(url)
