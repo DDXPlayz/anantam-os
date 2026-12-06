@@ -182,6 +182,11 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app = FastAPI(title=f"{settings.org_name} OS", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.aos = state
 
+    @app.get("/", include_in_schema=False)
+    def home() -> RedirectResponse:
+        """First launch: the address alone opens the command center (it sends you to sign in first)."""
+        return RedirectResponse("/api/v1/ui", status_code=307)
+
     @app.get("/health")
     def health() -> dict:
         return {"ok": True}

@@ -72,6 +72,29 @@ class TestTalk(TalkBase):
             self.say(text)
             self.assertIs(item.status, ApprovalStatus.PENDING, text)
 
+    def test_yes_after_the_brief_starts_the_review(self):
+        # The page opens with the brief, which ends "Shall I bring all 3 up?". "yes" must not be a shrug.
+        j = self.say("yes")
+        self.assertTrue(j["review"])
+        self.assertIn("waiting", j["messages"][0])
+        self.assertIn("Approved, rework, or skip?", j["messages"][-1])
+
+    def test_bring_them_up_after_the_brief_starts_the_review(self):
+        self.assertTrue(self.say("bring them up")["review"])
+        self.say("stop")
+        self.assertTrue(self.say("show me")["review"])
+
+    def test_yes_still_answers_another_question_first(self):
+        self.say("decided: we meet on Fridays")
+        j = self.say("yes")
+        self.assertFalse(j["review"])
+        self.assertIn("Recorded", j["messages"][0])
+
+    def test_yes_with_nothing_waiting_does_not_open_a_review(self):
+        for r in self.pending():
+            self.org.desk.approve(r.id, "founder")
+        self.assertFalse(self.say("yes")["review"])
+
     def test_approved_outside_a_review_approves_nothing(self):
         waiting = len(self.pending())
         self.say("approved")
