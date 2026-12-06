@@ -67,7 +67,7 @@ def speak(svc, clock, loud=20, quiet=50):
 
 
 def kinds(events):
-    return [k for k, _ in events]
+    return [k for k, _ in events if k != "level"]
 
 
 class GateTests(unittest.TestCase):
@@ -235,6 +235,11 @@ class ApiTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as e:
             self.call("/listen", {})
         self.assertEqual(e.exception.code, 409)
+
+    def test_problems_wait_for_the_tray(self):
+        self.svc.emit = WakeService.emit.__get__(self.svc)
+        self.svc.emit("error", message="Microphone: none found")
+        self.assertEqual(self.call("/status")["notice"], "Microphone: none found")
 
     def test_binds_to_this_pc_only(self):
         self.assertEqual(self.httpd.server_address[0], "127.0.0.1")

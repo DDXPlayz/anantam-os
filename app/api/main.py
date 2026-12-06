@@ -335,6 +335,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app.include_router(build_command_center_router(state, talk))       # the command center kit, /api/v1/ui
     from app.api.mobile import build_mobile_router
     app.include_router(build_mobile_router(state))                     # the phone app, /api/v1/mobile/ (ADR-0011)
+    from app.api.desktop import build_desktop_router
+    app.include_router(build_desktop_router())                         # the desktop notch pop-up (ADR-0013)
 
     def talker(request: Request, kind: str, limit: int) -> str:
         person = signed_in(request)

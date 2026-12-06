@@ -1,0 +1,20 @@
+{
+  "aosUrl": "http://127.0.0.1:8000",
+  "repoDir": "..",
+  "python": "",
+  "startServer": true,
+  "startOnLogin": true,
+  "hotkey": "Control+Alt+A",
+  "micHotkey": "Control+Alt+M",
+  "wake": {
+    "phrase": "arthur",
+    "port": 8765,
+    "mic_on": true,
+    "act_at": 0.80,
+    "confirm_at": 0.55,
+    "endpoint_ms": 700,
+    "min_rms": 300,
+    "followup_s": 6.0,
+    "vosk_model": ""
+  }
+}

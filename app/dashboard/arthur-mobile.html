@@ -1503,6 +1503,42 @@
         loadVoiceSetup(); refreshLive(); liveConnect();
         setInterval(() => { if (liveHeld && !busyTyping() && !sheetOpen() && !orbBusy()) refreshLive(); }, 5000);
         if ('serviceWorker' in navigator) navigator.serviceWorker.register('/api/v1/mobile/sw.js', { scope: '/api/v1/mobile/' }).catch(() => {});
+        phonePresence();
+      }
+
+      // =========================================================================
+      // Phone presence (ADR-0013). A phone stops any page's microphone when the screen turns off or the app goes to
+      // the background, so the phone can't listen all the time like the PC. As close as a phone allows: the screen
+      // stays on while the mic is armed, listening resumes when the app comes back, the home-screen icon shows the
+      // approvals waiting, and long-pressing the icon offers "Talk to Arthur" and "Approvals".
+      // =========================================================================
+      function phonePresence() {
+        let lock = null, badge = -1;
+        const wantLock = () => state.voice.armed && document.visibilityState === 'visible';
+        async function syncLock() {
+          if (!('wakeLock' in navigator)) return;
+          try {
+            if (wantLock() && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); }
+            else if (!wantLock() && lock) { await lock.release(); lock = null; }
+          } catch (_) { lock = null; }          // low battery or not allowed: the phone decides
+        }
+        function syncBadge() {
+          const n = state.approvals.filter(a => a.status === 'PENDING').length;
+          if (n === badge || !navigator.setAppBadge) return;
+          badge = n;
+          (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+        }
+        document.addEventListener('visibilitychange', () => {
+          syncLock();
+          // The phone ended speech recognition while the app was away: pick up where it was.
+          if (document.visibilityState === 'visible' && state.voice.armed && !state.voice.recording && SR()) startRecognition();
+        });
+        setInterval(() => { syncLock(); syncBadge(); }, 1500);
+        const q = new URLSearchParams(location.search);
+        if (['approvals', 'chat', 'operations'].includes(q.get('tab'))) go(q.get('tab'));
+        if (q.get('talk') === '1') { go('core'); if (!state.voice.armed) setTimeout(toggleVoiceArm, 400); }
+        if (q.has('talk') || q.has('tab')) history.replaceState(null, '', location.pathname);
+        window.__phonePresence = { syncLock, syncBadge, hasLock: () => !!lock };
       }
 
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

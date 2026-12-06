@@ -45,7 +45,7 @@ def load_config(path: Path | None) -> dict:
     cfg = dict(DEFAULTS)
     if path and path.exists():
         try:
-            cfg.update(json.loads(path.read_text(encoding="utf-8")).get("wake", {}))
+            cfg.update(json.loads(path.read_text(encoding="utf-8-sig")).get("wake", {}))
         except (ValueError, AttributeError):
             log.warning("could not read %s; using defaults", path)
     return cfg
@@ -56,7 +56,7 @@ def save_mic(path: Path | None, on: bool) -> None:
     if not path:
         return
     try:
-        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        data = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     except ValueError:
         data = {}
     data.setdefault("wake", {})["mic_on"] = bool(on)
@@ -81,9 +81,15 @@ class WakeService:
         self._skip_current = False      # the phrase that woke Arthur was only the name
         self._deadline = 0.0            # follow-up window (awake) or "did you call me?" window (maybe)
         self.last_hit: dict | None = None
+        self._frames = 0
+        self.notice = ""               # the last problem worth telling the founder (no mic, no engine)
 
     # -- events -------------------------------------------------------------------------
     def emit(self, kind: str, **data) -> None:
+        if kind == "error":
+            self.notice = data.get("message", "")      # kept, so a tray that connects later still sees it
+        elif kind == "mic" and data.get("on") is False:
+            self.notice = ""
         event = {"type": kind, "state": self.state, "at": time.time(), **data}
         for q in list(self.listeners):
             q.put(event)
@@ -96,7 +102,7 @@ class WakeService:
     def status(self) -> dict:
         return {"mic": self.mic_on, "state": self.state, "engine": self.engine, "speaking": self.speaking,
                 "act_at": self.cfg["act_at"], "confirm_at": self.cfg["confirm_at"], "phrase": self.cfg["phrase"],
-                "level": round(self.seg.level), "last_hit": self.last_hit}
+                "level": round(self.seg.level), "last_hit": self.last_hit, "notice": self.notice}
 
     # -- controls -----------------------------------------------------------------------
     def set_mic(self, on: bool) -> None:
@@ -152,6 +158,9 @@ class WakeService:
                             self._detect(f)
                 elif ev[0] == "frame":
                     self._audio += frame
+                    self._frames += 1
+                    if self.state == "awake" and self._frames % 5 == 0:
+                        self.emit("level", level=round(self.seg.level))     # the notch's orb moves with the voice
                     if self.state in ("hearing", "maybe"):
                         self._detect(frame)
                 else:
@@ -343,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Arthur's always-on wake service")
     ap.add_argument("--config", type=Path, default=None)
     ap.add_argument("--token-file", type=Path, default=None, help="where the tray app reads the API token")
+    ap.add_argument("--exit-with-stdin", action="store_true",
+                    help="stop when the tray app goes away (it holds our stdin open)")
+    ap.add_argument("--check", action="store_true", help="show the wake engine and microphone, then exit")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     cfg = load_config(args.config)
@@ -354,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
     except EngineUnavailable as exc:
         detector, engine = None, "none"
         log.warning("no wake engine: %s. Push-to-talk (the hotkey) still works.", exc)
+    if args.check:
+        return _check(cfg, engine)
     svc = WakeService(cfg, detector, engine)
     lower_priority()
     from app.desktop.audio import MicSource
@@ -367,18 +381,38 @@ def main(argv: list[str] | None = None) -> int:
             svc.emit("error", message=f"Microphone: {exc}")
     svc.on_mic = on_mic
     serve(svc, token, int(cfg["port"]))
+    stop = threading.Event()
+    if args.exit_with_stdin:
+        def watch_parent() -> None:
+            while sys.stdin.buffer.read(1):     # nothing is ever sent; EOF means the tray app has gone
+                pass
+            stop.set()
+        threading.Thread(target=watch_parent, daemon=True, name="arthur-parent").start()
     if svc.mic_on:
         on_mic(True)
-    if detector is None:
+    if detector is None and not svc.notice:
         svc.emit("error", message="No wake engine yet. Use the hotkey to talk.")
     log.info("wake service on 127.0.0.1:%s, engine %s, mic %s", cfg["port"], engine, "on" if svc.mic_on else "off")
     try:
-        while True:
+        while not stop.is_set():
             time.sleep(0.25)
             svc.tick()
     except KeyboardInterrupt:
-        mic.stop()
+        pass
+    mic.stop()
     return 0
+
+
+def _check(cfg: dict, engine: str) -> int:
+    print(f"wake engine: {engine}")
+    try:
+        import sounddevice as sd
+        dev = sd.query_devices(cfg.get("device"), "input")
+        print(f"microphone: {dev['name']}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"microphone: NOT AVAILABLE ({exc}). Check Settings > Privacy & security > Microphone.")
+        return 2
+    return 0 if engine != "none" else 1
 
 
 WakeService.on_mic = lambda self, on: None     # replaced by main(); tests run without a device
