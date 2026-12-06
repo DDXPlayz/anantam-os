@@ -212,7 +212,7 @@
       <main id="workspace-root" class="flex-1 p-4 md:p-5 max-w-[1640px] w-full mx-auto pb-24"></main>
 
       <!-- Bottom Iconic "TALK TO ARTHUR" Bar -->
-      <footer id="bottom-bar" class="fixed bottom-0 right-0 left-0 md:left-56 z-20 px-4 py-2.5 bg-[#050505]/88 backdrop-blur-2xl border-t border-crimson/20 flex items-center justify-between gap-3 transition-all">
+      <footer id="bottom-bar" class="fixed bottom-0 right-0 left-0 md:left-56 z-20 px-4 py-2.5 bg-[#050505]/[0.88] backdrop-blur-2xl border-t border-crimson/20 flex items-center justify-between gap-3 transition-all">
         <div class="hidden lg:flex items-center gap-4 text-[11px] font-tech text-[#8A8A8E]">
           <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>ZERO-PAID ROUTER</span>
           <span class="flex items-center gap-1.5"><i data-lucide="volume-2" class="w-3.5 h-3.5 text-crimson-hot"></i><span id="footer-tts-label">MODEL: CHATTERBOX-TURBO</span></span>
@@ -414,6 +414,9 @@
       const KIND_DEPT = { post: 'social', reel: 'social', story: 'social', email: 'outreach', email_batch: 'outreach', reply: 'outreach', campaign: 'outreach', submission: 'opportunities', opportunity: 'opportunities', pipeline: 'developer', mandate: 'strategist', autonomy: 'strategist' };
       const cap = s => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
       const words = s => String(s || '').replace(/[_.]/g, ' ');
+      // A permission as a person reads it: "decisions.founder" -> "founder decisions", "posts.approve" -> "approve posts".
+      const permWords = p => { const [area, verb] = String(p || '').split('.'); return verb ? `${words(verb)} ${words(area)}` : words(area); };
+      const drafter = d => String(d || '').replace(/^ai:/, '').replace(/^human:/, '');
       function nowIst() { return new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }) + ' IST'; }
       function istTime(iso) { try { return new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }) + ' IST'; } catch (_) { return ''; } }
       function firstLine(t) { return (String(t || '').split('\n').map(x => x.trim()).find(Boolean) || '').replace(/^subject:\s*/i, ''); }
@@ -466,21 +469,23 @@
         state.approvals = reqs.map(r => ({
           id: r.id, title: `${cap(words(r.kind))} for ${cap(r.channel)}: ${firstLine(r.draft).slice(0, 80)}`,
           department: (DEPT_INFO[KIND_DEPT[r.kind]] || { name: 'Operations' }).name, actionType: `${r.kind}:${r.channel}`,
-          requiredPermission: r.needs, risk: r.tier >= 3 ? 'High' : r.tier === 2 ? 'Medium' : 'Low',
+          requiredPermission: r.needs, needsLabel: permWords(r.needs), draft: String(r.draft), risk: r.tier >= 3 ? 'High' : r.tier === 2 ? 'Medium' : 'Low',
           status: r.status === 'pending' ? 'PENDING' : r.status === 'approved' ? 'APPROVED' : 'REJECTED',
           summary: (r.status === 'changes_requested' || r.status === 'changes') && r.note ? `Changes asked: ${r.note}` : String(r.draft).slice(0, 280),
           linkedPostId: r.kind === 'post' ? r.id : null,
-          gateChecks: ['Outbound Gate checked', `Tier ${r.tier}`, `Drafted by ${r.drafted_by}`].concat(r.decided_by ? [`Decided by ${r.decided_by}`] : []),
+          gateChecks: ['Outbound Gate checked', `Tier ${r.tier}`, `Drafted by ${drafter(r.drafted_by)}`].concat(r.decided_by ? [`Decided by ${r.decided_by}`] : []),
           requestedAt: istTime(r.created_at), canApprove: r.can_approve
         }));
         state.socialPosts = reqs.filter(r => r.kind === 'post' && r.status !== 'rejected' && r.status !== 'blocked').map(r => ({
-          id: r.id, title: firstLine(r.draft).slice(0, 70) || 'Untitled post', campaign: r.drafted_by.replace(/^ai:/, ''), platform: cap(r.channel),
+          id: r.id, title: firstLine(r.draft).slice(0, 70) || 'Untitled post', campaign: drafter(r.drafted_by), platform: cap(r.channel),
           format: r.media.length ? `${r.media.length} photo${r.media.length === 1 ? '' : 's'}` : 'Text post',
-          status: r.status === 'pending' ? 'AWAITING_APPROVAL' : r.status === 'approved' ? (r.note === 'standing approval' ? 'SCHEDULED' : 'PUBLISHED') : 'DRAFT',
+          // Approved posts: posted through the platform, handed to a person to post by hand, or still waiting for their time.
+          status: r.status === 'pending' ? 'AWAITING_APPROVAL' : r.status === 'approved' ? (r.published === 'posted' ? 'PUBLISHED' : r.published === 'by_hand' ? 'POST_BY_HAND' : 'SCHEDULED') : 'DRAFT',
+          media: r.media || [],
           caption: String(r.draft), scheduledFor: istTime(r.created_at), vetoRemaining: r.note === 'standing approval' ? 'standing approval veto window' : null,
           gate: { factsVerified: true, consentCleared: true, facesBlurred: true, capOk: true }, approvalId: r.id
         }));
-        state.handoffs = (p.jobs || []).map(j => ({ id: j.id, title: j.title, department: '', status: j.claimed ? 'CLAIMED' : 'OPEN', deadline: j.due || '', steps: j.steps || [] }));
+        state.handoffs = (p.jobs || []).map(j => ({ id: j.id, title: j.title, why: j.why || '', department: '', status: j.claimed ? 'CLAIMED' : 'OPEN', deadline: j.due || '', steps: j.steps || [], copy: j.copy || [], link: j.link || '' }));
         const stepOf = (label, n) => ({ label: `${label}: ${(n || 0).toLocaleString('en-IN')}`, done: (n || 0) > 0 });
         const ops = [];
         if (p.leads) {
@@ -494,7 +499,7 @@
         state.operations = ops;
         state.autonomyLanes = (p.lanes || []).map(l => ({ id: l.id, label: cap(l.label), streak: l.streak, threshold: l.threshold, standingGrant: l.standing, paused: !l.standing, vetoesRecent: l.vetoes, vetoLimit: l.veto_limit, vetoHours: l.veto_hours }));
         const tagOf = t => /fail|error|block|veto|paused|cant/.test(t) ? 'WARN' : /approved|sent|published|done|resumed/.test(t) ? 'LIVE' : 'INFO';
-        state.activityLog = (p.events || []).map((e, i) => ({ id: 'ev-' + i, time: e.at, dept: cap(words(e.type.split('.')[0])), text: words(e.type), tag: tagOf(e.type) }));
+        state.activityLog = (p.events || []).map((e, i) => ({ id: 'ev-' + i, time: e.at, dept: cap(words(e.type.split('.')[0])), text: eventText(e.type), tag: tagOf(e.type), jump: eventView(e.type) }));
         state.providers = (p.routes || []).map(r => ({ name: r.name, status: r.available ? `${r.used} calls today` : 'Off', active: !!r.available }))
           .concat([{ name: 'Claude Lane', status: p.lane_jobs ? `${p.lane_jobs} queued` : 'Idle', active: true }, { name: 'Paid APIs', status: 'Blocked', active: false }]);
         const pendingBy = {}; reqs.filter(r => r.status === 'pending').forEach(r => { const d = KIND_DEPT[r.kind] || 'strategist'; pendingBy[d] = (pendingBy[d] || 0) + 1; });
@@ -1318,6 +1323,29 @@
         }
       }
 
+      // What happened, in words, and where to look at it.
+      const EVENT_TEXT = {
+        'approval.requested': 'New item waiting for approval', 'approval.approved': 'Approved', 'approval.rejected': 'Rejected',
+        'approval.changes': 'Changes asked for', 'approval.vetoed': 'Stopped before it went out', 'approval.auto': 'Sent under a standing approval',
+        'lead.found': 'New lead found', 'lead.meeting': 'Meeting booked with a lead', 'lead.won': 'Lead won', 'lead.declined': 'Lead said no thanks',
+        'growth.leads_added': 'New leads added', 'post.published': 'Post published', 'post.handed_off': 'Post ready to put up by hand',
+        'handoff.created': 'New job for a person', 'handoff.done': 'A job was done', 'handoff.cant': "Someone couldn't do a job", 'handoff.claimed': 'Someone took a job',
+        'activity.confirmed': 'Session report confirmed', 'activity.submitted': 'Session report received', 'activity.expected': 'Upcoming session noted',
+        'activity.cancelled': 'Session cancelled', 'activity.postponed': 'Session postponed',
+        'opportunity.submitted': 'Application submitted', 'opportunity.result': 'Application result in',
+        'decision.recorded': 'Decision recorded', 'notes.recorded': 'Notes recorded', 'programme.updated': 'Programme notes updated',
+        'consent.recorded': 'Photo consent recorded', 'consent.withdrawn': 'Photo consent withdrawn', 'media.pending': 'Photos arriving', 'media.deleted': 'Photos deleted',
+        'away.on': 'Away mode on', 'away.off': 'Away mode off', 'away.escalated': 'Urgent: sent to you while away',
+        'system.paused': 'Paused', 'system.resumed': 'Resumed', 'team.added': 'Team member added', 'team.removed': 'Team member removed',
+        'team.delegated': 'Acting founder set', 'pipeline.building': 'New pipeline being built', 'pipeline.built': 'New pipeline built',
+        'campaign.writing': 'Campaign being written'
+      };
+      function eventText(type) { return EVENT_TEXT[type] || cap(words(type)); }
+      function eventView(type) {
+        const area = String(type).split('.')[0];
+        return area === 'approval' ? 'approvals' : /^(post|media|consent)$/.test(area) ? 'social' : /^(lead|growth|handoff|away|pipeline)$/.test(area) ? 'operations' : /^(pa|decision|notes|activity)$/.test(area) ? 'conversations' : area === 'team' ? 'team' : '';
+      }
+
       function addActivity(dept, text, tag = 'INFO') {
         const nowStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST';
         state.activityLog.unshift({ id: 'act-' + Date.now(), time: nowStr, dept, text, tag });
@@ -1417,7 +1445,7 @@
         const pending = state.approvals.filter(a => a.status === 'PENDING').length;
         const html = NAV_ITEMS.map(item => {
           const active = state.activeView === item.id;
-          const badge = item.id === 'approvals' && pending > 0 ? `<span class="px-1.5 py-0.2 rounded bg-crimson/25 text-crimson-hot font-tech text-[10px]">${pending}</span>` : '';
+          const badge = item.id === 'approvals' && pending > 0 ? `<span class="px-1.5 py-px rounded bg-crimson/25 text-crimson-hot font-tech text-[10px]">${pending}</span>` : '';
           return `
             <button type="button" data-nav="${item.id}" class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-semibold tracking-wide transition-all ${active ? 'nav-active' : 'nav-idle'}">
               <span class="flex items-center gap-2.5"><i data-lucide="${item.icon}" class="w-4 h-4 ${active ? 'text-crimson-bright' : ''}"></i><span>${item.label}</span></span>
@@ -1557,7 +1585,7 @@
                 </div>
                 <div class="space-y-2 flex-1 overflow-y-auto scrollbar-thin max-h-64">
                   ${state.activityLog.slice(0, 5).map(a => `
-                    <div class="p-2.5 rounded-lg bg-white/[0.025] border border-white/[0.06] flex items-start justify-between gap-2">
+                    <div ${a.jump ? `data-jump="${a.jump}" role="button" tabindex="0" title="Open"` : ''} class="p-2.5 rounded-lg bg-white/[0.025] border border-white/[0.06] flex items-start justify-between gap-2 ${a.jump ? 'cursor-pointer hover:border-crimson/40' : ''}">
                       <div class="min-w-0">
                         <div class="text-xs font-medium text-[#ECECEC] leading-snug">${escapeHtml(a.text)}</div>
                         <div class="font-tech text-[10px] text-[#76767B] mt-0.5">${escapeHtml(a.dept)} · ${a.time}</div>
@@ -1566,7 +1594,7 @@
                     </div>
                   `).join('')}
                 </div>
-                <div class="p-2.5 rounded-lg bg-black/50 border border-crimson/20 text-[11px] font-tech text-[#C4C4C7] leading-snug">
+                <div data-jump="conversations" role="button" tabindex="0" title="Open the conversation" class="p-2.5 rounded-lg bg-black/50 border border-crimson/20 text-[11px] font-tech text-[#C4C4C7] leading-snug cursor-pointer hover:border-crimson/40">
                   <span class="text-crimson-hot">ARTHUR:</span> ${lastMsg ? escapeHtml(lastMsg.text.slice(0, 120)) + (lastMsg.text.length > 120 ? '...' : '') : ''}
                 </div>
               </div>
@@ -1714,7 +1742,7 @@
 
       // --- D. SOCIAL STUDIO ---
       function renderSocialMedia(root) {
-        const filters = ['all', 'DRAFT', 'AWAITING_APPROVAL', 'SCHEDULED', 'PUBLISHED'];
+        const filters = ['all', 'DRAFT', 'AWAITING_APPROVAL', 'SCHEDULED', 'POST_BY_HAND', 'PUBLISHED'];
         const filtered = state.socialFilter === 'all' ? state.socialPosts : state.socialPosts.filter(p => p.status === state.socialFilter);
         root.innerHTML = `
           <div class="space-y-4">
@@ -1728,12 +1756,14 @@
                   <div class="space-y-2">
                     <div class="flex items-center justify-between font-tech text-[10px]"><span class="text-crimson-hot">${p.platform} · ${p.format}</span><span class="px-2 py-0.5 rounded bg-white/10 text-white">${p.status.replace(/_/g, ' ')}</span></div>
                     <h3 class="text-sm font-bold text-white">${escapeHtml(p.title)}</h3>
+                    ${mediaStrip(p)}
                     <p class="text-xs text-[#A2A2A6] leading-relaxed">${escapeHtml(p.caption)}</p>
                   </div>
                   <div class="pt-3 border-t border-white/[0.07] flex items-center justify-between">
                     <button type="button" data-inspect-post="${p.id}" class="font-tech text-xs text-crimson-hot hover:text-white">INSPECT / EDIT</button>
                     ${p.status === 'AWAITING_APPROVAL' && userCan('posts.approve') ? `<button type="button" data-approve-post="${p.id}" class="px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 font-tech text-[10px] text-emerald-300">APPROVE</button>` : ''}
-                    ${p.status === 'SCHEDULED' ? `<button type="button" data-stop-post="${p.id}" class="px-2.5 py-1 rounded bg-crimson/25 border border-crimson/50 font-tech text-[10px] text-crimson-hot">STOP VETO</button>` : ''}
+                    ${p.status === 'SCHEDULED' && p.vetoRemaining ? `<button type="button" data-stop-post="${p.id}" class="px-2.5 py-1 rounded bg-crimson/25 border border-crimson/50 font-tech text-[10px] text-crimson-hot">STOP VETO</button>` : ''}
+                    ${p.status === 'POST_BY_HAND' ? `<button type="button" data-jump="operations" class="px-2.5 py-1 rounded bg-amber-500/15 border border-amber-500/40 font-tech text-[10px] text-amber-300">YOUR JOB TO POST →</button>` : ''}
                   </div>
                 </div>
               `).join('')}
@@ -1744,7 +1774,13 @@
         root.querySelectorAll('[data-inspect-post]').forEach(b => b.addEventListener('click', () => openPostInspector(b.dataset.inspectPost)));
         root.querySelectorAll('[data-approve-post]').forEach(b => b.addEventListener('click', () => approvePost(b.dataset.approvePost)));
         root.querySelectorAll('[data-stop-post]').forEach(b => b.addEventListener('click', () => stopScheduledPost(b.dataset.stopPost)));
+        root.querySelectorAll('[data-jump]').forEach(b => b.addEventListener('click', () => { state.activeView = b.dataset.jump; renderNav(); renderWorkspace(); }));
         document.getElementById('btn-request-post').addEventListener('click', openRequestPostDialog);
+      }
+      // The photos or cover that go out with the post, so it is approved as it will look.
+      function mediaStrip(p, big) {
+        if (!p.media || !p.media.length) return '';
+        return `<div class="flex gap-1.5 overflow-x-auto scrollbar-thin">${p.media.slice(0, big ? 10 : 4).map((m, i) => `<img src="/dashboard/media/${encodeURIComponent(m)}" alt="Photo ${i + 1} of the post" loading="lazy" class="${big ? 'h-32' : 'h-14'} rounded border border-white/10 object-cover">`).join('')}</div>`;
       }
 
       function openPostInspector(postId) {
@@ -1753,11 +1789,12 @@
         panel.innerHTML = `
           <div class="space-y-4">
             <div class="flex justify-between items-start"><div><div class="font-tech text-xs text-crimson-hot">${p.platform} · ${p.format}</div><h2 class="font-hud text-base font-bold text-white mt-1">${escapeHtml(p.title)}</h2></div><button id="modal-close" type="button" class="p-1 text-[#96969B] hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+            ${mediaStrip(p, true)}
             <textarea id="edit-caption" rows="4" class="w-full rounded-lg bg-black/70 border border-white/15 p-3 text-sm font-tech text-white outline-none">${escapeHtml(p.caption)}</textarea>
             <div class="flex flex-wrap gap-2">
               <button id="btn-save-cap" type="button" class="px-3.5 py-2 rounded-lg bg-white/10 text-xs font-hud tracking-widest text-white">SAVE</button>
               ${p.status === 'AWAITING_APPROVAL' && userCan('posts.approve') ? `<button id="btn-mod-app" type="button" class="px-3.5 py-2 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-xs font-hud text-emerald-300">APPROVE</button>` : ''}
-              ${p.status === 'SCHEDULED' ? `<button id="btn-mod-stop" type="button" class="px-3.5 py-2 rounded-lg bg-crimson text-xs font-hud text-white">STOP PUBLISH</button>` : ''}
+              ${p.status === 'SCHEDULED' && p.vetoRemaining ? `<button id="btn-mod-stop" type="button" class="px-3.5 py-2 rounded-lg bg-crimson text-xs font-hud text-white">STOP PUBLISH</button>` : ''}
             </div>
           </div>
         `;
@@ -1766,7 +1803,7 @@
         document.getElementById('btn-save-cap').addEventListener('click', () => {
           const cap = document.getElementById('edit-caption').value.trim();
           if (!cap || cap === p.caption) { closeModal(); return; }
-          if (p.status !== 'AWAITING_APPROVAL') { showToast('Only a post waiting for approval can be changed.', 'warn'); return; }
+          if (p.status !== 'AWAITING_APPROVAL') { showToast('This post is already decided. Ask Arthur for a new one instead.', 'warn'); return; }
           liveDecide(p.approvalId || p.id, 'changes', 'Use this caption instead:\n' + cap); closeModal();
         });
         const ma = document.getElementById('btn-mod-app'); if (ma) ma.addEventListener('click', () => { approvePost(p.id); closeModal(); });
@@ -1783,14 +1820,14 @@
       }
       function openRequestPostDialog() {
         const panel = document.getElementById('dialog-panel');
-        panel.innerHTML = `<form id="rp-form" class="space-y-3"><h2 class="font-hud text-sm tracking-widest text-white">REQUEST NEW POST</h2><input id="rp-title" type="text" placeholder="Post title / brief..." class="w-full rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-sm font-tech text-white outline-none" required /><select id="rp-plat" class="w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-sm font-tech text-white"><option>Instagram</option><option>LinkedIn</option><option>X</option><option>YouTube</option></select><div class="flex justify-end gap-2 pt-2"><button type="button" id="rp-cancel" class="px-3 py-1.5 rounded bg-white/10 font-tech text-xs">Cancel</button><button type="submit" class="px-4 py-1.5 rounded bg-crimson font-hud text-xs text-white">CREATE DRAFT</button></div></form>`;
+        panel.innerHTML = `<form id="rp-form" class="space-y-3"><h2 class="font-hud text-sm tracking-widest text-white">REQUEST NEW POST</h2><input id="rp-title" type="text" placeholder="What is the post about? e.g. our robotics workshop at Sector 15" class="w-full rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-sm font-tech text-white outline-none" required /><select id="rp-plat" class="w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-sm font-tech text-white"><option>Instagram</option><option>LinkedIn</option><option>X</option></select><div class="flex justify-end gap-2 pt-2"><button type="button" id="rp-cancel" class="px-3 py-1.5 rounded bg-white/10 font-tech text-xs">Cancel</button><button type="submit" class="px-4 py-1.5 rounded bg-crimson font-hud text-xs text-white">CREATE DRAFT</button></div></form>`;
         document.getElementById('dialog-root').classList.remove('hidden');
         document.getElementById('rp-cancel').addEventListener('click', closeDialog);
         document.getElementById('rp-form').addEventListener('submit', (e) => {
           e.preventDefault();
           const t = document.getElementById('rp-title').value.trim(), pl = document.getElementById('rp-plat').value;
           if (t.length < 5) { showToast('Say a little more about the post.', 'warn'); return; }
-          livePost('/api/v1/social/posts', { campaign: 'Command Center', platform: pl, brief: t }).then(j => {
+          livePost('/api/v1/social/posts', { platform: pl, brief: t }).then(j => {
             const r = j.reply || {}; showToast((r.messages || ['Asked for a draft.'])[0], 'ok'); closeDialog();
             state.socialFilter = 'AWAITING_APPROVAL'; refreshLive();
           }).catch(e => showToast(e.message, 'error'));
@@ -1808,10 +1845,10 @@
                 const allowed = userCan(a.requiredPermission);
                 return `
                   <div class="hud-card rounded-xl p-5 space-y-3">
-                    <div class="flex flex-wrap justify-between gap-2"><div><div class="text-sm font-bold text-white">${escapeHtml(a.title)}</div><div class="font-tech text-[11px] text-[#8A8A8E]">${escapeHtml(a.department)} · Required: ${a.requiredPermission} · ${a.requestedAt}</div></div><span class="px-2 py-0.5 rounded font-tech text-[10px] ${a.risk === 'High' ? 'bg-crimson/25 text-crimson-hot' : 'bg-white/10 text-white'}">${a.risk} RISK</span></div>
-                    <p class="text-xs text-[#C4C4C7]">${escapeHtml(a.summary)}</p>
+                    <div class="flex flex-wrap justify-between gap-2"><div><div class="text-sm font-bold text-white">${escapeHtml(a.title)}</div><div class="font-tech text-[11px] text-[#8A8A8E]">${escapeHtml(a.department)} · Needs: ${escapeHtml(a.needsLabel)} · ${a.requestedAt}</div></div><span class="px-2 py-0.5 rounded font-tech text-[10px] ${a.risk === 'High' ? 'bg-crimson/25 text-crimson-hot' : 'bg-white/10 text-white'}">${a.risk} RISK</span></div>
+                    ${a.status === 'PENDING' ? `<pre class="whitespace-pre-wrap font-sans text-xs text-[#C4C4C7] leading-relaxed max-h-80 overflow-y-auto scrollbar-thin">${escapeHtml(a.draft)}</pre>` : `<p class="text-xs text-[#C4C4C7]">${escapeHtml(a.summary)}</p>`}
                     <div class="flex flex-wrap gap-1.5">${a.gateChecks.map(g => `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-tech text-[10px]">✓ ${escapeHtml(g)}</span>`).join('')}</div>
-                    ${a.status === 'PENDING' ? (allowed ? `<div class="pt-2 flex gap-2"><button type="button" data-apr-act="APPROVE" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button><button type="button" data-apr-act="REJECT" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-crimson-hot">REJECT</button></div>` : `<div class="font-tech text-[11px] text-amber-300">🔒 Locked: Role "${state.currentUser.role}" lacks "${a.requiredPermission}".</div>`) : ''}
+                    ${a.status === 'PENDING' ? (allowed ? `<div class="pt-2 flex gap-2"><button type="button" data-apr-act="APPROVE" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button><button type="button" data-apr-act="CHANGES" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-white/[0.05] border border-white/15 font-hud text-[10px] tracking-widest text-[#DCDCDE]">ASK FOR CHANGES</button><button type="button" data-apr-act="REJECT" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-crimson-hot">REJECT</button></div>` : `<div class="font-tech text-[11px] text-amber-300">🔒 Waiting for someone who can ${escapeHtml(a.needsLabel)}.</div>`) : ''}
                   </div>
                 `;
               }).join('') || '<div class="hud-card rounded-xl p-8 text-center font-tech text-xs text-[#8A8A8E]">Queue clear.</div>'}
@@ -1821,8 +1858,25 @@
         root.querySelectorAll('[data-af]').forEach(b => b.addEventListener('click', () => { state.approvalFilter = b.dataset.af; renderWorkspace(); }));
         root.querySelectorAll('[data-apr-act]').forEach(b => b.addEventListener('click', () => {
           const apr = state.approvals.find(x => x.id === b.dataset.aprId); if (!apr) return;
+          if (b.dataset.aprAct === 'CHANGES') { askForChanges(apr); return; }
+          b.disabled = true;
           liveDecide(apr.id, b.dataset.aprAct === 'APPROVE' ? 'approve' : 'reject');
         }));
+      }
+
+      // "Ask for changes" with the note the department rewrites from (the same as "Change" + a note in chat).
+      function askForChanges(apr) {
+        const panel = document.getElementById('dialog-panel');
+        panel.innerHTML = `<form id="ch-form" class="space-y-3"><h2 class="font-hud text-sm tracking-widest text-white">ASK FOR CHANGES</h2><div class="font-tech text-[11px] text-[#8A8A8E]">${escapeHtml(apr.title)}</div><textarea id="ch-note" rows="4" required placeholder="What should change? e.g. shorter, mention the Sector 15 school" class="w-full rounded-lg bg-black/70 border border-white/15 p-3 text-sm font-tech text-white outline-none"></textarea><div class="flex justify-end gap-2 pt-1"><button type="button" id="ch-cancel" class="px-3 py-1.5 rounded bg-white/10 font-tech text-xs">Cancel</button><button type="submit" class="px-4 py-1.5 rounded bg-crimson font-hud text-xs text-white">SEND</button></div></form>`;
+        document.getElementById('dialog-root').classList.remove('hidden');
+        document.getElementById('ch-note').focus();
+        document.getElementById('ch-cancel').addEventListener('click', closeDialog);
+        document.getElementById('ch-form').addEventListener('submit', e => {
+          e.preventDefault();
+          const note = document.getElementById('ch-note').value.trim();
+          if (note.length < 3) { showToast('Say what should change.', 'warn'); return; }
+          liveDecide(apr.id, 'changes', note); closeDialog();
+        });
       }
 
       // --- F. OPERATIONS ---
@@ -1843,15 +1897,48 @@
               <div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">GUIDED HUMAN HAND-OFFS</div>
               ${state.handoffs.map(h => `
                 <div class="hud-card rounded-xl p-5 space-y-2.5">
-                  <div class="flex justify-between"><span class="text-sm font-bold text-white">${escapeHtml(h.title)}</span><span class="font-tech text-[10px] text-amber-300">${h.status}</span></div>
+                  <div class="flex justify-between gap-2"><span class="text-sm font-bold text-white">${escapeHtml(h.title)}</span><span class="font-tech text-[10px] text-amber-300 whitespace-nowrap">${h.status === 'CLAIMED' ? 'YOURS' : 'OPEN'}${h.deadline ? ' · BY ' + escapeHtml(h.deadline).toUpperCase() : ''}</span></div>
+                  ${h.why ? `<div class="text-xs text-[#8A8A8E]">${escapeHtml(h.why)}</div>` : ''}
                   <ol class="list-decimal list-inside text-xs text-[#B2B2B5] space-y-1">${h.steps.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol>
-                  ${h.status !== 'DONE' ? `<button type="button" data-ho="${h.id}" class="px-3 py-1 rounded bg-emerald-500/20 text-emerald-300 font-tech text-xs">MARK DONE</button>` : ''}
+                  ${h.copy.map(([label, text], n) => `
+                    <div class="rounded-lg border border-white/10 bg-black/50 p-2.5 space-y-1.5">
+                      <div class="flex items-center justify-between"><span class="font-tech text-[10px] text-crimson-hot uppercase">${escapeHtml(label)}</span><button type="button" data-ho-copy="${h.id}:${n}" class="px-2 py-0.5 rounded bg-white/10 font-tech text-[10px] text-white">COPY</button></div>
+                      <pre class="whitespace-pre-wrap font-sans text-xs text-[#DCDCDE] max-h-48 overflow-y-auto scrollbar-thin">${escapeHtml(text)}</pre>
+                    </div>`).join('')}
+                  <div class="flex flex-wrap gap-1.5 pt-1">
+                    ${h.link ? `<a href="${escapeHtml(h.link)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1 rounded bg-white/10 font-tech text-xs text-white">OPEN LINK ↗</a>` : ''}
+                    ${h.status === 'OPEN' ? `<button type="button" data-ho-act="claim" data-ho-id="${h.id}" class="px-3 py-1 rounded bg-white/10 font-tech text-xs text-white">I'LL DO IT</button>` : ''}
+                    <button type="button" data-ho-act="done" data-ho-id="${h.id}" class="px-3 py-1 rounded bg-emerald-500/20 text-emerald-300 font-tech text-xs">MARK DONE</button>
+                    <button type="button" data-ho-act="cant" data-ho-id="${h.id}" class="px-3 py-1 rounded bg-crimson/20 text-crimson-hot font-tech text-xs">CAN'T DO IT</button>
+                  </div>
                 </div>
-              `).join('')}
+              `).join('') || '<div class="hud-card rounded-xl p-6 font-tech text-xs text-[#8A8A8E]">Nothing for you to do by hand right now. New jobs also arrive in chat.</div>'}
             </div>
           </div>
         `;
-        root.querySelectorAll('[data-ho]').forEach(b => b.addEventListener('click', () => { const h = state.handoffs.find(x => x.id === b.dataset.ho); if (h) { b.disabled = true; livePost(`/api/v1/live/jobs/${encodeURIComponent(h.id)}/done`, {}).then(j => { if (j.state) hydrate(j.state); showToast('Hand-off completed.', 'ok'); renderNav(); renderWorkspace(); }).catch(e => { b.disabled = false; showToast(e.message, 'error'); }); } }));
+        const jobAct = (id, verb, body, btn) => {
+          if (btn) btn.disabled = true;
+          return livePost(`/api/v1/live/jobs/${encodeURIComponent(id)}/${verb}`, body || {}).then(j => {
+            if (j.state) hydrate(j.state);
+            showToast(j.reply || { claim: "It's yours. Arthur won't nudge anyone else.", done: 'Marked done. Thank you.', cant: 'Noted, with your reason. It stays on the list.' }[verb], 'ok');
+            renderNav(); renderWorkspace();
+          }).catch(e => { if (btn) btn.disabled = false; showToast(e.message, 'error'); });
+        };
+        root.querySelectorAll('[data-ho-copy]').forEach(b => b.addEventListener('click', () => {
+          const [id, n] = b.dataset.hoCopy.split(':'); const h = state.handoffs.find(x => x.id === id); if (!h) return;
+          const text = h.copy[Number(n)][1];
+          (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => showToast('Copied.', 'ok'))
+            .catch(() => showToast('Copy did not work here. Select the text and copy it.', 'warn'));
+        }));
+        root.querySelectorAll('[data-ho-act]').forEach(b => b.addEventListener('click', () => {
+          const id = b.dataset.hoId, verb = b.dataset.hoAct;
+          if (verb !== 'cant') { jobAct(id, verb, {}, b); return; }
+          const panel = document.getElementById('dialog-panel');
+          panel.innerHTML = `<form id="cant-form" class="space-y-3"><h2 class="font-hud text-sm tracking-widest text-white">CAN'T DO IT</h2><textarea id="cant-note" rows="3" required placeholder="What's in the way? e.g. no login for the page" class="w-full rounded-lg bg-black/70 border border-white/15 p-3 text-sm font-tech text-white outline-none"></textarea><div class="flex justify-end gap-2"><button type="button" id="cant-cancel" class="px-3 py-1.5 rounded bg-white/10 font-tech text-xs">Cancel</button><button type="submit" class="px-4 py-1.5 rounded bg-crimson font-hud text-xs text-white">SEND</button></div></form>`;
+          document.getElementById('dialog-root').classList.remove('hidden');
+          document.getElementById('cant-cancel').addEventListener('click', closeDialog);
+          document.getElementById('cant-form').addEventListener('submit', e => { e.preventDefault(); const note = document.getElementById('cant-note').value.trim(); if (!note) return; closeDialog(); jobAct(id, 'cant', { note }); });
+        }));
         wireLiveOperations(root);
       }
 

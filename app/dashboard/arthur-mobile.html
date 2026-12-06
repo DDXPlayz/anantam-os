@@ -329,13 +329,14 @@
           dept: DEPT_INFO[KIND_DEPT[r.kind]] || 'Operations', risk: r.tier >= 3 ? 'HIGH' : r.tier === 2 ? 'MED' : 'LOW',
           status: r.status === 'pending' ? 'PENDING' : r.status === 'approved' ? 'APPROVED' : 'REJECTED',
           summary: (r.status === 'changes_requested' || r.status === 'changes') && r.note ? `Changes asked: ${r.note}` : String(r.draft).slice(0, 280),
-          postId: r.kind === 'post' ? r.id : null, canApprove: r.can_approve !== false
+          draft: String(r.draft), postId: r.kind === 'post' ? r.id : null, canApprove: r.can_approve !== false
         }));
         state.posts = reqs.filter(r => r.kind === 'post' && r.status !== 'rejected' && r.status !== 'blocked').map(r => ({
           id: r.id, title: firstLine(r.draft).slice(0, 70) || 'Untitled post', platform: cap(r.channel),
           format: r.media.length ? `${r.media.length} photo${r.media.length === 1 ? '' : 's'}` : 'Text post',
-          status: r.status === 'pending' ? 'AWAITING_APPROVAL' : r.status === 'approved' ? (r.note === 'standing approval' ? 'SCHEDULED' : 'PUBLISHED') : 'DRAFT',
-          caption: String(r.draft), veto: r.note === 'standing approval' ? 'Veto window open' : null, canApprove: r.can_approve !== false
+          // Approved posts: posted through the platform, handed to a person to post by hand, or still waiting for their time.
+          status: r.status === 'pending' ? 'AWAITING_APPROVAL' : r.status === 'approved' ? (r.published === 'posted' ? 'PUBLISHED' : r.published === 'by_hand' ? 'POST_BY_HAND' : 'SCHEDULED') : 'DRAFT',
+          media: r.media || [], caption: String(r.draft), veto: r.note === 'standing approval' ? 'Veto window open' : null, canApprove: r.can_approve !== false
         }));
         const pendingBy = {}; reqs.filter(r => r.status === 'pending').forEach(r => { const d = KIND_DEPT[r.kind] || 'strategist'; pendingBy[d] = (pendingBy[d] || 0) + 1; });
         const tasksBy = {}; (p.backlog || []).forEach(b => { const m = /^\[([^\]]+)\]/.exec(b); const d = m ? m[1].toLowerCase() : 'strategist'; const k = Object.keys(DEPT_INFO).find(x => d.startsWith(x.slice(0, 5))) || 'strategist'; tasksBy[k] = (tasksBy[k] || 0) + 1; });
@@ -349,7 +350,7 @@
         const pctOf = st => ({ proposed: 15, approved: 35, building: 55, testing: 75, live: 100, done: 100 })[String(st).toLowerCase()] || 25;
         (p.pipelines || []).forEach(line => { const m = /^(.*) \((.*)\): (.*)$/.exec(line) || [null, line, '', '']; ops.push({ title: m[1], dept: cap(m[2]), progress: pctOf(m[3]), status: /live|done/i.test(m[3]) ? 'COMPLETED' : 'ACTIVE' }); });
         state.operations = ops;
-        state.jobs = (p.jobs || []).map(j => ({ id: j.id, title: j.title, claimed: !!j.claimed, due: j.due || '' }));
+        state.jobs = (p.jobs || []).map(j => ({ id: j.id, title: j.title, claimed: !!j.claimed, due: j.due || '', why: j.why || '', steps: j.steps || [], copy: j.copy || [], link: j.link || '' }));
         state.autonomyLanes = (p.lanes || []).map(l => ({ id: l.id, label: cap(l.label), streak: `${l.streak}/${l.threshold}`, grant: !!l.standing, paused: !l.standing }));
         state.team = (p.team || []).slice().sort((a, b) => (b.name === p.person) - (a.name === p.person))
           .map(m => ({ id: m.name, name: cap(m.name), role: m.founder ? 'FOUNDER' : 'MEMBER', grants: m.permissions.length }));
@@ -1202,9 +1203,64 @@
         root.querySelectorAll('[data-mapp]').forEach(b => b.addEventListener('click', () => {
           const item = state.approvals.find(x => x.id === b.dataset.id);
           if (!item) return;
+          if (b.dataset.mapp === 'CHANGES') { openChangesSheet(item); return; }
           root.querySelectorAll(`[data-id="${CSS.escape(item.id)}"]`).forEach(x => { x.disabled = true; });
           liveDecide(item.id, b.dataset.mapp === 'APPROVE' ? 'approve' : 'reject');
         }));
+      }
+
+      // "Ask for changes" with the note the department rewrites from (the same as "Change" + a note in chat).
+      function openChangesSheet(a) {
+        const panel = document.getElementById('detail-sheet-panel');
+        panel.innerHTML = `
+          <div class="w-10 h-1 rounded-full bg-white/20 mx-auto"></div>
+          <div class="flex justify-between items-start"><div><div class="font-tech text-[10px] text-crimson-hot">ASK FOR CHANGES</div><h3 class="font-hud text-sm font-bold text-white mt-0.5">${escapeHtml(a.title)}</h3></div>
+            <button id="det-close" type="button" class="p-1.5 rounded-full bg-white/10 text-[#9AA0B4]"><i data-lucide="x" class="w-4 h-4"></i></button></div>
+          <textarea id="det-note" rows="4" placeholder="What should change? e.g. shorter, mention the Sector 15 school" class="w-full rounded-xl bg-black/70 border border-white/15 p-3 text-sm font-tech text-white outline-none"></textarea>
+          <button id="det-send" type="button" class="w-full py-2.5 rounded-xl bg-crimson font-hud text-[10px] tracking-widest text-white">SEND</button>`;
+        document.getElementById('detail-sheet-root').classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+        document.getElementById('det-close').addEventListener('click', closeDetailSheet);
+        document.getElementById('det-send').addEventListener('click', () => {
+          const note = document.getElementById('det-note').value.trim();
+          if (note.length < 3) { showToast('Say what should change.'); return; }
+          closeDetailSheet(); liveChanges(a.id, note);
+        });
+      }
+      // A hand-off job in full: why, the steps, what to copy, the link, and done / can't.
+      function openJobSheet(id) {
+        const j = state.jobs.find(x => x.id === id); if (!j) return;
+        const panel = document.getElementById('detail-sheet-panel');
+        panel.innerHTML = `
+          <div class="w-10 h-1 rounded-full bg-white/20 mx-auto"></div>
+          <div class="flex justify-between items-start"><div><div class="font-tech text-[10px] text-crimson-hot">HAND-OFF${j.due ? ' · BY ' + escapeHtml(j.due).toUpperCase() : ''}</div><h3 class="font-hud text-sm font-bold text-white mt-0.5">${escapeHtml(j.title)}</h3></div>
+            <button id="det-close" type="button" class="p-1.5 rounded-full bg-white/10 text-[#9AA0B4]"><i data-lucide="x" class="w-4 h-4"></i></button></div>
+          ${j.why ? `<div class="text-xs text-[#9AA0B4]">${escapeHtml(j.why)}</div>` : ''}
+          <ol class="list-decimal list-inside text-xs text-[#DCE0EA] space-y-1">${j.steps.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ol>
+          ${j.copy.map(([label, text], n) => `<div class="rounded-xl border border-white/10 bg-black/50 p-3 space-y-1.5"><div class="flex items-center justify-between"><span class="font-tech text-[10px] text-crimson-hot uppercase">${escapeHtml(label)}</span><button type="button" data-copy-n="${n}" class="px-2.5 py-1 rounded-lg bg-white/10 font-tech text-[10px] text-white">COPY</button></div><pre class="whitespace-pre-wrap font-sans text-xs text-[#DCE0EA] max-h-48 overflow-y-auto scrollbar-none">${escapeHtml(text)}</pre></div>`).join('')}
+          ${j.link ? `<a href="${escapeHtml(j.link)}" target="_blank" rel="noopener noreferrer" class="block text-center py-2.5 rounded-xl bg-white/10 font-hud text-[10px] tracking-widest text-white">OPEN LINK ↗</a>` : ''}
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" data-jverb="done" class="py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/45 font-hud text-[10px] tracking-widest text-emerald-300">DONE</button>
+            <button type="button" data-jverb="cant" class="py-2.5 rounded-xl bg-crimson/20 border border-crimson/50 font-hud text-[10px] tracking-widest text-crimson-hot">CAN'T DO IT</button>
+          </div>
+          <div id="det-cant" class="hidden space-y-2"><input id="det-cant-note" type="text" placeholder="What's in the way?" class="w-full h-10 bg-black/70 border border-white/15 rounded-xl px-3 text-xs font-tech text-white outline-none" /><button id="det-cant-send" type="button" class="w-full py-2.5 rounded-xl bg-crimson font-hud text-[10px] tracking-widest text-white">SEND</button></div>`;
+        document.getElementById('detail-sheet-root').classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+        document.getElementById('det-close').addEventListener('click', closeDetailSheet);
+        const act = (verb, body) => livePost(`/api/v1/live/jobs/${encodeURIComponent(j.id)}/${verb}`, body || {})
+          .then(r => { closeDetailSheet(); showToast(verb === 'done' ? 'Marked done. Thank you.' : 'Noted, with your reason.'); if (r.state) applyPicture(r.state); })
+          .catch(e => showToast(e.message));
+        panel.querySelectorAll('[data-copy-n]').forEach(b => b.addEventListener('click', () => {
+          const text = j.copy[Number(b.dataset.copyN)][1];
+          (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => showToast('Copied.')).catch(() => showToast('Copy did not work here. Select the text and copy it.'));
+        }));
+        panel.querySelector('[data-jverb="done"]').addEventListener('click', () => act('done'));
+        panel.querySelector('[data-jverb="cant"]').addEventListener('click', () => { document.getElementById('det-cant').classList.remove('hidden'); document.getElementById('det-cant-note').focus(); });
+        document.getElementById('det-cant-send').addEventListener('click', () => { const note = document.getElementById('det-cant-note').value.trim(); if (note) act('cant', { note }); });
+      }
+      function mediaStrip(p) {
+        if (!p.media || !p.media.length) return '';
+        return `<div class="flex gap-1.5 overflow-x-auto scrollbar-none">${p.media.slice(0, 10).map((m, i) => `<img src="/dashboard/media/${encodeURIComponent(m)}" alt="Photo ${i + 1} of the post" loading="lazy" class="h-32 rounded-lg border border-white/10 object-cover">`).join('')}</div>`;
       }
 
       function approvalCard(a, compact) {
@@ -1215,11 +1271,12 @@
                   <span class="px-2 py-0.5 rounded bg-white/10 text-white">${a.risk} RISK</span>
                 </div>
                 <div class="text-sm font-bold text-white">${escapeHtml(a.title)}</div>
-                <p class="text-xs text-[#B4BACB] whitespace-pre-line">${escapeHtml(a.summary)}</p>
+                <p class="text-xs text-[#B4BACB] whitespace-pre-line ${a.status === 'PENDING' && !compact ? 'max-h-72 overflow-y-auto scrollbar-none' : ''}">${escapeHtml(a.status === 'PENDING' && !compact ? a.draft : a.summary)}</p>
                 ${a.status !== 'PENDING' ? `<div class="font-hud text-[10px] tracking-widest text-[#8E95A8]">${a.status}</div>` : a.canApprove ? `
                 <div class="grid grid-cols-2 gap-2 pt-2">
                   <button type="button" data-mapp="APPROVE" data-id="${escapeHtml(a.id)}" class="py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/45 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button>
                   <button type="button" data-mapp="REJECT" data-id="${escapeHtml(a.id)}" class="py-2.5 rounded-xl bg-crimson/20 border border-crimson/50 font-hud text-[10px] tracking-widest text-crimson-hot">REJECT</button>
+                  <button type="button" data-mapp="CHANGES" data-id="${escapeHtml(a.id)}" class="col-span-2 py-2.5 rounded-xl bg-white/[0.06] border border-white/15 font-hud text-[10px] tracking-widest text-white">ASK FOR CHANGES</button>
                 </div>` : '<div class="font-tech text-[10px] text-amber-300">Waiting for someone who can approve this.</div>'}
               </div>`;
       }
@@ -1267,7 +1324,7 @@
 
       // --- 4. MOBILE SOCIAL STUDIO ---
       function renderSocialView(root) {
-        const filters = ['ALL', 'AWAITING_APPROVAL', 'SCHEDULED', 'DRAFT', 'PUBLISHED'];
+        const filters = ['ALL', 'AWAITING_APPROVAL', 'SCHEDULED', 'POST_BY_HAND', 'DRAFT', 'PUBLISHED'];
         const list = state.socialFilter === 'ALL' ? state.posts : state.posts.filter(p => p.status === state.socialFilter);
         root.innerHTML = `
           <div class="space-y-3">
@@ -1303,10 +1360,11 @@
             <div><div class="font-tech text-[10px] text-crimson-hot">${escapeHtml(p.platform)} · ${escapeHtml(p.format)}</div><h3 class="font-hud text-sm font-bold text-white mt-0.5">${escapeHtml(p.title)}</h3></div>
             <button id="det-close" type="button" class="p-1.5 rounded-full bg-white/10 text-[#9AA0B4]"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
+          ${mediaStrip(p)}
           <textarea id="det-cap" rows="4" ${pending && p.canApprove ? '' : 'readonly'} class="w-full rounded-xl bg-black/70 border border-white/15 p-3 text-sm font-tech text-white outline-none">${escapeHtml(p.caption)}</textarea>
           <div class="grid grid-cols-2 gap-2">
             ${pending && p.canApprove ? `<button id="det-save" type="button" class="py-2.5 rounded-xl bg-white/10 font-hud text-[10px] tracking-widest text-white">SAVE CAPTION</button>` : '<div></div>'}
-            ${p.status === 'SCHEDULED' ? `<button id="det-stop" type="button" class="py-2.5 rounded-xl bg-crimson font-hud text-[10px] tracking-widest text-white">STOP VETO</button>` : pending && p.canApprove ? `<button id="det-app" type="button" class="py-2.5 rounded-xl bg-emerald-500/25 border border-emerald-500/45 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button>` : ''}
+            ${p.status === 'POST_BY_HAND' ? `<button id="det-job" type="button" class="py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 font-hud text-[10px] tracking-widest text-amber-300">YOUR JOB TO POST →</button>` : p.status === 'SCHEDULED' && p.veto ? `<button id="det-stop" type="button" class="py-2.5 rounded-xl bg-crimson font-hud text-[10px] tracking-widest text-white">STOP VETO</button>` : pending && p.canApprove ? `<button id="det-app" type="button" class="py-2.5 rounded-xl bg-emerald-500/25 border border-emerald-500/45 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button>` : ''}
           </div>
         `;
         document.getElementById('detail-sheet-root').classList.remove('hidden');
@@ -1319,6 +1377,7 @@
           if (!capText || capText === p.caption) return;
           liveChanges(p.id, 'Use this caption instead:\n' + capText);
         });
+        const dj = document.getElementById('det-job'); if (dj) dj.addEventListener('click', () => { closeDetailSheet(); go('operations'); });
         const st = document.getElementById('det-stop'); if (st) st.addEventListener('click', () => { closeDetailSheet(); liveVeto(p.id); });
         const ap = document.getElementById('det-app'); if (ap) ap.addEventListener('click', () => { closeDetailSheet(); liveDecide(p.id, 'approve'); });
       }
@@ -1352,7 +1411,10 @@
           blocks.push(card('HAND-OFFS', state.jobs.map(j => `
             <div class="flex items-center justify-between gap-2 py-1.5 border-b border-white/[0.06] last:border-0">
               <div class="min-w-0"><div class="text-xs font-bold text-white">${escapeHtml(j.title)}</div><div class="font-tech text-[10px] text-[#8E95A8]">${j.claimed ? 'CLAIMED' : 'OPEN'}${j.due ? ' · due ' + escapeHtml(j.due) : ''}</div></div>
-              <button type="button" data-job="${escapeHtml(j.id)}" data-verb="${j.claimed ? 'done' : 'claim'}" class="shrink-0 px-3 py-1 rounded-lg bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">${j.claimed ? 'DONE' : 'CLAIM'}</button>
+              <div class="shrink-0 flex gap-1.5">
+                <button type="button" data-job-open="${escapeHtml(j.id)}" class="px-3 py-1 rounded-lg bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">OPEN</button>
+                ${j.claimed ? '' : `<button type="button" data-job="${escapeHtml(j.id)}" data-verb="claim" class="px-3 py-1 rounded-lg bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">I'LL DO IT</button>`}
+              </div>
             </div>`).join('')));
         }
         if (p.calls) {
@@ -1388,9 +1450,10 @@
         `;
         root.querySelectorAll('[data-job]').forEach(b => b.addEventListener('click', () => {
           b.disabled = true;
-          livePost(`/api/v1/live/jobs/${encodeURIComponent(b.dataset.job)}/${b.dataset.verb}`, {}).then(j => { showToast(b.dataset.verb === 'done' ? 'Hand-off completed.' : 'Claimed.'); if (j.state) applyPicture(j.state); })
+          livePost(`/api/v1/live/jobs/${encodeURIComponent(b.dataset.job)}/${b.dataset.verb}`, {}).then(j => { showToast(b.dataset.verb === 'done' ? 'Marked done. Thank you.' : "It's yours. Arthur won't nudge anyone else."); if (j.state) applyPicture(j.state); })
             .catch(e => { b.disabled = false; showToast(e.message); });
         }));
+        root.querySelectorAll('[data-job-open]').forEach(b => b.addEventListener('click', () => openJobSheet(b.dataset.jobOpen)));
         root.querySelectorAll('[data-free-for]').forEach(f => f.addEventListener('submit', e => {
           e.preventDefault(); const i = f.querySelector('input'); if (!i || !i.value.trim()) return;
           liveTalk({ text: `free for ${f.dataset.freeFor}: ${i.value.trim()}` }).then(j => { showToast((j.messages || ['Done.'])[0]); i.value = ''; refreshLive(); }).catch(err => showToast(err.message));

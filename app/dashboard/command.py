@@ -146,6 +146,8 @@ def _requests(state, person: str) -> list[dict]:
     if desk is None:
         return []
     since = datetime.now(timezone.utc).timestamp() - 7 * 86400
+    org = getattr(state, "org", None)
+    published = getattr(getattr(org, "publisher", None), "published", None) or {}
     out = []
     for r in sorted(desk.requests.values(), key=lambda r: r.created_at, reverse=True):
         if r.status.value != "pending" and r.created_at.timestamp() < since:
@@ -154,6 +156,9 @@ def _requests(state, person: str) -> list[dict]:
                     "status": r.status.value, "needs": r.needs, "drafted_by": r.drafted_by,
                     "decided_by": r.decided_by, "note": r.note, "media": list(r.media),
                     "created_at": r.created_at.isoformat(), "can_approve": desk.access.can(person, r.needs),
+                    # A post that went out: "posted" through the platform, "by_hand" when it became a job for a person.
+                    "published": (None if r.id not in published else
+                                  "by_hand" if published[r.id] == "manual" else "posted"),
                     "draft": str(r.draft)[:60000 if r.action.kind == "email_batch" else 4000]})
     return out[:80]
 
