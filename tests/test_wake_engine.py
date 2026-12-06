@@ -260,8 +260,9 @@ class TestGate(unittest.TestCase):
 
     def test_unanswered_check_expires(self):
         self.gate.decide(hit(0.6))
-        self.tick(7)
-        self.assertEqual(self.gate.decide(hit(1.0, "yes", position="followup")), "act")   # just a follow-up now
+        self.tick(11)
+        self.assertEqual(self.gate.decide(hit(1.0, "yes", position="followup")), "ignore")   # a stray "yes"
+        self.assertEqual(self.gate.decide(hit(0.9, "what about tomorrow", position="followup")), "act")
         self.assertEqual(self.gate.last.reason, "follow-up")
 
     def test_cooldown_and_short_clicks(self):

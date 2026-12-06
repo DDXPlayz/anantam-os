@@ -662,6 +662,26 @@
         return heard.filter(w => said.has(w)).length / heard.length >= 0.6;
       }
 
+      // Confidence before acting (ADR-0013): how sure the name match is, times the recogniser's own confidence.
+      // Chrome gives a confidence only on final results; when it gives none, 0.82 is assumed, so a clear "Arthur"
+      // still acts and a mishearing ("author", 0.8) is checked with "Did you call me?" first.
+      const WAKE_TH = { act_at: 0.8, confirm_at: 0.55 };
+      function resultsConfidence(results, from) {
+        let low = 1, seen = false;
+        for (let i = from; i < results.length; i++) {
+          const c = results[i].isFinal ? Number(results[i][0].confidence) : 0;
+          if (c > 0) { low = Math.min(low, c); seen = true; }
+        }
+        return seen ? Math.round(low * 1000) / 1000 : null;
+      }
+      function wakeConfidence(nameScore, srConf) {
+        return Math.round(nameScore * (srConf == null ? 0.82 : srConf) * 1000) / 1000;
+      }
+      function localWakeDecision(conf, th) {
+        return conf >= th.act_at ? 'act' : conf >= th.confirm_at ? 'confirm' : 'ignore';
+      }
+      function isYes(text) { return /^(yes|yeah|yep|yup|haan|han|ha|sure|correct|i did|go ahead|ok|okay)\b/i.test(String(text || '').trim()); }
+
       const ONLY_CUE = /^(stop|wait|hold on|cancel|shut up|quiet|enough|never ?mind|ok|okay|hmm|hm)[\s.!,]*$/i;
 
       // Two-Stage Interruption Classifier (Noise vs Backchannel vs True Barge-In)
@@ -877,6 +897,7 @@
         return s.replace(/\s+/g, ' ').trim();
       }
       function startRecognition() {
+        loadWakeSettings();
         const Rec = SR(); if (!Rec) return false;
         try {
           if (speechRec) { try { speechRec.onend = null; speechRec.abort(); } catch (_) {} }
@@ -904,6 +925,7 @@
         srLen = results.length;
         if (srDropAt && Date.now() > srDropAt) { srBase = Math.max(srBase, srDropLen); srDropAt = 0; }
         const lastIsFinal = results.length && results[results.length - 1].isFinal;
+        lastResults = results;
         const fresh = resultsText(results, srBase);
         if (!fresh) return;
         if (isEcho(fresh)) { if (lastIsFinal) srBase = srLen; return; }
@@ -914,11 +936,12 @@
           if (cls === 'BACKCHANNEL') { if (lastIsFinal) srBase = srLen; return; }
           cancelSpeech(); state.voice.awakeUntil = now + 10000;
         }
-        const awake = now < state.voice.awakeUntil || !!pendingTurn;
+        const awake = now < state.voice.awakeUntil || now < confirmUntil || !!pendingTurn;
         if (!awake) {
           const w = detectWakePhrase(fresh);
           if (!w.matched) { if (lastIsFinal && !srDropAt) { srDropAt = now + 3000; srDropLen = srLen; } return; }
           srDropAt = 0;
+          wakeTurn = { score: w.score, position: w.index <= 1 ? 'start' : 'end' };
           setOrb('WAKE_DETECTED', 'WAKE WORD "ARTHUR" DETECTED');
         }
         pendingTurn = stripWake(fresh);
@@ -930,9 +953,67 @@
       function flushTurn() {
         if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
         const text = (pendingTurn || '').trim();
+        const srConf = lastResults ? resultsConfidence(lastResults, srBase) : null;
+        const woke = wakeTurn; wakeTurn = null;
         pendingTurn = ''; srBase = srLen; srDropAt = 0;
-        if (text.length < 2 || ONLY_CUE.test(text)) { if (state.voice.armed && !state.voice.isSpeaking) setOrb('LISTENING', 'LISTENING...'); return; }
+        const answering = Date.now() < confirmUntil;
+        if (answering) { confirmUntil = 0; if (text) return answerWakeCheck(text, srConf); }
+        if (woke && (text.length >= 2 || !text)) return gateWake(text, woke, srConf);
+        if (text.length < 2 || ONLY_CUE.test(text)) {
+          if (state.voice.armed && !state.voice.isSpeaking) setOrb('LISTENING', 'LISTENING...');
+          return;
+        }
         dispatchMobileCommand(text, 'voice');
+      }
+      async function gateWake(text, woke, srConf) {
+        const conf = wakeConfidence(woke.score, srConf);
+        const position = text ? woke.position : 'only';
+        const d = await wakeDecide({ confidence: conf, wake_score: woke.score, stt_confidence: srConf, transcript: text, position, arthur_speaking: !!state.voice.isSpeaking });
+        (() => {})('WAKE', `${d.action} · confidence ${Math.round(conf * 100)}% (${d.reason || ''})`);
+        actOnWake(d, text);
+      }
+      async function answerWakeCheck(text, srConf) {
+        const d = await wakeDecide({ confidence: srConf == null ? 0.82 : srConf, stt_confidence: srConf, transcript: text, position: 'followup' });
+        (() => {})('WAKE', `answer "${text}": ${d.action} (${d.reason || ''})`);
+        actOnWake(d, text);
+      }
+      function actOnWake(d, text) {
+        const now = Date.now();
+        if (d.action === 'act') {
+          const cmd = String(d.command || '').trim();
+          state.voice.awakeUntil = Math.max(state.voice.awakeUntil, now + 8000);
+          if (cmd.length >= 2 && !ONLY_CUE.test(cmd)) { dispatchMobileCommand(cmd, 'voice'); return; }
+          setOrb('LISTENING', 'LISTENING...');
+          return;
+        }
+        if (d.action === 'confirm') {
+          confirmUntil = now + 10000;   // covers "Did you call me?" plus the follow-up window after it
+          state.voice.awakeUntil = 0;
+          speakArthur(d.say || 'Did you call me?');
+          return;
+        }
+        state.voice.awakeUntil = 0;
+        setOrb('IDLE', 'MIC ARMED · SAY "ARTHUR"');
+      }
+      // The server's wake gate decides (thresholds, "Did you call me?", false-trigger memory, score log);
+      // if it can't be reached, the same thresholds decide here.
+      let wakeTurn = null, lastResults = null, confirmUntil = 0, heldLocal = null;
+      function loadWakeSettings() {
+        fetch('/api/v1/live/wake/settings', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null)
+          .then(j => { if (j && j.act_at) { WAKE_TH.act_at = j.act_at; WAKE_TH.confirm_at = j.confirm_at; } }).catch(() => {});
+      }
+      async function wakeDecide(body) {
+        try { return await livePost('/api/v1/live/wake/decide', Object.assign({ engine: 'browser', phrase: 'arthur', duration_ms: 800 }, body)); }
+        catch (_) {
+          if (body.position === 'followup') {
+            const held = heldLocal; heldLocal = null;
+            return isYes(body.transcript) && held != null ? { action: 'act', command: held, reason: 'confirmed (offline)' }
+              : { action: body.transcript ? 'act' : 'ignore', command: body.transcript, reason: 'follow-up (offline)' };
+          }
+          const action = localWakeDecision(body.confidence, WAKE_TH);
+          if (action === 'confirm') heldLocal = body.transcript;
+          return { action, command: body.transcript, say: 'Did you call me?', reason: 'decided offline' };
+        }
       }
       // Drop back to wake-word standby once the follow-up window closes.
       setInterval(() => {

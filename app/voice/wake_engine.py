@@ -376,7 +376,7 @@ class WakeSettings:
     act_at: float | None = None            # overrides the sensitivity's numbers when set
     confirm_at: float | None = None
     confirm_window_s: float = 2.0          # a second hit this soon turns "confirm" into "act"
-    answer_window_s: float = 6.0           # how long "Did you call me?" waits for yes or no
+    answer_window_s: float = 10.0          # how long "Did you call me?" waits for yes or no
     cooldown_s: float = 1.5                # after acting, ignore new wakes this long (echoes, double fires)
     speaking_margin: float = 0.10          # while Arthur talks, a wake must clear act_at by this much
     min_duration_ms: int = 250             # shorter than this is a click or a cough
@@ -522,6 +522,8 @@ class WakeGate:
             self.pending = None                                    # a fresh wake: judge it on its own
 
         if hit.position == "followup":
+            if yes_or_no(hit.transcript) and len(hit.transcript.split()) <= 3:
+                return D("ignore", "a yes or no with no question open")
             need = act if speaking else confirm
             if hit.confidence >= need and hit.transcript.strip():
                 return D("act", "follow-up", hit.transcript)
