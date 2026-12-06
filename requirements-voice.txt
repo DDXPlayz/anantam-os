@@ -1,0 +1,5 @@
+# Optional: the wake word engine and the microphone, on the founder's PC only (ADR-0013).
+# Without these, the wake check uses local Whisper alone ("stt" engine); the server never needs them.
+openwakeword==0.6.0
+onnxruntime>=1.18
+sounddevice>=0.5

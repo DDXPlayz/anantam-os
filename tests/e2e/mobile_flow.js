@@ -13,9 +13,9 @@ function fakes() {
     start() {} abort() {} stop() {}
   }
   window.SpeechRecognition = FakeSR; window.webkitSpeechRecognition = FakeSR;
-  window.__hear = (text) => {
+  window.__hear = (text, confidence = 0.93) => {
     const r = window.__sr; if (!r) return false;
-    const res = [{ transcript: text }]; res.isFinal = true; r.results.push(res);
+    const res = [{ transcript: text, confidence }]; res.isFinal = true; r.results.push(res);
     r.onresult({ resultIndex: r.results.length - 1, results: r.results });
     return true;
   };
@@ -70,6 +70,17 @@ function check(ok, what) { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok
   await p.evaluate(() => window.__hear(window.__spoken[0]));     // his own voice from the speaker
   await p.waitForTimeout(1500);
   check((await p.evaluate(() => window.__spoken.length)) === 1, 'echo of his own voice is not a command');
+  // Confidence before acting (ADR-0013): wait for standby, then an unsure wake gets "Did you call me?".
+  await p.waitForTimeout(10500);
+  await p.evaluate(() => window.__hear('hey author, show me my reminders', 0.8));
+  await p.waitForTimeout(3500);
+  const asked = await p.evaluate(() => window.__spoken.slice(-1)[0] || '');
+  check(/did you call me/i.test(asked), 'an unsure wake asks "Did you call me?" first: ' + asked);
+  await p.waitForTimeout(1500);
+  await p.evaluate(() => window.__hear('yes'));
+  await p.waitForTimeout(3500);
+  const conv2 = await p.evaluate(() => JSON.parse(sessionStorage.getItem('arthur_mobile_conv') || '[]'));
+  check(conv2.some(m => m.role === 'user' && m.text === 'show me my reminders'), '"yes" sends the original request');
   await p.click('#mob-orb-host'); await p.click('#mob-orb-host'); await p.waitForTimeout(300);
 
   // Approve one and reject one, through the real desk.

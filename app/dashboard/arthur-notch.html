@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>A.R.T.H.U.R.</title>
+<link rel="stylesheet" href="/api/v1/ui/vendor/fonts.css" />
+<style>
+  /* The notch that drops from the top of the screen when Arthur is called (ADR-0014). Kit look: black,
+     neutral greys, blood red, red corner frames, Orbitron / Rajdhani / Share Tech Mono. */
+  :root { --crimson: #D00018; --crimson-bright: #FF1F2D; --crimson-soft: #FF4A4F; --ink: #E8E8EA; --mute: #8A8A90; }
+  html, body { margin: 0; background: transparent; overflow: hidden; user-select: none; }
+  body { font-family: 'Rajdhani', 'Segoe UI', sans-serif; color: var(--ink); display: flex; justify-content: center; }
+  #notch { position: relative; margin-top: 0; width: 400px; min-height: 64px; box-sizing: border-box; padding: 12px 16px 12px 14px;
+    background: #000; border: 1px solid #1E1E22; border-top: 0; border-radius: 0 0 22px 22px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.6), 0 0 0 1px rgba(208,0,24,.08);
+    transform: translateY(-110%); transition: transform .28s cubic-bezier(.2,.9,.25,1); }
+  #notch.show { transform: translateY(0); }
+  .corner { position: absolute; width: 10px; height: 10px; border-color: var(--crimson-bright); border-style: solid; opacity: .9; }
+  .c-bl { left: 6px; bottom: 6px; border-width: 0 0 2px 2px; }
+  .c-br { right: 6px; bottom: 6px; border-width: 0 2px 2px 0; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  #orb { flex: none; width: 34px; height: 34px; border-radius: 50%; position: relative;
+    background: radial-gradient(circle at 50% 45%, var(--crimson-soft), var(--crimson) 55%, #3a0007 100%);
+    box-shadow: 0 0 18px rgba(255,31,45,.55); }
+  #orb::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 1px solid rgba(255,31,45,.5);
+    transform: scale(var(--level, 1)); transition: transform .08s linear; }
+  body.thinking #orb { animation: spin 1.2s linear infinite; background: conic-gradient(var(--crimson-bright), #200005, var(--crimson-bright)); }
+  body.maybe #orb { background: radial-gradient(circle, #5a5a60, #202024); box-shadow: none; }
+  body.micoff #orb { background: #202024; box-shadow: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .label { font-family: 'Share Tech Mono', monospace; font-size: 10px; letter-spacing: .22em; color: var(--crimson-soft); text-transform: uppercase; }
+  .name { font-family: 'Orbitron', sans-serif; font-size: 12px; letter-spacing: .3em; color: var(--ink); }
+  #text { font-size: 16px; line-height: 1.3; margin-top: 2px; max-height: 6.6em; overflow-y: auto; }
+  #heard { font-size: 13px; color: var(--mute); margin-top: 2px; }
+  .buttons { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button { font-family: 'Share Tech Mono', monospace; font-size: 11px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--ink); background: #0E0E10; border: 1px solid #2A2A2E; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  button:hover { border-color: var(--crimson-bright); }
+  button.primary { background: var(--crimson); border-color: var(--crimson); }
+  #mic { margin-left: auto; flex: none; font-size: 10px; padding: 4px 8px; }
+  #mic.off { background: #2a0006; border-color: var(--crimson-bright); color: var(--crimson-soft); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="notch" role="status" aria-live="polite">
+  <span class="corner c-bl"></span><span class="corner c-br"></span>
+  <div class="row">
+    <div id="orb"></div>
+    <div style="flex:1;min-width:0">
+      <div class="row"><span class="name">ARTHUR</span><span class="label" id="label">LISTENING</span></div>
+      <div id="heard" hidden></div>
+      <div id="text"></div>
+    </div>
+    <button id="mic" type="button" title="Microphone on or off (Ctrl+Alt+M)">MIC ON</button>
+  </div>
+  <div class="buttons" id="buttons"></div>
+</div>
+<script>
+'use strict';
+// Everything the notch does goes through the existing, signed-in paths: /dashboard/talk/voice for the command
+// (transcribed through the router, then the Dispatcher), /api/v1/live/voice/speak for the reply. The desktop app
+// gives this page a small bridge (window.arthurDesktop) to the wake service; without it the page says so.
+const bridge = window.arthurDesktop;
+const $ = id => document.getElementById(id);
+const N = { csrf: '', engine: 'browser-neural', hideTimer: null, audio: null, mic: true };
+
+function setLabel(t) { $('label').textContent = t; }
+function setText(t) { $('text').textContent = t || ''; }
+function setHeard(t) { $('heard').hidden = !t; $('heard').textContent = t ? `"${t}"` : ''; }
+function mode(m) { document.body.className = m; }
+function buttons(list) {
+  const box = $('buttons'); box.innerHTML = '';
+  for (const b of list) {
+    const el = document.createElement('button'); el.type = 'button'; el.textContent = b.label;
+    if (b.primary) el.className = 'primary';
+    el.onclick = b.run; box.appendChild(el);
+  }
+}
+function show(keepMs) {
+  $('notch').classList.add('show');
+  clearTimeout(N.hideTimer);
+  if (keepMs) N.hideTimer = setTimeout(hide, keepMs);
+}
+function hide() {
+  $('notch').classList.remove('show');
+  setTimeout(() => bridge && bridge.hide(), 300);
+}
+function micButton(on) {
+  N.mic = on; const b = $('mic');
+  b.textContent = on ? 'MIC ON' : 'MIC OFF'; b.classList.toggle('off', !on);
+}
+const openCenter = { label: 'Command center', run: () => { bridge && bridge.openCenter(); hide(); } };
+
+async function session() {
+  const r = await fetch('/api/v1/live/state', { credentials: 'same-origin' });
+  if (r.status === 401) return false;
+  const j = await r.json(); N.csrf = j.csrf || '';
+  try { const p = await (await fetch('/api/v1/live/prefs', { credentials: 'same-origin' })).json();
+        N.engine = (p.prefs || p).ttsEngine || N.engine; } catch (_) {}
+  return true;
+}
+
+async function sendUtterance(id) {
+  mode('thinking'); setLabel('THINKING'); setText(''); buttons([]); show();
+  try {
+    if (!N.csrf && !(await session())) return signIn();
+    const wav = await bridge.utterance(id);
+    if (!wav) { setLabel('MISSED'); setText('I lost that recording. Say it again?'); return show(5000); }
+    let r = await post(wav);
+    if (r.status === 403 && await session()) r = await post(wav);     // the page token rotated
+    if (r.status === 401) return signIn();
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { mode('error'); setLabel('PROBLEM'); setText(j.detail || 'Something went wrong.'); buttons([openCenter]); return show(8000); }
+    reply(j);
+  } catch (e) { mode('error'); setLabel('OFFLINE'); setText('I can\'t reach the Arthur server. Is it running?'); buttons([openCenter]); show(8000); }
+}
+function post(wav) {
+  return fetch('/dashboard/talk/voice', { method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'audio/wav', 'X-CSRF': N.csrf }, body: wav });
+}
+
+function reply(j) {
+  mode('reply'); setLabel('REPLY'); setHeard(j.heard || '');
+  const said = (j.messages || []).join('\n\n'); setText(said);
+  const list = [openCenter];
+  for (const b of (j.buttons || []).slice(0, 3)) {
+    const [value, label] = Array.isArray(b) ? b : [b.id || b.value, b.title || b.label];   // talk.py: [id, title]
+    list.unshift({ label: String(label).slice(0, 24), run: () => press(String(value)) });
+  }
+  list.push({ label: 'Dismiss', run: hide });
+  buttons(list); show();
+  speak(said).finally(() => show(j.buttons && j.buttons.length ? 20000 : 6000));
+}
+async function press(value) {
+  const r = await fetch('/dashboard/talk', { method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF': N.csrf }, body: JSON.stringify({ button: value }) });
+  if (r.ok) reply(await r.json());
+}
+
+async function speak(text) {
+  if (!text) return;
+  const say = text.replace(/https?:\/\/\S+/g, 'the link').slice(0, 1200);
+  bridge && bridge.speaking(true);
+  try {
+    if (N.engine !== 'browser-neural') {
+      const r = await fetch('/api/v1/live/voice/speak', { method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF': N.csrf }, body: JSON.stringify({ text: say, engine: N.engine }) });
+      if (r.ok) {
+        const url = URL.createObjectURL(await r.blob());
+        N.audio = new Audio(url);
+        await new Promise(res => { N.audio.onended = N.audio.onerror = res; N.audio.play().catch(res); });
+        URL.revokeObjectURL(url); N.audio = null;
+        return;
+      }
+    }
+    if (window.speechSynthesis) await new Promise(res => {
+      const u = new SpeechSynthesisUtterance(say); u.rate = 1.02; u.onend = u.onerror = res;
+      speechSynthesis.speak(u); setTimeout(res, 60000);
+    });
+  } finally { bridge && bridge.speaking(false); }
+}
+function stopSpeaking() {
+  try { if (N.audio) N.audio.pause(); if (window.speechSynthesis) speechSynthesis.cancel(); } catch (_) {}
+}
+
+function signIn() {
+  mode('error'); setLabel('SIGN IN'); setText('Sign in once in the command center, then call me again.');
+  buttons([{ label: 'Sign in', primary: true, run: () => { bridge && bridge.openCenter('/login'); hide(); } }]);
+  show(15000);
+}
+
+function onEvent(ev) {
+  switch (ev.type) {
+    case 'hello': case 'mic': micButton(!!ev.mic || ev.on === true); if (ev.type === 'mic') {
+      mode(N.mic ? 'listening' : 'micoff'); setLabel(N.mic ? 'MIC ON' : 'MIC OFF');
+      setText(N.mic ? 'Listening for "Arthur" again.' : 'Microphone closed. I can\'t hear anything until you turn it back on.');
+      setHeard(''); buttons([]); show(3000); } break;
+    case 'wake':
+      stopSpeaking(); mode('listening'); setLabel(ev.engine === 'hotkey' ? 'GO AHEAD' : 'LISTENING');
+      setHeard(''); setText(ev.said ? '' : 'Yes?'); buttons([{ label: 'Cancel', run: hide }]); show();
+      session().catch(() => {}); break;
+    case 'maybe':
+      mode('maybe'); setLabel(`${Math.round((ev.confidence || 0) * 100)}% SURE`); setHeard('');
+      setText('Did you call me?');
+      buttons([{ label: 'Yes', primary: true, run: () => bridge.confirm('yes') }, { label: 'No', run: () => { bridge.confirm('no'); hide(); } }]);
+      show(4500); break;
+    case 'utterance': sendUtterance(ev.id); break;
+    case 'timeout': setLabel('IDLE'); setText('I\'ll be here.'); buttons([]); show(1500); break;
+    case 'error': mode('error'); setLabel('NOTICE'); setText(ev.message || ''); buttons([openCenter]); show(8000); break;
+    case 'level': document.documentElement.style.setProperty('--level', String(1 + Math.min(0.5, (ev.level || 0) / 8000))); break;
+  }
+}
+
+$('mic').onclick = () => bridge && bridge.setMic(!N.mic);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { stopSpeaking(); hide(); } });
+if (bridge) { bridge.onEvent(onEvent); session().catch(() => {}); }
+else { setLabel('DESKTOP ONLY'); setText('This pop-up belongs to the Arthur desktop app.'); show(); }
+</script>
+</body>
+</html>
