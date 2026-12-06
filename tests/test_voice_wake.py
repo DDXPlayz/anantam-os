@@ -112,7 +112,8 @@ class WakeConfidenceTests(unittest.TestCase):
         clear = run([("detectWakePhrase", "Arthur what's next")])[0]["score"]
         sound_alike = run([("detectWakePhrase", "hey author what's next")])[0]["score"]
         th = {"act_at": 0.8, "confirm_at": 0.55}
-        got = run([("localWakeDecision", round(clear * 0.9, 3), th), ("localWakeDecision", round(sound_alike * 0.9, 3), th)])
+        got = run([("localWakeDecision", round(clear * 0.9, 3), th),
+                   ("localWakeDecision", round(sound_alike * 0.9, 3), th)])
         self.assertEqual(got, ["act", "confirm"])
 
     def test_yes_answers(self):
