@@ -332,7 +332,7 @@ def local_speech(provider: str, *, client: httpx.Client | None = None,
     return call
 
 
-# Local speech to text: faster-whisper behind an OpenAI-shaped server (speaches, port 8000) on the founder's PC.
+# Local speech to text: faster-whisper behind an OpenAI-shaped server (speaches, port 8001) on the founder's PC.
 # Private addresses only. "transcribe" returns text like every other route; "transcribe_scored" returns the text
 # with Whisper's own confidence, which the wake word check needs (app/voice/stt.py).
 LOCAL_WHISPER_ENV = "WHISPER_URL"

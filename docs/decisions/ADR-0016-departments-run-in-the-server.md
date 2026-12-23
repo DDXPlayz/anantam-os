@@ -1,4 +1,4 @@
-# ADR-0014: Departments do their Claude work inside the server
+# ADR-0016: Departments do their Claude work inside the server
 
 Date: 5 Dec 2026. Status: accepted (built on branch claude/project-thread-u8hnso).
 

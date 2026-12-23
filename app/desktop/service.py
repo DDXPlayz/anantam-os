@@ -77,7 +77,6 @@ class WakeService:
         self.utterances: OrderedDict[str, bytes] = OrderedDict()
         self._lock = threading.RLock()
         self._audio = bytearray()
-        self._send_this = False         # the phrase that woke Arthur also holds the command
         self._skip_current = False      # the phrase that woke Arthur was only the name
         self._last_phrase = b""         # the phrase that just ended, for engines that decide after the pause
         self._maybe_audio, self._maybe_said = b"", ""     # the phrase that made Arthur ask "Did you call me?"
@@ -215,7 +214,6 @@ class WakeService:
     def _wake(self, hit, engine: str = "hotkey") -> None:
         said_more = bool(hit is not None and _has_words(_get(hit, "transcript")))
         in_phrase = self.seg.speaking
-        self._send_this = said_more and in_phrase           # "Arthur, what's on today": send this phrase
         self._skip_current = in_phrase and not said_more     # "Arthur." then a pause: the command comes next
         self._deadline = self.clock() + float(self.cfg["followup_s"])
         self.state = "awake"
@@ -251,7 +249,6 @@ class WakeService:
             self.utterances.popitem(last=False)
         seconds = round(len(self._audio) / 32000, 2)
         self._audio.clear()
-        self._send_this = False
         self._set("idle")
         self.emit("utterance", id=uid, seconds=seconds)
 

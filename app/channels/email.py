@@ -104,11 +104,6 @@ class MailboxPool:
     def configured(self) -> bool:
         return any(s.configured for s in self.senders)
 
-    def department_capacity(self, department: str, today) -> int:
-        """Today's safe sends for one department: its own mailboxes plus the shared ones."""
-        return sum(max(0, self._room(s, today)) for s in self.senders
-                   if s.configured and self.owners.get(s.user) in (department, None))
-
     def capacity(self, today) -> int:
         from datetime import date
         return sum(self.ramp(date.fromisoformat(self.first_send[s.user]) if s.user in self.first_send else None,

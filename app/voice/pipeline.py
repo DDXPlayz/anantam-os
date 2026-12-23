@@ -1,28 +1,14 @@
-"""Local-first voice pipeline primitives for A.R.T.H.U.R. (Zero Paid AI).
+"""Turn-taking for the microphone (16 kHz PCM): keep the opening of a sentence, end it only after a real pause.
 
-Solves three core pain points in the legacy browser SpeechRecognition loop:
-1. Clipped sentence openings -> PreRollRingBuffer retains the last `pre_roll_ms`
-   of 16 kHz PCM audio and prepends it whenever VAD detects speech onset.
-2. Premature first-syllable dispatch -> TurnStateMachine enforces configurable
-   minimum speech duration, mid-sentence pause grace, and endpoint silence.
-3. False interruptions -> BackchannelFilter ignores brief acknowledgements
-   ("hmm", "okay", "right") while Arthur is speaking, while genuine speech
-   immediately cancels the active TTS stream.
+PreRollRingBuffer holds the last `pre_roll_ms` and puts it in front once speech starts, so first syllables survive.
+UtteranceAccumulator needs `min_speech_ms` of speech to start and `endpoint_silence_ms` of silence to finish.
+Used by the wake word engine (app/voice/wake_engine.py). Speaking goes through the router, not from here.
 """
 
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Protocol
-from collections.abc import AsyncIterator
-import re
-
-
-DEFAULT_BACKCHANNELS = frozenset({
-    "hmm", "hm", "uh huh", "uh-huh", "mm hmm", "mm-hmm",
-    "okay", "ok", "right", "yeah", "yep", "got it", "sure",
-})
 
 
 @dataclass
@@ -31,12 +17,7 @@ class VoiceConfig:
     frame_ms: int = 20
     pre_roll_ms: int = 600
     min_speech_ms: int = 240
-    pause_grace_ms: int = 650
     endpoint_silence_ms: int = 1100
-    backchannel_filter: bool = True
-    tts_engine: str = "kokoro-82m"
-    tts_voice: str = "bm_george"
-    kokoro_base_url: str = "http://127.0.0.1:8880/v1"
 
 
 class PreRollRingBuffer:
@@ -57,11 +38,6 @@ class PreRollRingBuffer:
 
     def __len__(self) -> int:
         return len(self._frames)
-
-
-def is_backchannel(transcript: str, extra: frozenset[str] = DEFAULT_BACKCHANNELS) -> bool:
-    cleaned = re.sub(r"[^a-z\s-]", "", transcript.lower()).strip()
-    return cleaned in extra
 
 
 @dataclass
@@ -114,10 +90,3 @@ class UtteranceAccumulator:
         self._in_speech = False
         self._speech_ms = 0
         self._silence_ms = 0
-
-
-class VoiceSynthesizer(Protocol):
-    """Pluggable self-hosted TTS interface (Kokoro-82M primary, Piper fallback)."""
-
-    async def stream_pcm(self, text: str, voice: str) -> AsyncIterator[bytes]:
-        ...

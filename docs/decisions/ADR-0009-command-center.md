@@ -34,7 +34,9 @@ loaded Tailwind, three.js, Lucide and Google Fonts from CDNs. The router used na
 - **Gaze face sign-in and passkeys.** They run in the browser only; the face vector stays in that browser's storage
   and never reaches the server. They don't sign anyone in: the session is still the one-time chat link, and
   "switch user" can't act as someone else. A face template is biometric data.
-- **Kokoro / Chatterbox / Piper voice engines** (`app/voice/kokoro_tts.py`, `chatterbox_tts.py`). The files are in,
+- **(Settled 23 Dec 2026: Kokoro and Chatterbox now speak through the router's `speak` routes, and the kit's unused
+  engine files, `/api/v1/voice/ws`, `/api/v1/events` and `/api/v1/bootstrap` were removed.)**
+  **Kokoro / Chatterbox / Piper voice engines** (`app/voice/kokoro_tts.py`, `chatterbox_tts.py`). The files are in,
   but nothing calls them: the voice picker still speaks with the browser's voice. Wiring them would call a local
   model outside the router, which CLAUDE.md forbids, so they would first need a router route.
 - **Hands-free** uses the browser's speech service (Google in Chrome), as in ADR-0007.

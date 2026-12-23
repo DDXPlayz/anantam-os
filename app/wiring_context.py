@@ -20,11 +20,6 @@ def backlog_from(d: dict) -> BacklogItem:
                        created_at=d["created_at"], id=d["id"])
 
 
-def current_programme(org) -> str | None:
-    f = org.facts.current(PROGRAMME_SUBJECT, "programme")
-    return str(f.value) if f is not None and f.status.value == "verified" else None
-
-
 def attach_context(org) -> None:
     org.backlog = {}                       # id -> BacklogItem
     pending_programme: dict[str, str] = {}

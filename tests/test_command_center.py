@@ -49,8 +49,7 @@ class Base(unittest.TestCase):
 class TestPage(Base):
     def test_needs_sign_in(self):
         c = TestClient(self.c.app, base_url="https://testserver")
-        for url in ("/api/v1/ui", "/api/v1/ui/vendor/three.min.js", "/api/v1/live/state", "/api/v1/live/events",
-                    "/api/v1/bootstrap"):
+        for url in ("/api/v1/ui", "/api/v1/ui/vendor/three.min.js", "/api/v1/live/state", "/api/v1/live/events"):
             self.assertEqual(c.get(url).status_code, 401, url)
         c.cookies.set(COOKIE, DashboardAuth("other").make_session("dhruva"))
         self.assertEqual(c.get("/api/v1/live/state").status_code, 401)
@@ -77,12 +76,6 @@ class TestPage(Base):
                        "aos_tok_9f8a2c41e0", "Saturday, 05 December 2026"):
             self.assertNotIn(sample, page)
         self.assertIn("/api/v1/live/state", page)
-
-    def test_bootstrap_uses_real_permissions(self):
-        j = self.c.get("/api/v1/bootstrap").json()
-        self.assertEqual(j["user"]["id"], "dhruva")
-        self.assertIn("decisions.founder", j["user"]["permissions"])
-        self.assertIn("founder", j["role_templates"])
 
     def test_classic_dashboard_links_and_updates_in_place(self):
         page = self.c.get("/dashboard").text
@@ -265,17 +258,3 @@ class TestKitRouter(Base):
         self.assertEqual(r.status_code, 200)
         self.assertTrue(self.org.access.can("meera", "posts.view"))
         self.assertFalse(self.org.access.can("meera", "decisions.founder"))
-
-    def test_voice_socket_needs_sign_in(self):
-        c = TestClient(self.c.app, base_url="https://testserver")
-        from starlette.websockets import WebSocketDisconnect
-        with self.assertRaises(WebSocketDisconnect), c.websocket_connect("/api/v1/voice/ws") as ws:
-            ws.receive_json()
-
-    def test_voice_socket_talks_to_the_dispatcher(self):
-        with self.c.websocket_connect("/api/v1/voice/ws") as ws:
-            ws.send_json({"type": "voice.utterance", "text": "calls"})
-            self.assertEqual(ws.receive_json()["state"], "PROCESSING")
-            reply = ws.receive_json()
-            self.assertEqual(reply["type"], "arthur.reply")
-            self.assertIn("calls", " ".join(reply["payload"]["messages"]).lower())

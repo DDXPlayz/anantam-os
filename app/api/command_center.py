@@ -17,16 +17,14 @@ from __future__ import annotations
 
 import asyncio
 import hmac
-import json
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.access.permissions import PERMISSIONS, TEMPLATES
+from app.access.permissions import TEMPLATES
 from app.dashboard.auth import csrf_for, verify_session
 
 
@@ -87,18 +85,6 @@ PAGE_CSP = ("default-src 'self'; img-src 'self' data: blob:; font-src 'self'; st
 
 def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["command-center"])
-    subscribers: set[asyncio.Queue[str]] = set()
-
-    async def publish_event(event_type: str, payload: dict[str, Any]) -> None:
-        frame = f"event: {event_type}\ndata: {json.dumps(payload)}\n\n"
-        dead: list[asyncio.Queue[str]] = []
-        for q in subscribers:
-            try:
-                q.put_nowait(frame)
-            except asyncio.QueueFull:
-                dead.append(q)
-        for q in dead:
-            subscribers.discard(q)
 
     @router.get("/ui", response_class=HTMLResponse)
     async def serve_command_center(request: Request) -> HTMLResponse:
@@ -125,42 +111,6 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
         return FileResponse(path, media_type=VENDOR_TYPES[path.suffix],
                             headers={"Cache-Control": "private, max-age=86400"})
 
-    @router.get("/bootstrap")
-    async def bootstrap(request: Request) -> dict[str, Any]:
-        person = _require_operator(request, state)
-        access = getattr(state, "access", None)
-        grants = [p for p in PERMISSIONS if access is None or access.can(person, p)]
-        return {
-            "user": {"id": person, "permissions": grants},
-            "kill_switch": bool(getattr(state, "paused", False)),
-            "role_templates": list(TEMPLATES.keys()),
-            "all_permissions": sorted(PERMISSIONS),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }
-
-    @router.get("/events")
-    async def event_stream(request: Request) -> StreamingResponse:
-        """Async SSE stream kept strictly outside AppState's single-worker executor."""
-        _require_operator(request, state)
-        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=64)
-        subscribers.add(queue)
-
-        async def generator():
-            try:
-                yield f"event: connected\ndata: {json.dumps({'status': 'ok'})}\n\n"
-                while True:
-                    if await request.is_disconnected():
-                        break
-                    try:
-                        msg = await asyncio.wait_for(queue.get(), timeout=15.0)
-                        yield msg
-                    except TimeoutError:
-                        yield ": keepalive\n\n"
-            finally:
-                subscribers.discard(queue)
-
-        return StreamingResponse(generator(), media_type="text/event-stream")
-
     @router.post("/approvals/{request_id}/action")
     async def approval_action(request_id: str, body: ApprovalActionPayload, request: Request) -> dict[str, Any]:
         person = _require_operator(request, state, check_csrf=True)
@@ -184,7 +134,6 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
 
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(state.executor, _mutate)
-        await publish_event("approval.updated", result)
         return result
 
     @router.post("/social/posts")
@@ -203,7 +152,6 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
 
         loop = asyncio.get_running_loop()
         res = await loop.run_in_executor(state.executor, _dispatch)
-        await publish_event("social.requested", {"platform": body.platform, "campaign": body.campaign, "by": person})
         return {"ok": True, "reply": res}
 
     @router.patch("/autonomy/lanes/{lane_id}")
@@ -239,7 +187,6 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
         message = await loop.run_in_executor(state.executor, _apply)
         payload = {"lane_id": lane_id, "standing_grant": lane_id in auto.grants, "paused": lane_id not in auto.grants,
                    "by": person, "message": message}
-        await publish_event("autonomy.updated", payload)
         return {"ok": True, **payload}
 
     @router.post("/team/members")
@@ -258,45 +205,6 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
 
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(state.executor, _grant)
-        await publish_event("team.updated", {"person_id": body.person_id, "role": body.role_template})
         return {"ok": True, "person_id": body.person_id, "role_template": body.role_template}
-
-    @router.websocket("/voice/ws")
-    async def voice_session(ws: WebSocket) -> None:
-        """Full-duplex voice bridge: receives VAD-endpointed utterances & barge-in frames,
-        dispatches through Talk -> Dispatcher, and streams TTS frames back.
-        """
-        cookie = ws.cookies.get("aos_session", "")
-        person = _person(state, cookie)
-        if not person:
-            await ws.close(code=4401)
-            return
-
-        await ws.accept()
-        active_task: asyncio.Task[Any] | None = None
-        try:
-            while True:
-                msg = await ws.receive_json()
-                kind = msg.get("type")
-                if kind == "voice.barge_in":
-                    if active_task and not active_task.done():
-                        active_task.cancel()
-                    await ws.send_json({"type": "orb.state", "state": "INTERRUPTED"})
-                elif kind == "voice.utterance":
-                    text = str(msg.get("text", "")).strip()[:2000]
-                    if not text:
-                        continue
-                    await ws.send_json({"type": "orb.state", "state": "PROCESSING"})
-                    loop = asyncio.get_running_loop()
-                    active_task = asyncio.ensure_future(       # the kit used create_task, which needs a coroutine
-                        loop.run_in_executor(state.executor, talk.handle, state, person, text))
-                    try:
-                        reply = await active_task
-                        await ws.send_json({"type": "arthur.reply", "payload": reply})
-                    except asyncio.CancelledError:
-                        await ws.send_json({"type": "arthur.cancelled"})
-        except WebSocketDisconnect:
-            if active_task and not active_task.done():
-                active_task.cancel()
 
     return router

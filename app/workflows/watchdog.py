@@ -148,7 +148,3 @@ def bounce_check(org, pause: Callable[[str], None]) -> Callable[[datetime], list
                       "Usually it's stale addresses on old pages. Bounced addresses are never emailed again. Say "
                       "'resume' when you're ready to send again.", serious=True)]
     return check
-
-
-def now_utc() -> datetime:
-    return datetime.now(timezone.utc)

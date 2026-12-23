@@ -37,7 +37,7 @@ When neither runs, Arthur uses the browser's own voice and says so once.
 ## Arthur's ears: local Whisper (speech to text)
 
 `start-voices.ps1` also starts [speaches](https://github.com/speaches-ai/speaches) (faster-whisper, MIT) on port
-8000, with models cached in `D:\AI\models\huggingface`. Add `WHISPER_URL=http://127.0.0.1:8000` to `.env`.
+8001 (8000 is the Arthur server), with models cached in `D:\AI\models\huggingface`. Add `WHISPER_URL=http://127.0.0.1:8001` to `.env`.
 The router then prefers it for every transcription (route `whisper-local`), and the wake check gets Whisper's own
 confidence. When it is off, Groq Whisper still transcribes but gives no score, so Arthur asks "Did you call me?"
 before acting on an unsure wake. Optional: `WHISPER_MODEL=Systran/faster-whisper-medium.en` for more accuracy.

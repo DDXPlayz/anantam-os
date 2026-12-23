@@ -89,9 +89,6 @@ class HandoffDesk:
         mine = [h for h in self.active() if self.access.can(person, h.needs) and h.owner in (None, person)]
         return sorted(mine, key=lambda h: (h.due or date.max, h.created_at))
 
-    def find_by_source(self, source: str) -> list[Handoff]:
-        return [h for h in self.items.values() if h.source == source]
-
     def handle_button(self, person: str, button: str) -> str | None:
         verb, _, hid = button.partition(":")
         if verb not in ("hclaim", "hdone", "hcant") or not hid:

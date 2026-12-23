@@ -196,6 +196,12 @@ class Trial:
         job.run(now)
         self.org.deliver()
 
+    def critic(self) -> str:
+        """Asked directly: its monthly job only acts in the first week of a month, and a trial runs on any day."""
+        self.org.critic.request()
+        self.org.deliver()
+        return "asked for its monthly notes"
+
     def run_lane(self) -> int:
         """Lane jobs the way the server's lane worker does them: Claude first; without Claude (or at its
         limit) a free model does the jobs that need no web research, labelled as such."""
@@ -286,8 +292,9 @@ class Trial:
             self.say("campaign: Arduino kits | csr | 3 CSR calls in December")])
         s("Growth engine, lead scout, opportunity scout", lambda: [
             self.job(name, now) for name in ("growth_daily", "lead_scout", "opportunity_scout")])
-        s("Weekly strategy, critic, content plan, trends", lambda: [
-            self.job(name, now) for name in ("strategy_weekly", "critic_monthly", "content_plan", "trend_scout")])
+        s("Weekly strategy, content plan, trends", lambda: [
+            self.job(name, now) for name in ("strategy_weekly", "content_plan", "trend_scout")])
+        s("Critic", self.critic)
         s(f"Claude lane (Claude, or a free model where allowed; up to {self.lane_budget} jobs)",
           lambda: f"{self.run_lane()} jobs done")
         s("Founder approves everything waiting", self.approve_all)
