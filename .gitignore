@@ -17,3 +17,9 @@ models/
 
 # Graphify knowledge graph (built locally, not committed)
 graphify-out/
+
+# Arthur desktop app: Electron, its settings and download caches stay on this PC
+desktop/node_modules/
+desktop/dist/
+desktop/arthur-desktop.json
+.cache/
