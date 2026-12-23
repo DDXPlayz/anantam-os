@@ -49,10 +49,11 @@ def attach_calls(org) -> None:
             return fallback
         times = "\n".join(f"- {slot_words(s)}" for s in slots)
         res = org.router.call("draft", Sensitivity.CONFIDENTIAL, {"messages": [
-            {"role": "system", "content": f"Write a short, warm email for {org.settings.org_name} (a student-led "
-                                          "STEM nonprofit) proposing a call. Offer exactly the times listed, "
+            {"role": "system", "content": f"Write a short, warm email for {org.settings.org_name} "
+                                          f"(a {org.settings.short}) proposing a call. Offer exactly the times listed, "
                                           "copied word for word, as a list. No other promises or numbers. "
-                                          "Under 90 words. Sign off as 'Team Anantam'. Reply with the email only."},
+                                          f"Under 90 words. Sign off as '{org.settings.signoff}'. "
+                                          "Reply with the email only."},
             {"role": "user", "content": f"Name: {first or 'there'}\nOrganisation: {lead.org}\n"
                                         f"Their reply:\n{their[:800]}\n\nTimes:\n{times}"}], "max_tokens": 300},
             priority=Priority.INTERACTIVE)

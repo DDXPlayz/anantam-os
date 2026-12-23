@@ -360,7 +360,7 @@ class TestSTT(unittest.TestCase):
             return httpx.Response(200, json=VERBOSE)
 
         client = httpx.Client(transport=httpx.MockTransport(handler))
-        call = local_whisper(client=client, env={"WHISPER_URL": "http://127.0.0.1:8000"})
+        call = local_whisper(client=client, env={"WHISPER_URL": "http://127.0.0.1:8001"})
         route = next(r for r in default_routes() if r.name == "whisper-local")
         out = call(route, {"audio": pcm_to_wav(tone(50)), "scored": True, "prompt": "Arthur"})
         self.assertIsInstance(out, Transcript)
@@ -374,12 +374,12 @@ class TestSTT(unittest.TestCase):
     def test_route_on_only_with_a_private_url(self):
         def state(env):
             return next(r for r in with_availability(default_routes(), env) if r.name == "whisper-local").available
-        self.assertTrue(state({"WHISPER_URL": "http://127.0.0.1:8000"}))
+        self.assertTrue(state({"WHISPER_URL": "http://127.0.0.1:8001"}))
         self.assertFalse(state({"WHISPER_URL": "https://whisper.example.com"}))
         self.assertFalse(state({}))
 
     def test_router_transcriber_prefers_local_then_falls_back(self):
-        routes = with_availability(default_routes(), {"WHISPER_URL": "http://127.0.0.1:8000", "GROQ_API_KEY": "k"})
+        routes = with_availability(default_routes(), {"WHISPER_URL": "http://127.0.0.1:8001", "GROQ_API_KEY": "k"})
         r = Router(routes, {"whisper_local": lambda route, p: (Transcript("Arthur hi", 0.9, "whisper-local")
                                                              if p.get("scored") else "Arthur hi"),
                             "groq": lambda route, p: "Arthur hi (groq)"})
@@ -389,7 +389,7 @@ class TestSTT(unittest.TestCase):
         def down(route, p):
             raise RuntimeError("local whisper is off")
         r2 = Router(with_availability(default_routes(allow_confidential_groq=True),
-                                      {"WHISPER_URL": "http://127.0.0.1:8000", "GROQ_API_KEY": "k"}),
+                                      {"WHISPER_URL": "http://127.0.0.1:8001", "GROQ_API_KEY": "k"}),
                     {"whisper_local": down, "groq": lambda route, p: "Arthur hi"})
         hear = RouterTranscriber(r2)
         t2 = hear(tone(50))
@@ -432,7 +432,7 @@ class TestWakeAPI(unittest.TestCase):
 
     def test_listen_transcribes_through_the_router(self):
         b = self.b
-        routes = with_availability(default_routes(), {"WHISPER_URL": "http://127.0.0.1:8000"})
+        routes = with_availability(default_routes(), {"WHISPER_URL": "http://127.0.0.1:8001"})
         b.org.router = Router(routes, {"whisper_local": lambda route, p: Transcript("Arthur, what's next?",
                                                                                   0.93, "whisper-local")})
         r = b.c.post("/api/v1/live/wake/listen", content=pcm_to_wav(say()),

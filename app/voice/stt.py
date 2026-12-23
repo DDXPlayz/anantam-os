@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import math
+import os
 import wave
 from dataclasses import dataclass
 
@@ -66,6 +67,36 @@ def transcript_from_verbose(body: dict, engine: str = "whisper") -> Transcript:
     return Transcript(text, round(max(0.0, min(1.0, conf)), 3), engine, round(no_speech, 3))
 
 
+def local_only(env=None) -> bool:
+    """VOICE_NOTES_LOCAL=1: recordings are heard only by Whisper on Anantam's own machine, never by a cloud
+    provider, because a voice note may mention children and nobody can know that before listening to it."""
+    return (os.environ if env is None else env).get("VOICE_NOTES_LOCAL") == "1"
+
+
+def local_ears(router, sensitivity, priority) -> bool:
+    """Whether local Whisper can listen now. "transcribe_scored" must be offered by it alone, so that a call for it
+    can't end up at a cloud provider; if another route ever offers it, local-only listening stops instead."""
+    offers = {r.provider for r in router.routes.values() if "transcribe_scored" in r.capabilities}
+    return offers == {"whisper_local"} and bool(router.candidates("transcribe_scored", sensitivity, priority))
+
+
+def hear(router, audio: bytes, filename: str, *, env=None) -> tuple[str, str]:
+    """A recorded message as text, and what to tell the person when there is none."""
+    from app.core.facts import Sensitivity
+    from app.router.policy import CallResult, Priority
+    payload, now = {"audio": audio, "filename": filename}, Priority.INTERACTIVE
+    if local_only(env):
+        res = router.call("transcribe_scored", Sensitivity.CONFIDENTIAL, payload, priority=now) \
+            if local_ears(router, Sensitivity.CONFIDENTIAL, now) else None
+        if not isinstance(res, CallResult):
+            return "", ("Voice notes stay on your own computer, and the listening service there isn't answering. "
+                        "Could you type it for now?")
+    else:
+        res = router.call("transcribe", Sensitivity.CONFIDENTIAL, payload, priority=now)
+    text = res.output.strip() if isinstance(res, CallResult) and isinstance(res.output, str) else ""
+    return text, "" if text else "I couldn't make out that recording. Could you say it again or type it?"
+
+
 class RouterTranscriber:
     """callable(pcm) -> Transcript | None. Local scored Whisper first, then any text-only route."""
 
@@ -81,17 +112,19 @@ class RouterTranscriber:
         payload = {"audio": pcm_to_wav(pcm16_mono, sample_rate), "filename": "wake.wav", "prompt": self.prompt}
         if self.language:
             payload["language"] = self.language
+        only_here = local_only()
         C, now = Sensitivity.CONFIDENTIAL, Priority.INTERACTIVE
 
         def ready(cap: str) -> bool:        # check first: a wake check that can't run must not queue work
             return bool(self.router.candidates(cap, C, now))
 
-        if ready("transcribe_scored"):
+        if local_ears(self.router, C, now) if only_here else ready("transcribe_scored"):
             res = self.router.call("transcribe_scored", C, {**payload, "scored": True}, priority=now)
             if isinstance(res, CallResult) and isinstance(res.output, Transcript):
                 self.last_route = res.route
                 return res.output
-        res = self.router.call("transcribe", C, payload, priority=now) if ready("transcribe") else None
+        res = self.router.call("transcribe", C, payload, priority=now) \
+            if ready("transcribe") and not only_here else None
         if isinstance(res, CallResult):
             self.last_route = res.route
             return Transcript(str(res.output or "").strip(), None, res.route)

@@ -34,12 +34,11 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Red
 from app.channels import telegram, whatsapp
 from app.channels.model import Outbox
 from app.config import settings
-from app.core.facts import Sensitivity
 from app.dashboard import views
 from app.dashboard.auth import COOKIE, SESSION_TTL, DashboardAuth, csrf_token
 from app.dashboard.talk import MAX_AUDIO, TEXT_PER_MINUTE, VOICE_PER_MINUTE, Talk
 from app.pa.dispatcher import Dispatcher
-from app.router.policy import CallResult, Priority
+from app.voice.stt import hear as hear_recording
 
 
 def parse_team(raw: str | None) -> dict[str, str]:
@@ -402,11 +401,9 @@ def create_app(state: AppState | None = None) -> FastAPI:
         ext = "mp4" if "mp4" in kind else "ogg" if "ogg" in kind else "webm"
 
         def hear() -> dict:
-            res = state.router.call("transcribe", Sensitivity.CONFIDENTIAL,
-                                    {"audio": audio, "filename": f"voice.{ext}"}, priority=Priority.INTERACTIVE)
-            said = res.output.strip() if isinstance(res, CallResult) and isinstance(res.output, str) else ""
+            said, problem = hear_recording(state.router, audio, f"voice.{ext}")
             if not said:
-                return {"messages": ["I couldn't make that out. Could you say it again or type it?"],
+                return {"messages": [problem],
                         "buttons": [], "panel": None, "review": person in talk.reviews}
             return {**talk.handle(state, person, said[:2000]), "heard": said[:2000]}
         if not audio:

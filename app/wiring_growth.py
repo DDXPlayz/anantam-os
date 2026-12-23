@@ -20,8 +20,8 @@ from app.departments.scout import extract_items, fetch_text
 from app.workflows.handoffs import Handoff, HandoffDesk, HandoffStatus, card_buttons, card_text
 from app.workflows.scheduler import Job
 
-LEAD_EXTRACT = """List organisations on this page that could support or partner with a student-led STEM-education
-nonprofit for underprivileged schools in Delhi NCR (CSR teams, foundations, companies, schools, institutes, media).
+LEAD_EXTRACT = """List organisations on this page that could support or partner with ORGANISATION
+(CSR teams, foundations, companies, schools, institutes, media).
 Only include ones with a contact email shown on the page. For each: {"org", "email", "kind"
 (csr|foundation|brand|school|institute|media|ngo|other), "contact_name" (or null), "why" (one line, from the page)}."""
 
@@ -43,7 +43,8 @@ def lead_from(d: dict) -> Lead:
 
 
 def campaign_from(d: dict) -> Campaign:
-    return Campaign(name=d["name"], goal=d["goal"], audience=d["audience"], subject=d.get("subject", ""),
+    return Campaign(name=d["name"], goal=d["goal"], audience=d["audience"],
+                    department=d.get("department", ""), subject=d.get("subject", ""),
                     body=d.get("body", ""), follow_up_1=d.get("follow_up_1", ""), follow_up_2=d.get("follow_up_2", ""),
                     status=CampaignStatus(d["status"]), daily_cap=d.get("daily_cap", 10),
                     request_id=d.get("request_id"), id=d["id"])
@@ -62,8 +63,7 @@ def org_context(org) -> str:
     facts = [f for f in org.facts.all() if org.facts.is_current(f.id) and f.status is Status.VERIFIED
              and f.sensitivity in (Sensitivity.PUBLIC, Sensitivity.INTERNAL)]
     counts = [f for f in facts if f.kind == "participant_count"]
-    lines = [f"About {org.settings.org_name}: a student-led nonprofit bringing hands-on STEM (design, engineering, "
-             "racing-car projects, Arduino kits) to grades 6-10 in NGO and government schools in Delhi NCR.",
+    lines = [f"About {org.settings.org_name}: {org.settings.about}.",
              f"Registered organisation: {'yes' if org.opportunities and org.opportunities.registered else 'not yet'}.",
              f"Verified sessions recorded: {len(counts)}; students reached (sum of confirmed counts): "
              f"{sum(int(f.value) for f in counts)}."]
@@ -76,6 +76,13 @@ def org_context(org) -> str:
     if report:
         lines.append("Latest social media report:\n" + report)
     return "\n".join(lines)
+
+
+def pitch_context(org) -> str:
+    """org_context plus the confirmed track record: for stories, pitches, applications and advice. Captions about
+    one session don't get it, so an old number can't slip into today's post."""
+    past = org.track_record.context()
+    return org_context(org) + (f"\n\n{past}" if past else "")
 
 
 def attach_growth(org, env: dict[str, str]) -> None:
@@ -124,13 +131,16 @@ def attach_growth(org, env: dict[str, str]) -> None:
     org.outreach = Outreach(gate=org.gate, desk=org.desk, handoffs=org.handoffs, lane=org.lane, events=org.events,
                             router=org.router, smtp=smtp, imap=imap, notify_card=org.notify_card,
                             notify_handoff=notify_handoff, tell_founders=org.tell_founders,
-                            org_name=org.settings.org_name)
+                            org_name=org.settings.org_name, brand=org.settings)
     org.opportunities = Opportunities(
         router=org.router, lane=org.lane, desk=org.desk, handoffs=org.handoffs, events=org.events,
-        notify_card=org.notify_card, notify_handoff=notify_handoff, context=lambda: org_context(org),
-        org_name=org.settings.org_name, registered=env.get("ANANTAM_REGISTERED") == "1",
+        notify_card=org.notify_card, notify_handoff=notify_handoff, context=lambda: pitch_context(org),
+        org_name=org.settings.org_name, brand=org.settings, registered=env.get("ANANTAM_REGISTERED") == "1",
         sources=[u.strip() for u in (env.get("OPPORTUNITY_SOURCES") or "").split(",") if u.strip()])
     org.lead_sources = [u.strip() for u in (env.get("LEAD_SOURCES") or "").split(",") if u.strip()]
+
+    from app.wiring_track_record import attach_track_record
+    attach_track_record(org, env)
 
     ev = org.events
     ev.subscribe("approval.approved", org.outreach.on_approved)
@@ -188,13 +198,14 @@ def attach_growth(org, env: dict[str, str]) -> None:
 
     def scout_leads(now):
         found = 0
+        lead_extract = LEAD_EXTRACT.replace("ORGANISATION", org.settings.about)
         for url in org.lead_sources:
             try:
                 text = fetch_text(url)
             except Exception as exc:  # network or HTTP error: try the next source
                 org.outreach.errors.append(f"{url}: {type(exc).__name__}")
                 continue
-            for item in extract_items(org.router, LEAD_EXTRACT, text):
+            for item in extract_items(org.router, lead_extract, text):
                 lead, _ = org.outreach.add_lead(str(item.get("org") or ""), str(item.get("email") or ""),
                                                 str(item.get("kind") or "other"), str(item.get("why") or ""),
                                                 source=url, contact_name=str(item.get("contact_name") or ""))
@@ -222,7 +233,7 @@ def attach_growth(org, env: dict[str, str]) -> None:
     from app.wiring_analyst import attach_analyst
     attach_analyst(org, env)
     from app.wiring_dev import attach_dev
-    attach_dev(org, lambda: org_context(org))
+    attach_dev(org, lambda: pitch_context(org))
     from app.pa.persona import address, parse_addresses
     org.addresses = parse_addresses(env.get("PA_ADDRESS"))
     # How A.R.T.H.U.R. addresses people: PA_ADDRESS, else "sir" for founders (founder's wish), else first name.
@@ -245,7 +256,9 @@ def attach_growth(org, env: dict[str, str]) -> None:
     from app.wiring_personal import attach_personal
     attach_personal(org)
     from app.wiring_engine import attach_engine
-    attach_engine(org, env, lambda: org_context(org))
+    attach_engine(org, env, lambda: pitch_context(org))
+    from app.wiring_partnerships import attach_partnerships
+    attach_partnerships(org, lambda: pitch_context(org))
     from app.wiring_calls import attach_calls
     attach_calls(org)
     from app.wiring_trends import attach_trends
@@ -276,10 +289,11 @@ def attach_growth(org, env: dict[str, str]) -> None:
 
         org.scheduler.add(Job("caption_timeout", time(0, 0), caption_timeouts, every=timedelta(hours=1)))
     from app.wiring_post_requests import attach_post_requests
-    attach_post_requests(org, env, lambda: org_context(org))
-    org.strategist.context_extra = lambda: org_context(org)
+    attach_post_requests(org, env, lambda: pitch_context(org))
+    org.strategist.context_extra = lambda: pitch_context(org)
     org.strategist.backlog = lambda: [f"[{b.department}] {b.text}" for b in org.open_backlog()
-                                      if b.department in ("strategy", "social", "outreach", "opportunities")]
+                                      if b.department in ("strategy", "social", "outreach", "partnerships",
+                                                          "opportunities")]
 
 
 def _split(rest: str, n: int) -> list[str]:
@@ -355,7 +369,7 @@ def chat_command(org, person: str, msg, text: str) -> str | None:
         name, audience, goal = _split(text[9:], 3)
         if not (name and audience and goal):
             return "Format: campaign: name | audience (csr, school, brand, foundation, media) | goal"
-        out.propose_campaign(name, goal, audience, org_context(org))
+        out.propose_campaign(name, goal, audience, pitch_context(org))
         org.save_state()
         return ("Claude will write it on the next lane run (your Claude Code). You'll get the full email and "
                 "follow-ups to approve before anything is sent.")

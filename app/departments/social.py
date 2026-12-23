@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from app.config import Settings, settings
 from app.core.events import Event
 from app.core.facts import ClaimLevel, Fact, FactStore, Sensitivity, Status
 from app.gate.outbound import OutboundAction
@@ -20,8 +21,7 @@ from app.workflows.approvals import ApprovalDesk, ApprovalRequest, SubmitOutcome
 
 NUMBER = re.compile(r"(?<![#\w])\d[\d,]*")
 
-SYSTEM_PROMPT = """You write Instagram captions for {org}, a student-led nonprofit that brings hands-on STEM
-(engineering, design, racing-car projects) to students in grades 6-10 at NGO and government schools.
+SYSTEM_PROMPT = """You write Instagram captions for {org}, {about}.
 Voice: warm, specific, proud of the students, never pitying. Plain English; one short Hindi line is welcome.
 Hard rules:
 - Use ONLY the facts given. Do not invent numbers, names, schools, places, quotes or outcomes.
@@ -29,8 +29,7 @@ Hard rules:
 - 40 to 110 words, then 2 to 4 hashtags on the last line.
 Reply with the caption only."""
 
-LINKEDIN_PROMPT = """You write LinkedIn posts for {org}, a student-led nonprofit that brings hands-on STEM
-(engineering, design, racing-car projects) to grades 6-10 in NGO and government schools in Delhi NCR.
+LINKEDIN_PROMPT = """You write LinkedIn posts for {org}, {about}.
 Audience: CSR teams, educators, partners, funders. Voice: professional, warm, specific; first line is a hook.
 Hard rules:
 - Use ONLY the facts given. Do not invent numbers, names, schools, places, quotes or outcomes.
@@ -38,7 +37,7 @@ Hard rules:
 - 80 to 160 words, short paragraphs, end with one line inviting partners to connect, then 3 hashtags.
 Reply with the post only."""
 
-X_PROMPT = """You write posts on X for {org}, a student-led STEM-access nonprofit in Delhi NCR.
+X_PROMPT = """You write posts on X for {org}, {about}.
 Hard rules: ONLY the facts given; never name a child; under 240 characters including 1-2 hashtags.
 Reply with the post only."""
 
@@ -86,9 +85,9 @@ def grounded(text: str, allowed: set[int]) -> bool:
 class SocialDepartment:
     def __init__(self, facts: FactStore, router: Router | None, desk: ApprovalDesk,
                  notify: Callable[[ApprovalRequest, list[str]], None], *,
-                 org: str = "Anantam", channel: str = "instagram") -> None:
+                 org: str = "Anantam", channel: str = "instagram", brand: Settings = settings) -> None:
         self.facts, self.router, self.desk, self.notify = facts, router, desk, notify
-        self.org, self.channel = org, channel
+        self.org, self.channel, self.brand = org, channel, brand
         self.log: list[dict] = []
         self.media_for: Callable[[str], list] | None = None     # activity subject -> postable MediaAssets
         self.after_dump: Callable[[str, list, Draft], None] | None = None   # e.g. queue a reel draft
@@ -167,7 +166,7 @@ class SocialDepartment:
         return n
 
     def prompt_for(self, channel: str) -> str:
-        prompt = PROMPTS.get(channel, SYSTEM_PROMPT).format(org=self.org)
+        prompt = PROMPTS.get(channel, SYSTEM_PROMPT).format(org=self.org, about=self.brand.about)
         if self.hindi and channel == "instagram":
             prompt += ("\nAfter the English caption, add the same message in short, natural Hindi (Devanagari), "
                        "then the hashtags. Same facts, same numbers.")
@@ -218,13 +217,14 @@ class SocialDepartment:
         if channel == "linkedin":
             return (f"{who} from partner schools spent today designing, building and testing with the {self.org} "
                     "team.\n\nWe believe every student learns engineering best by making: sketch it, build it, "
-                    "test it, improve it.\n\nIf your organisation supports STEM education in Delhi NCR, we'd love "
-                    "to connect.\n\n#STEMEducation #CSR #Anantam")
+                    "test it, improve it.\n\nIf your organisation supports work like this, we'd love to connect."
+                    f"\n\n{self.brand.hashtags}")
         if channel == "x":
-            return f"{who} built, tested and improved their designs with {self.org} today. #STEMForAll"
+            return (f"{who} built, tested and improved their designs with {self.org} today. "
+                    f"{self.brand.hashtags.split()[0]}")
         return (f"{who} spent today designing, building and testing with the {self.org} team. "
                 "Every session is about learning by making: sketch it, build it, test it, improve it.\n\n"
-                "#STEMForAll #LearningByDoing #Anantam")
+                f"{self.brand.hashtags}")
 
     def propose(self, subject: str, drafts: dict[str, Draft] | None = None) -> SubmitOutcome:
         drafts = drafts or {}

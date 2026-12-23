@@ -18,9 +18,8 @@ from datetime import date, datetime, timedelta, timezone
 
 DEPARTMENTS = {"sponsorship": "csr", "partnerships": "school", "grants": "foundation", "pr": "media"}
 
-EXPLORING = """POSITIONING (programme still being finalised): pitch the mission only. Anantam is a young, student-led
-nonprofit startup working on youth empowerment and hands-on STEM learning for underprivileged students in Delhi
-NCR. Do NOT describe specific programme content, session plans, numbers of sessions or curricula, and do not
+EXPLORING = """POSITIONING (programme still being finalised): pitch the mission only. {org} is {about}.
+Do NOT describe specific programme content, session plans, numbers of sessions or curricula, and do not
 promise anything specific. Invite a short conversation about supporting the mission."""
 
 DEFINED = """POSITIONING (programme defined): describe the programme exactly as the founder put it below, use only

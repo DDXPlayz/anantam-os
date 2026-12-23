@@ -90,14 +90,12 @@ def attach_revisions(org) -> None:
         c = next((c for c in org.outreach.campaigns.values() if c.request_id == r.id), None)
         if c is None:
             return
-        from app.departments.outreach import CAMPAIGN_INSTRUCTIONS, CampaignStatus
-        from app.wiring_growth import org_context
+        from app.departments.outreach import CampaignStatus
+        from app.wiring_growth import pitch_context
         c.status = CampaignStatus.WRITING
-        org.lane.submit("outreach.campaign",
-                        CAMPAIGN_INSTRUCTIONS.format(org_name=org.settings.org_name, name=c.name, goal=c.goal,
-                                                     audience=c.audience),
+        org.lane.submit("outreach.campaign", org.outreach.instructions_for(c),
                         f"CAMPAIGN_ID: {c.id}\nThe founder asked for changes to the previous version: {note}\n"
-                        f"Previous version:\n{c.card()}\n\n{org_context(org)}", Sensitivity.INTERNAL)
+                        f"Previous version:\n{c.card()}\n\n{pitch_context(org)}", Sensitivity.INTERNAL)
         org.save_state()
 
     org.revise_campaign = revise_campaign

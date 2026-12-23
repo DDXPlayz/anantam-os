@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.config import settings
 from app.router.adapters import ProviderError
 
 PAID_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")      # these bill the API: refuse, never just hide
@@ -273,7 +274,7 @@ def ask(prompt: str, *, budget: Budget, web: bool = False, model: str | None = N
 
 WEB_KINDS = ("growth.leads", "social.trends", "opportunity", "strategy", "critic")
 
-LANE_PROMPT = """You are doing one job for Anantam OS, a student-led STEM nonprofit's assistant system.
+LANE_PROMPT = """You are doing one job for the assistant system of {org}, a {short}.
 Do exactly what the instructions say, using only the context given (and public, official web pages if the job
 is research). Never invent facts, numbers or email addresses. Reply with the finished result only, in exactly
 the format the instructions ask for: no preamble, no notes to me.
@@ -291,7 +292,8 @@ def lane_runner(budget: Budget | None = None, **kw) -> Callable[[Any], str]:
     budget = budget or Budget.from_env()
 
     def run(job) -> str:
-        prompt = LANE_PROMPT.format(instructions=job.instructions, context=job.context)
+        prompt = LANE_PROMPT.format(org=settings.org_name, short=settings.short, instructions=job.instructions,
+                                    context=job.context)
         return ask(prompt, budget=budget, web=job.kind.startswith(WEB_KINDS), **kw).text
     run.budget = budget          # type: ignore[attr-defined]
     return run

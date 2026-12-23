@@ -19,7 +19,7 @@ SHOW = re.compile(r"^\s*(yes|y|yeah|yep|sure|ok|okay|haan|ha|han|go ahead|bring 
                   r"[\s,]*(please|pls|sir)?[\s!.]*$", re.I)
 
 
-def org_status(org, person: str) -> str:
+def org_status(org, person: str, question: str = "") -> str:
     now = datetime.now(IST)                           # the founder's day, not UTC's
     counts = [f for f in org.facts.all() if f.kind == "participant_count" and f.status is Status.VERIFIED
               and org.facts.is_current(f.id)]
@@ -51,6 +51,18 @@ def org_status(org, person: str) -> str:
         camps = [f"{x.name} ({x.status.value})" for x in org.outreach.campaigns.values()]
         if camps:
             lines.append("Campaigns: " + ", ".join(camps))
+    dept = getattr(org, "partnerships", None)
+    if dept is not None and dept.partners and org.access.can(person, "partners.view"):
+        lines.append("Partners: " + "; ".join(f"{p.org} ({p.kind}{': ' + p.agreed[:80] if p.agreed else ''})"
+                                              for p in dept.active()[:10]))
+    record = getattr(org, "track_record", None)
+    if record is not None:
+        if record.waiting() and org.access.can(person, "decisions.founder"):
+            lines.append(f"Track record: {len(record.waiting())} past fact(s) wait for the founder's confirmation "
+                         "(say 'track record')")
+        past = record.about(question, internal=org.access.can(person, "partners.manage")) if question else []
+        if past:
+            lines.append("Past work, confirmed by the founder:\n" + "\n".join(past[:20]))
     if org.opportunities is not None:
         opps = [o for o in org.opportunities.items.values() if o.status.value not in ("skipped", "expired")]
         lines.append("Opportunities: " + ("; ".join(f"{o.name} [{o.status.value}"
@@ -90,10 +102,10 @@ def attach_brain(org) -> None:
 
     def respond(person: str, act: Act, text: str) -> str | None:
         if act is Act.QUESTION:
-            return brain.answer(org.router, org.settings.org_name, org_status(org, person), text,
+            return brain.answer(org.router, org.settings.org_name, org_status(org, person, text), text,
                                 who=org.address(person), history=history(person))
         if act is Act.EXPLORATION:
-            out = brain.research(org.router, text)
+            out = brain.research(org.router, text, org.settings)
             if out.startswith("No AI route"):
                 item = BacklogItem("strategy", f"Research: {text[:280]}", f"chat:{person}")
                 org.backlog[item.id] = item
@@ -118,7 +130,7 @@ def attach_brain(org) -> None:
                 if pending or jobs:
                     org.dispatcher.expect(person, "show_waiting")         # "yes" brings them up
                 return persona.greeting(who, pending, jobs)
-            talk = brain.converse(org.router, org.settings.org_name, who, org_status(org, person), text,
+            talk = brain.converse(org.router, org.settings.org_name, who, org_status(org, person, text), text,
                                   history=history(person))
             return talk or persona.not_understood(who, text)
         return None

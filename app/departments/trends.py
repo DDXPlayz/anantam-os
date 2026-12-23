@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
+from app.config import settings
 from app.core.facts import Sensitivity
 from app.workflows.lane import ClaudeLane, LaneJob
 
@@ -39,8 +40,8 @@ AWARENESS_DAYS = [
 
 TRENDS_INSTRUCTIONS = """Use web search to find what is working on Instagram right now for education nonprofits,
 STEM and maker pages, and student clubs, in India first. Only use pages published in the last 30 days, and give
-the link. Return up to 6 post or reel formats and up to 5 trending reel sounds that would suit {org}, a
-student-led STEM nonprofit. Never invent a sound name: copy it exactly as the source writes it. Skip anything
+the link. Return up to 6 post or reel formats and up to 5 trending reel sounds that would suit {org},
+{about}. Never invent a sound name: copy it exactly as the source writes it. Skip anything
 risky for a page about children's education (mocking, suggestive, political). One per line, exactly:
 TREND: <format or idea> | <how {org} could use it, one sentence> | <https link>
 AUDIO: <sound name - artist> | <what kind of reel it suits> | <https link>"""
@@ -68,8 +69,8 @@ def upcoming_days(today: date, within: int = 21) -> list[tuple[date, str]]:
 
 
 class TrendScout:
-    def __init__(self, lane: ClaudeLane | None, org: str = "Anantam") -> None:
-        self.lane, self.org = lane, org
+    def __init__(self, lane: ClaudeLane | None, org: str = "Anantam", about: str = settings.about) -> None:
+        self.lane, self.org, self.about = lane, org, about
         self.items: list[Trend] = []
         if lane is not None:
             lane.on_result("social.trends", self.on_result)
@@ -77,7 +78,7 @@ class TrendScout:
     def weekly(self, now: datetime) -> LaneJob | None:
         if self.lane is None:
             return None
-        return self.lane.submit("social.trends", TRENDS_INSTRUCTIONS.format(org=self.org),
+        return self.lane.submit("social.trends", TRENDS_INSTRUCTIONS.format(org=self.org, about=self.about),
                                 f"TODAY: {now.astimezone(IST).date().isoformat()}", Sensitivity.PUBLIC)
 
     def on_result(self, job: LaneJob) -> None:

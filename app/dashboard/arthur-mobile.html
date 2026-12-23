@@ -280,7 +280,7 @@
       // =========================================================================
       const LIVE = { csrf: '', picture: null, es: null, poll: null, soon: null };
       const DEPT_INFO = {
-        social: 'Social Media', opportunities: 'Opportunities', outreach: 'Outreach & Partners',
+        social: 'Social Media', opportunities: 'Opportunities', outreach: 'Outreach', partnerships: 'Partnerships',
         strategist: 'Strategist', critic: 'Critic / Advisor', developer: 'Developer'
       };
       const KIND_DEPT = { post: 'social', reel: 'social', story: 'social', email: 'outreach', email_batch: 'outreach', reply: 'outreach', campaign: 'outreach', submission: 'opportunities', opportunity: 'opportunities', application: 'opportunities', pipeline: 'developer', mandate: 'strategist', autonomy: 'strategist' };
@@ -344,7 +344,7 @@
         const ops = [];
         if (p.leads) {
           const f = p.leads.total;
-          ops.push({ title: 'Outreach funnel', dept: `Outreach & Partners · ${p.leads.words}`, progress: f.sent ? Math.round(100 * f.replied / f.sent) : 0, status: f.leads ? 'ACTIVE' : 'IDLE' });
+          ops.push({ title: 'Outreach funnel', dept: `Outreach · ${p.leads.words}`, progress: f.sent ? Math.round(100 * f.replied / f.sent) : 0, status: f.leads ? 'ACTIVE' : 'IDLE' });
           (p.leads.departments || []).forEach(d => ops.push({ title: `${cap(d.name)} outreach`, dept: d.words, progress: d.funnel.leads ? Math.round(100 * d.funnel.sent / d.funnel.leads) : 0, status: d.funnel.sent ? 'ACTIVE' : 'IDLE' }));
         }
         const pctOf = st => ({ proposed: 15, approved: 35, building: 55, testing: 75, live: 100, done: 100 })[String(st).toLowerCase()] || 25;

@@ -29,7 +29,8 @@ schedules them.
       │
  Departments       app/departments/: social, outreach, growth (mandates), opportunities, scout, strategist,
       │            critic, developer, analyst, planner, publisher, platforms (Facebook, YouTube), mailbox, trends,
-      │            pr (blog and press notes), scheduling (calls with leads)
+      │            pr (blog and press notes), scheduling (calls with leads), partnerships (pitch, briefs,
+      │            partner register), track_record (past work, used once the founder confirms it) (ADR-0017)
       │
  Workflows         app/workflows/: approvals desk, hand-offs, graduated autonomy, watchdog, Claude lane
       │            and its in-server worker (ADR-0016), scheduler

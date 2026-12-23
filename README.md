@@ -30,11 +30,13 @@ Data is kept in `data\aos.db` (ignored by git). Add AI keys to `.env` whenever t
 | Approvals (`app/workflows/approvals.py`) | Approve / Change / Reject buttons; gate checked before asking and again on approval |
 | Hand-offs (`app/workflows/handoffs.py`) | Jobs a person must finish (final replies, sign-ups, new accounts): steps, copy-ready text, link, deadline; Done / I'll do it / Can't; nudges at most twice |
 | Outreach (`app/departments/outreach.py`) | Leads (from chat or the lead scout), Claude-written campaigns approved once, sending within caps, max 2 follow-ups, inbox reading, "no thanks" is final, warm replies handed to a person with a draft |
+| Partnerships (`app/departments/partnerships.py`) | Its own pitch, a brief before you talk to a possible partner, a register of partners, and a reminder to check in after a quiet month (ADR-0017) |
+| Track record (`app/departments/track_record.py`) | Past work from a private file, used in pitches, applications and look-back stories only after you confirm the list (ADR-0017) |
 | Opportunities (`app/departments/opportunities.py`) | Finds grants, awards, competitions and events; suggests them; Claude prepares the answers; a person submits from a guided card |
 | Media (`app/media/`) | Photos the team sends are downloaded and kept on our own disk; faces found and blurred locally; the sharpest go into a photo dump shown as an album with the approval card |
 | Publisher (`app/departments/publisher.py`) | Approved posts go out through the Instagram API (signed, short-lived image links); without keys or on failure they become a guided job for the social lead |
 | PA brain (`app/pa/brain.py`) | Answers from real status (never guesses), labelled research, files instructions and ideas, `help` |
-| Voice notes | Transcribed by Groq Whisper (Hindi and English), then handled like typed text; the PA says what it heard |
+| Voice notes | Transcribed by local Whisper when it runs, otherwise Groq Whisper (`VOICE_NOTES_LOCAL=1`: local only), then handled like typed text; the PA says what it heard |
 | Notes and context (`app/departments/notes.py`) | `programme:` shared with every department; `notes:` become decisions to confirm and department lists |
 | Consent (`app/wiring_consent.py`) | Class consent after an explicit read-back; faces shown only on covered platforms; withdrawable; gate-checked |
 | Reels (`app/media/reel.py`) | 9:16 H.264 reel drafts from face-safe photos; a person adds a trending sound when posting |
@@ -70,11 +72,12 @@ Data is kept in `data\aos.db` (ignored by git). Add AI keys to `.env` whenever t
 | Classic dashboard (`/dashboard`) | The simpler page the PA's one-time links open; preview in `docs/preview/` |
 | Server setup (`infra/`) | Oracle setup script, systemd service, Caddy HTTPS, nightly backups (not yet run on a real server) |
 
-Chat commands: `lead: Org | email | kind | why | name`, `campaign: name | audience | goal`,
+Chat commands: `track record`, `partners`, `partner: Org | kind | agreed | contact`, `partner brief: Org`,
+`lead: Org | email | kind | why | name`, `campaign: name | audience | goal`,
 `opportunity: https://...`, `leads`, `jobs`, `dashboard`.
 
-Setup, stage by stage: `docs/runbook.md`. Not built yet: the website (decision D11), live voice calls with the
-PA, a local transcription model for children's-data voice notes.
+Setup, stage by stage: `docs/runbook.md`. Not built yet: the website (decision D11) and live voice
+calls with the PA.
 
 ## Checks
 
