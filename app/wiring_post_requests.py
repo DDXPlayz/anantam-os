@@ -158,8 +158,8 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
     def start_post(person: str, topic: str, channel: str = "instagram") -> tuple[str, str]:
         """(request id, what to tell the person)."""
         rid = secrets.token_hex(4)
-        pending[rid] = requests[rid] = {"id": rid, "topic": topic.strip(), "channel": channel, "by": person, "open": True,
-                        "at": datetime.now(timezone.utc).isoformat()}
+        pending[rid] = requests[rid] = {"id": rid, "topic": topic.strip(), "channel": channel, "by": person,
+                                         "open": True, "at": datetime.now(timezone.utc).isoformat()}
         if org.social.lane is None:
             return rid, write_now(rid)
         ctx = context()
@@ -169,7 +169,8 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
                               Sensitivity.INTERNAL)
         pending[rid]["job"] = job.id
         org.save_state()
-        return rid, (f"On it. The {channel} post is queued for Claude, who writes it the next time the Claude lane runs "
+        return rid, (f"On it. The {channel} post is queued for Claude, who writes it the next time the Claude "
+                     f"lane runs "
                 "on your PC. If that hasn't happened within 6 hours, a free model writes it instead. Either way "
                 "you'll get the caption and cover to approve. Nothing is posted without your yes.")
     org.request_post, org.start_post = request_post, start_post
@@ -198,7 +199,7 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
             return None
         channel = CHANNEL.get((m.group("channel") or "instagram").lower(), "instagram")
         from app.pa.intents import Intent
-        topic = m.group("topic").strip()
+        topic = m.group("topic").strip().rstrip(".!")
         return org.begin_work(Intent("social.post", f"{channel.capitalize()} post: {topic}",
                                      {"topic": topic, "channel": channel}), person)
     org.dispatcher.handlers.insert(0, handler)

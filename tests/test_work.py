@@ -42,12 +42,14 @@ FOLLOWUP1:
 Hi {first_name}, a gentle nudge about the session.
 FOLLOWUP2:
 Hi {first_name}, last note from us. Happy to help any time."""
-LETTER = "SUBJECT: Thank you\nBODY:\nDear Asha,\nThank you for lending us the hall. The children loved it.\nWarmly, Anantam"
+LETTER = ("SUBJECT: Thank you\nBODY:\nDear Asha,\nThank you for lending us the hall. The children loved "
+          "it.\nWarmly, Anantam")
 OPP = ("OPP: Maker Grant | grant | https://maker.example/apply | 2027-03-01 | student groups | no | 8 | "
        "pays for tools")
 CRITIC = "WEAK SPOTS:\n- the pitch is vague\nVERDICT: Say what you ask for in the first line."
 SCRIPT = {"strategy.plan": PLAN, "social.post": POST, "pr.angles": ANGLES, "growth.leads": LEADS,
-          "outreach.campaign": CAMPAIGN, "outreach.letter": LETTER, "opportunity.research": OPP, "critic.review": CRITIC}
+          "outreach.campaign": CAMPAIGN, "outreach.letter": LETTER, "opportunity.research": OPP,
+          "critic.review": CRITIC}
 
 
 class Base(unittest.TestCase):

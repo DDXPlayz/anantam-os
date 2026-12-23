@@ -1,8 +1,8 @@
 """The work board: every piece of work a department was asked to do, from the request to a real result (ADR-0019).
 
 Before this, a request like "find us sponsors" was filed on a list that nothing ran. Now it becomes a work item that a
-department's capability starts, and whose state is read from the thing that is really happening: the AI job, the approval
-card or the hand-off job behind it. Nothing here guesses: an item is done only when that thing says so.
+department's capability starts, and whose state is read from the thing that is really happening: the AI job, the
+approval card or the hand-off job behind it. Nothing here guesses: an item is done only when that thing says so.
 
   waiting         another item has to finish first (or failed: the item says which)
   queued          can start now
@@ -15,6 +15,7 @@ card or the hand-off job behind it. Nothing here guesses: an item is done only w
 The board runs on the organisation's thread like everything else, keeps no secrets, and never sends anything: a
 capability goes through the gate, the approval desk and the router exactly as before.
 """
+
 from __future__ import annotations
 
 import enum
@@ -25,7 +26,7 @@ from typing import Any
 
 from app.core.events import AuditLog, Event, EventLog
 
-MAX_ATTEMPTS = 2                 # an unusable answer is asked for once more, then the item fails and says why
+MAX_ATTEMPTS = 2  # an unusable answer is asked for once more, then the item fails and says why
 KEEP_FINISHED = timedelta(days=60)
 MAX_LOG = 20
 
@@ -47,22 +48,22 @@ FINISHED = {WorkStatus.DONE, WorkStatus.FAILED, WorkStatus.CANCELLED}
 
 @dataclass
 class WorkItem:
-    action: str                                  # the capability's key, e.g. "social.post"
+    action: str  # the capability's key, e.g. "social.post"
     department: str
     title: str
     params: dict[str, Any] = field(default_factory=dict)
-    by: str = ""                                 # who asked
-    goal: str = ""                               # the goal it belongs to ("G3"), if any
-    step: str = ""                               # its name inside the goal's plan
-    after: list[str] = field(default_factory=list)       # item ids that must finish first
+    by: str = ""  # who asked
+    goal: str = ""  # the goal it belongs to ("G3"), if any
+    step: str = ""  # its name inside the goal's plan
+    after: list[str] = field(default_factory=list)  # item ids that must finish first
     status: WorkStatus = WorkStatus.QUEUED
-    note: str = ""                               # what it is doing or waiting for, in plain words
-    refs: dict[str, str] = field(default_factory=dict)    # what is behind it: lane, request, campaign, ...
+    note: str = ""  # what it is doing or waiting for, in plain words
+    refs: dict[str, str] = field(default_factory=dict)  # what is behind it: lane, request, campaign, ...
     result: dict[str, Any] = field(default_factory=dict)  # {"summary": one line, "text": ..., plus structured data}
     error: str = ""
     attempts: int = 0
-    skipped: bool = False                        # cancelled by a person so that what follows can go on without it
-    log: list[list[str]] = field(default_factory=list)    # [ISO time, status, note]
+    skipped: bool = False  # cancelled by a person so that what follows can go on without it
+    log: list[list[str]] = field(default_factory=list)  # [ISO time, status, note]
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     id: str = ""
@@ -75,12 +76,13 @@ class WorkItem:
 @dataclass
 class Step:
     """What a capability reports back: where the item is now."""
+
     status: WorkStatus
     note: str = ""
     refs: dict[str, str] = field(default_factory=dict)
     result: dict[str, Any] = field(default_factory=dict)
     error: str = ""
-    again: bool = False                          # the answer was unusable: worth one more try
+    again: bool = False  # the answer was unusable: worth one more try
 
 
 def done(summary: str, text: str = "", **data: Any) -> Step:
@@ -94,23 +96,25 @@ def failed(error: str, *, again: bool = False) -> Step:
 @dataclass
 class Capability:
     """One thing a department can really do."""
+
     key: str
     department: str
-    label: str                                   # "write one post": used in help and by the routing model
-    needs: tuple[str, ...]                       # any one of these permissions is enough to ask for it
-    start: Callable[[WorkItem, dict[str, dict]], Step]    # (item, results of the items it came after, by step name)
-    follow: Callable[[WorkItem], Step | None] | None = None      # None = nothing changed
-    params: dict[str, str] = field(default_factory=dict)         # name -> what it means, for the routing model
+    label: str  # "write one post": used in help and by the routing model
+    needs: tuple[str, ...]  # any one of these permissions is enough to ask for it
+    start: Callable[[WorkItem, dict[str, dict]], Step]  # (item, results of the items it came after, by step name)
+    follow: Callable[[WorkItem], Step | None] | None = None  # None = nothing changed
+    params: dict[str, str] = field(default_factory=dict)  # name -> what it means, for the routing model
 
 
 @dataclass
 class Goal:
     """Something bigger, done by several departments: a plan of work items with a summary at the end."""
+
     title: str
     by: str
-    source: str = "chat"                         # chat, or "approval:<id>" for an approved strategist campaign
-    status: str = "active"                       # active, done, stopped
-    data: dict[str, Any] = field(default_factory=dict)           # e.g. the numbers when it started
+    source: str = "chat"  # chat, or "approval:<id>" for an approved strategist campaign
+    status: str = "active"  # active, done, stopped
+    data: dict[str, Any] = field(default_factory=dict)  # e.g. the numbers when it started
     summary: str = ""
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     finished_at: datetime | None = None
@@ -118,8 +122,7 @@ class Goal:
 
 
 class WorkBoard:
-    def __init__(self, events: EventLog, audit: AuditLog,
-                 clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(self, events: EventLog, audit: AuditLog, clock: Callable[[], datetime] | None = None) -> None:
         self.events, self.audit = events, audit
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.items: dict[str, WorkItem] = {}
@@ -130,7 +133,7 @@ class WorkBoard:
         self._advancing = False
         self._next = {"W": 1, "G": 1}
 
-    # -- set-up and storage -------------------------------------------------------------------------------
+    # -- set-up and storage -----------------------------------------------------------------------
     def register(self, cap: Capability) -> None:
         self.capabilities[cap.key] = cap
 
@@ -149,13 +152,33 @@ class WorkBoard:
         for letter, ids in (("W", self.items), ("G", self.goals)):
             self._next[letter] = max([int(i[1:]) for i in ids if i[1:].isdigit()], default=0) + 1
 
-    # -- adding work ----------------------------------------------------------------------------------------
-    def add(self, action: str, title: str, params: dict | None = None, *, by: str = "", goal: str = "",
-            step: str = "", after: list[str] | None = None) -> WorkItem:
+    # -- adding work ------------------------------------------------------------------------------
+    def add(
+        self,
+        action: str,
+        title: str,
+        params: dict | None = None,
+        *,
+        by: str = "",
+        goal: str = "",
+        step: str = "",
+        after: list[str] | None = None,
+    ) -> WorkItem:
         cap = self.capabilities[action]
         now = self.clock()
-        w = WorkItem(action, cap.department, " ".join(title.split())[:160], dict(params or {}), by=by, goal=goal,
-                     step=step, after=list(after or []), created_at=now, updated_at=now, id=self._id("W"))
+        w = WorkItem(
+            action,
+            cap.department,
+            " ".join(title.split())[:160],
+            dict(params or {}),
+            by=by,
+            goal=goal,
+            step=step,
+            after=list(after or []),
+            created_at=now,
+            updated_at=now,
+            id=self._id("W"),
+        )
         if w.after:
             w.status = WorkStatus.WAITING
         self.items[w.id] = w
@@ -164,8 +187,9 @@ class WorkBoard:
         return w
 
     def add_goal(self, title: str, by: str, *, source: str = "chat", data: dict | None = None) -> Goal:
-        g = Goal(" ".join(title.split())[:200], by, source, data=dict(data or {}), created_at=self.clock(),
-                 id=self._id("G"))
+        g = Goal(
+            " ".join(title.split())[:200], by, source, data=dict(data or {}), created_at=self.clock(), id=self._id("G")
+        )
         self.goals[g.id] = g
         self.audit.record(by or "system", "goal.added", g.id, "active", g.title)
         return g
@@ -173,7 +197,7 @@ class WorkBoard:
     def of_goal(self, gid: str) -> list[WorkItem]:
         return [w for w in self.items.values() if w.goal == gid]
 
-    # -- moving work along ------------------------------------------------------------------------------------
+    # -- moving work along ------------------------------------------------------------------------
     def advance(self) -> int:
         """Start what can start and read where the rest really is. Safe to call often, and from inside itself."""
         if self._advancing:
@@ -181,7 +205,7 @@ class WorkBoard:
         self._advancing = True
         moved = 0
         try:
-            for _ in range(len(self.items) + 1):              # one finished item can free the next
+            for _ in range(len(self.items) + 1):  # one finished item can free the next
                 n = sum(self._advance_one(w) for w in list(self.items.values()) if w.open)
                 moved += n
                 if not n:
@@ -205,8 +229,11 @@ class WorkBoard:
             before = [self.items[i] for i in w.after if i in self.items]
             stuck = [b for b in before if b.status in FINISHED and b.status is not WorkStatus.DONE and not b.skipped]
             if stuck:
-                return self._note(w, f"{stuck[0].id} ({stuck[0].title[:60]}) {stuck[0].status.value}. "
-                                     f"Say 'retry {stuck[0].id}' or 'skip {stuck[0].id}'.")
+                return self._note(
+                    w,
+                    f"{stuck[0].id} ({stuck[0].title[:60]}) {stuck[0].status.value}. "
+                    f"Say 'retry {stuck[0].id}' or 'skip {stuck[0].id}'.",
+                )
             left = [b for b in before if b.open]
             if left:
                 return self._note(w, "after " + ", ".join(b.id for b in left))
@@ -252,17 +279,28 @@ class WorkBoard:
 
     def _changed(self, w: WorkItem) -> None:
         w.log = (w.log + [[self.clock().isoformat(), w.status.value, (w.error or w.note)[:200]]])[-MAX_LOG:]
-        self.events.publish(Event(type=f"work.{w.status.value}", source="work",
-                                  payload={"item": w.id, "action": w.action, "department": w.department}))
+        self.events.publish(
+            Event(
+                type=f"work.{w.status.value}",
+                source="work",
+                payload={"item": w.id, "action": w.action, "department": w.department},
+            )
+        )
         self.on_change(w)
 
-    # -- what a person can do ---------------------------------------------------------------------------------
+    # -- what a person can do ---------------------------------------------------------------------
     def retry(self, wid: str, by: str) -> bool:
         w = self.items.get(wid)
         if w is None or w.status not in (WorkStatus.FAILED, WorkStatus.CANCELLED):
             return False
-        w.status, w.note, w.error, w.refs, w.attempts, w.skipped = (WorkStatus.WAITING if w.after else
-                                                                    WorkStatus.QUEUED), "", "", {}, 0, False
+        w.status, w.note, w.error, w.refs, w.attempts, w.skipped = (
+            (WorkStatus.WAITING if w.after else WorkStatus.QUEUED),
+            "",
+            "",
+            {},
+            0,
+            False,
+        )
         w.updated_at = self.clock()
         g = self.goals.get(w.goal)
         if g is not None and g.status == "done":
@@ -290,25 +328,36 @@ class WorkBoard:
         self.audit.record(by, "goal.stopped", gid, "stopped")
         return n
 
-    # -- reading -----------------------------------------------------------------------------------------------
+    # -- reading ----------------------------------------------------------------------------------
     def open_items(self, department: str | None = None) -> list[WorkItem]:
         return [w for w in self.items.values() if w.open and (department is None or w.department == department)]
 
     def last_finished(self, department: str) -> WorkItem | None:
-        return max((w for w in self.items.values() if w.department == department and not w.open),
-                   key=lambda w: w.updated_at, default=None)
+        return max(
+            (w for w in self.items.values() if w.department == department and not w.open),
+            key=lambda w: w.updated_at,
+            default=None,
+        )
 
     def same_open(self, action: str, params: dict) -> WorkItem | None:
         """The same request, still under way: asking twice must not do it twice."""
-        return next((w for w in self.items.values() if w.open and w.action == action and not w.goal
-                     and w.params == params), None)
+        return next(
+            (w for w in self.items.values() if w.open and w.action == action and not w.goal and w.params == params),
+            None,
+        )
 
     def tidy(self) -> list[str]:
         """Finished work leaves the board after two months. Facts, drafts and the audit log stay. Returns the ids."""
         cut = self.clock() - KEEP_FINISHED
         keep = {i for w in self.items.values() if w.open for i in w.after}
-        gone = [w.id for w in self.items.values() if not w.open and w.updated_at < cut and w.id not in keep
-                and (not w.goal or self.goals.get(w.goal) is None or self.goals[w.goal].status != "active")]
+        gone = [
+            w.id
+            for w in self.items.values()
+            if not w.open
+            and w.updated_at < cut
+            and w.id not in keep
+            and (not w.goal or self.goals.get(w.goal) is None or self.goals[w.goal].status != "active")
+        ]
         for wid in gone:
             del self.items[wid]
         return gone

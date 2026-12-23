@@ -269,7 +269,8 @@ class Org:
         if self.journal is not None:
             self.journal.put_record("outbox", "waiting", {"messages": [
                 {"channel": m.channel, "to": m.to, "text": m.text, "buttons": [[b.id, b.title] for b in m.buttons],
-                 "media": [str(p) for p in m.media]} for m in self.outbox.messages if m.channel in self.senders][-200:]})
+                 "media": [str(p) for p in m.media]}
+                for m in self.outbox.messages if m.channel in self.senders][-200:]})
 
     def _nudge_whatsapp(self, channel: str, to: str, sender) -> None:
         """Outside WhatsApp's 24-hour window only templates go through: send one approved nudge a day so the

@@ -6,6 +6,7 @@
 
 Each parser returns None when the answer can't be used, so a half-answer is asked for again instead of passed on.
 """
+
 from __future__ import annotations
 
 import re
@@ -53,13 +54,13 @@ BODY:
 
 
 def sections(text: str, names: tuple[str, ...]) -> dict[str, str]:
-    """"NAME: value" blocks, by name. Tolerates **bold** labels, which models add."""
+    """ "NAME: value" blocks, by name. Tolerates **bold** labels, which models add."""
     pat = re.compile(r"^[ \t]*\**(" + "|".join(re.escape(n) for n in names) + r")\**[ \t]*:\**[ \t]*", re.M | re.I)
     marks = list(pat.finditer(text or ""))
     out: dict[str, str] = {}
     for i, m in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
-        out.setdefault(m.group(1).upper(), text[m.end():end].strip())
+        out.setdefault(m.group(1).upper(), text[m.end() : end].strip())
     return out
 
 
@@ -68,15 +69,27 @@ def bullets(text: str, most: int = 3) -> list[str]:
 
 
 def parse_plan(text: str) -> dict | None:
-    s = sections(text, ("AUDIENCE", "MESSAGE", "WHY", "THEMES", "FIRST POST", "PRESS ANGLE", "WRITE TO", "ASK", "MEASURE"))
+    s = sections(
+        text, ("AUDIENCE", "MESSAGE", "WHY", "THEMES", "FIRST POST", "PRESS ANGLE", "WRITE TO", "ASK", "MEASURE")
+    )
     kind = next((a for a in PLAN_AUDIENCES if re.search(rf"\b{a}s?\b", s.get("WRITE TO", "").lower())), "")
     if not all(s.get(k) for k in ("AUDIENCE", "MESSAGE", "FIRST POST", "PRESS ANGLE", "ASK")) or not kind:
         return None
-    one = {k: " ".join(s.get(k, "").split())[:400] for k in ("AUDIENCE", "MESSAGE", "WHY", "FIRST POST", "PRESS ANGLE",
-                                                             "ASK")}
-    return {"audience": one["AUDIENCE"], "message": one["MESSAGE"], "why": one["WHY"], "themes": bullets(s.get("THEMES", "")),
-            "first_post": one["FIRST POST"], "press_angle": one["PRESS ANGLE"], "write_to": kind, "ask": one["ASK"],
-            "measure": bullets(s.get("MEASURE", ""))}
+    one = {
+        k: " ".join(s.get(k, "").split())[:400]
+        for k in ("AUDIENCE", "MESSAGE", "WHY", "FIRST POST", "PRESS ANGLE", "ASK")
+    }
+    return {
+        "audience": one["AUDIENCE"],
+        "message": one["MESSAGE"],
+        "why": one["WHY"],
+        "themes": bullets(s.get("THEMES", "")),
+        "first_post": one["FIRST POST"],
+        "press_angle": one["PRESS ANGLE"],
+        "write_to": kind,
+        "ask": one["ASK"],
+        "measure": bullets(s.get("MEASURE", "")),
+    }
 
 
 def plan_text(p: dict) -> str:
@@ -85,8 +98,11 @@ def plan_text(p: dict) -> str:
         lines.append(f"Why now: {p['why']}")
     if p.get("themes"):
         lines.append("Themes: " + "; ".join(p["themes"]))
-    lines += [f"First post: {p['first_post']}", f"For the press: {p['press_angle']}",
-              f"Write to: {p['write_to']} ({p['ask']})"]
+    lines += [
+        f"First post: {p['first_post']}",
+        f"For the press: {p['press_angle']}",
+        f"Write to: {p['write_to']} ({p['ask']})",
+    ]
     if p.get("measure"):
         lines.append("We count: " + "; ".join(p["measure"]))
     return "\n".join(lines)
@@ -104,8 +120,13 @@ def parse_angles(text: str) -> dict | None:
 
 
 def angles_text(a: dict) -> str:
-    return ("\n".join(f"{i}. {x['headline']}\n   Why it's news: {x['why']}\n   For: {x['outlet']}"
-                      for i, x in enumerate(a["angles"], 1)) + f"\n\nPress note, for you to check:\n{a['press_note']}")
+    return (
+        "\n".join(
+            f"{i}. {x['headline']}\n   Why it's news: {x['why']}\n   For: {x['outlet']}"
+            for i, x in enumerate(a["angles"], 1)
+        )
+        + f"\n\nPress note, for you to check:\n{a['press_note']}"
+    )
 
 
 def parse_letter(text: str) -> dict | None:

@@ -8,6 +8,7 @@ opportunities and finished work. A chat log is not a memory, so nothing is quote
   forget 2                                        -> takes one back (the ledger keeps the history)
   what do you know about <name>                   -> every record that mentions it, with its source and date
 """
+
 from __future__ import annotations
 
 import re
@@ -19,10 +20,12 @@ from app.core.facts import Fact, Sensitivity, Status
 IST = timezone(timedelta(hours=5, minutes=30))
 SUBJECT = "org:preferences"
 SHOWN = (Sensitivity.PUBLIC, Sensitivity.INTERNAL)
-STOP = set("a an and are about any as at be but by did do does for from had has have how i in is it its me my of on or our "
-           "should that the their them they this to us was we were what when where which who why will with you your know "
-           "tell last week month remember decided decide decision all have got".split())
-ALIKE = 0.45                     # probably a new version of an old one: ask
+# Words that say nothing about the subject of a question.
+STOP = set(re.findall(r"\w+", """
+    a an and are about any as at be but by did do does for from had has have how i in is it its me my of on
+    or our should that the their them they this to us was we were what when where which who why will with you
+    your know tell last week month remember decided decide decision all got"""))
+ALIKE = 0.45  # probably a new version of an old one: ask
 
 
 @dataclass
@@ -54,15 +57,27 @@ def alike(a: str, b: str) -> float:
 def where_from(source: str) -> str:
     """A source in words, without ids nobody can use."""
     kind = source.split(":", 1)[0]
-    return {"approval": "approved strategy", "lead": "outreach", "partner": "partner register", "lane": "Claude",
-            "submission": "your report", "confirmation": "your confirmation", "telegram": "said on Telegram",
-            "whatsapp": "said on WhatsApp", "dashboard": "said on the dashboard", "chat": "said in chat",
-            "notes": "meeting notes"}.get(kind, source if source.startswith("http") else kind.replace("_", " "))
+    return {
+        "approval": "approved strategy",
+        "lead": "outreach",
+        "partner": "partner register",
+        "lane": "Claude",
+        "submission": "your report",
+        "confirmation": "your confirmation",
+        "telegram": "said on Telegram",
+        "whatsapp": "said on WhatsApp",
+        "dashboard": "said on the dashboard",
+        "chat": "said in chat",
+        "notes": "meeting notes",
+    }.get(kind, source if source.startswith("http") else kind.replace("_", " "))
 
 
 def preferences(org) -> list[Fact]:
-    return [f for f in org.facts.history(SUBJECT, "preference")
-            if org.facts.is_current(f.id) and f.status is Status.VERIFIED]
+    return [
+        f
+        for f in org.facts.history(SUBJECT, "preference")
+        if org.facts.is_current(f.id) and f.status is Status.VERIFIED
+    ]
 
 
 def preference_lines(org, limit: int = 20) -> list[str]:
@@ -70,17 +85,30 @@ def preference_lines(org, limit: int = 20) -> list[str]:
 
 
 def remember(org, person: str, text: str, *, replacing: str = "") -> Fact:
-    f = Fact(subject=SUBJECT, kind="preference", value=text, source=f"chat:{person}", writer=person,
-             supersedes=replacing or None)
+    f = Fact(
+        subject=SUBJECT,
+        kind="preference",
+        value=text,
+        source=f"chat:{person}",
+        writer=person,
+        supersedes=replacing or None,
+    )
     return org.facts.verify(org.facts.add(f).id, by=person, human=True)
 
 
 def decisions(org, about: str = "", days: int | None = None) -> list[Fact]:
     since = datetime.now(timezone.utc) - timedelta(days=days) if days else None
     want = words(about)
-    return [f for f in org.facts.all() if f.kind == "decision" and f.status is Status.VERIFIED
-            and org.facts.is_current(f.id) and f.sensitivity in SHOWN and (since is None or f.recorded_at >= since)
-            and (not want or want & words(str(f.value)))]
+    return [
+        f
+        for f in org.facts.all()
+        if f.kind == "decision"
+        and f.status is Status.VERIFIED
+        and org.facts.is_current(f.id)
+        and f.sensitivity in SHOWN
+        and (since is None or f.recorded_at >= since)
+        and (not want or want & words(str(f.value)))
+    ]
 
 
 def search(org, person: str, about: str, limit: int = 10) -> list[Found]:
@@ -91,27 +119,49 @@ def search(org, person: str, about: str, limit: int = 10) -> list[Found]:
     can = org.access.can
     rows: list[tuple[str, str, str, datetime | None]] = []
     for f in org.facts.all():
-        if not org.facts.is_current(f.id) or f.sensitivity not in SHOWN or f.status in (Status.RETRACTED,
-                                                                                       Status.SUPERSEDED):
+        if (
+            not org.facts.is_current(f.id)
+            or f.sensitivity not in SHOWN
+            or f.status in (Status.RETRACTED, Status.SUPERSEDED)
+        ):
             continue
-        if f.kind in ("media_hashes", "consent") or (f.kind in ("critique", "strategy")
-                                                     and not can(person, "decisions.founder")):
+        if f.kind in ("media_hashes", "consent") or (
+            f.kind in ("critique", "strategy") and not can(person, "decisions.founder")
+        ):
             continue
         sure = "" if f.status is Status.VERIFIED else " (not confirmed)"
         name = f.subject.split(":", 1)[-1] if f.subject.startswith("org:") else ""
         text = f"{name + ': ' if name and name not in ('anantam', 'preferences') and name not in str(f.value) else ''}"
-        rows.append((f.kind.removeprefix("past_").replace("_", " ") + sure, text + str(f.value)[:260],
-                     where_from(f.source), f.recorded_at))
+        rows.append(
+            (
+                f.kind.removeprefix("past_").replace("_", " ") + sure,
+                text + str(f.value)[:260],
+                where_from(f.source),
+                f.recorded_at,
+            )
+        )
     if can(person, "partners.view") and getattr(org, "partnerships", None) is not None:
         for p in org.partnerships.partners.values():
             last = p.notes[-1][1] if p.notes else ""
-            rows.append(("partner", f"{p.org} ({p.kind}, {p.status}){': ' + p.agreed if p.agreed else ''}"
-                         + (f"; last note: {last}" if last else ""), "partner register",
-                         datetime.fromisoformat(p.last_contact + "T12:00:00+05:30") if p.last_contact else None))
+            rows.append(
+                (
+                    "partner",
+                    f"{p.org} ({p.kind}, {p.status}){': ' + p.agreed if p.agreed else ''}"
+                    + (f"; last note: {last}" if last else ""),
+                    "partner register",
+                    datetime.fromisoformat(p.last_contact + "T12:00:00+05:30") if p.last_contact else None,
+                )
+            )
     if can(person, "leads.view") and org.outreach is not None:
         for ld in org.outreach.leads.values():
-            rows.append(("lead", f"{ld.org} ({ld.kind}, {ld.stage.value.replace('_', ' ')}): {ld.why_fit[:160]}",
-                         ld.source if ld.source.startswith("http") else "outreach", None))
+            rows.append(
+                (
+                    "lead",
+                    f"{ld.org} ({ld.kind}, {ld.stage.value.replace('_', ' ')}): {ld.why_fit[:160]}",
+                    ld.source if ld.source.startswith("http") else "outreach",
+                    None,
+                )
+            )
     if can(person, "opportunities.view") and org.opportunities is not None:
         for o in org.opportunities.items.values():
             due = f", closes {o.deadline:%d %b %Y}" if o.deadline else ""
@@ -120,8 +170,14 @@ def search(org, person: str, about: str, limit: int = 10) -> list[Found]:
     if board is not None:
         for w in board.items.values():
             if w.status.value == "done" and org.may_ask(person, w.action):
-                rows.append((f"{w.department} work {w.id}", f"{w.title}: {w.result.get('summary', '')}"[:260],
-                             "work board", w.updated_at))
+                rows.append(
+                    (
+                        f"{w.department} work {w.id}",
+                        f"{w.title}: {w.result.get('summary', '')}"[:260],
+                        "work board",
+                        w.updated_at,
+                    )
+                )
     out = []
     for kind, text, source, at in rows:
         hit = want & words(f"{kind} {text}")
@@ -134,7 +190,7 @@ def search(org, person: str, about: str, limit: int = 10) -> list[Found]:
 
 
 def attach_recall(org) -> None:
-    pending: dict[str, tuple[str, str]] = {}               # person -> (new text, id of the one it may replace)
+    pending: dict[str, tuple[str, str]] = {}  # person -> (new text, id of the one it may replace)
 
     def handler(person: str, msg, text: str) -> str | None:
         low = text.lower().strip(" .!?")
@@ -162,16 +218,19 @@ def attach_recall(org) -> None:
             if score >= ALIKE:
                 pending[person] = (what, near.id)
                 org.dispatcher.expect(person, "preference")
-                return (f'I already remember: "{near.value}". Say "replace" to change it to "{what}", '
-                        'or "keep both".')
+                return f'I already remember: "{near.value}". Say "replace" to change it to "{what}", or "keep both".'
             remember(org, person, what)
             return f"I'll remember that, and every department will follow it: {what}"
         if low in ("what do you remember", "preferences", "what have i asked you to remember"):
             got = preferences(org)
             if not got:
                 return "Nothing yet. Say 'remember: ...' and every department follows it."
-            return "\n".join(f"{i}. {f.value} (since {f.recorded_at.astimezone(IST):%d %b %Y})"
-                             for i, f in enumerate(got, 1)) + "\n\n'forget 1' takes one back."
+            return (
+                "\n".join(
+                    f"{i}. {f.value} (since {f.recorded_at.astimezone(IST):%d %b %Y})" for i, f in enumerate(got, 1)
+                )
+                + "\n\n'forget 1' takes one back."
+            )
         m = re.fullmatch(r"forget (?:number |no\.? )?(\d{1,3})", low)
         if m:
             if not org.access.can(person, "decisions.founder"):

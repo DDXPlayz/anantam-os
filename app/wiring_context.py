@@ -97,7 +97,8 @@ def attach_context(org) -> None:
             if "without AI" not in r.summary:
                 old = org.facts.current("org:meetings", "meeting_note")
                 org.facts.verify(org.facts.add(Fact(
-                    subject="org:meetings", kind="meeting_note", value=r.summary, source=f"notes:{person}", writer=person,
+                    subject="org:meetings", kind="meeting_note", value=r.summary, source=f"notes:{person}",
+                    writer=person,
                     sensitivity=Sensitivity.INTERNAL, supersedes=old.id if old else None)).id, by=person, human=True)
             org.events.publish(Event(type="notes.recorded", source="notes",
                                      payload={"items": len(r.items), "decisions": len(r.decisions)}))

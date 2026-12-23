@@ -252,6 +252,7 @@
       // 1. UI STATE (filled from the live Anantam OS picture, never from sample data)
       // =========================================================================
       const state = {
+        work: { open: [], recent: [], goals: [] }, notices: [],
         tab: 'core', // core | chat | approvals | social | departments | operations | team | settings
         killSwitch: false,
         connected: true,
@@ -281,10 +282,11 @@
       // =========================================================================
       const LIVE = { csrf: '', picture: null, es: null, poll: null, soon: null };
       const DEPT_INFO = {
-        social: 'Social Media', opportunities: 'Opportunities', outreach: 'Outreach', partnerships: 'Partnerships',
-        strategist: 'Strategist', critic: 'Critic / Advisor', developer: 'Developer'
+        strategist: 'Strategist', social: 'Social Media', pr: 'PR & Publicity', partnerships: 'Partnerships',
+        sponsorship: 'Sponsorship & Funding', opportunities: 'Opportunities', outreach: 'Outreach', developer: 'Developer',
+        analyst: 'Analyst', critic: 'Critic & Advisor'
       };
-      const KIND_DEPT = { post: 'social', reel: 'social', story: 'social', email: 'outreach', email_batch: 'outreach', reply: 'outreach', campaign: 'outreach', submission: 'opportunities', opportunity: 'opportunities', application: 'opportunities', pipeline: 'developer', mandate: 'strategist', autonomy: 'strategist' };
+      const KIND_DEPT = { post: 'social', reel: 'social', story: 'social', blog: 'pr', press: 'pr', email: 'outreach', email_batch: 'outreach', reply: 'outreach', campaign: 'outreach', submission: 'opportunities', opportunity: 'opportunities', application: 'opportunities', pipeline: 'developer', mandate: 'strategist', autonomy: 'strategist' };
       const cap = s => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
       const words = s => String(s || '').replace(/[_.]/g, ' ');
       function nowIst() { return new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }) + ' IST'; }
@@ -339,9 +341,10 @@
           status: r.status === 'pending' ? 'AWAITING_APPROVAL' : r.status === 'approved' ? (r.published === 'posted' ? 'PUBLISHED' : r.published === 'by_hand' ? 'POST_BY_HAND' : 'SCHEDULED') : 'DRAFT',
           media: r.media || [], caption: String(r.draft), veto: r.note === 'standing approval' ? 'Veto window open' : null, canApprove: r.can_approve !== false
         }));
-        const pendingBy = {}; reqs.filter(r => r.status === 'pending').forEach(r => { const d = KIND_DEPT[r.kind] || 'strategist'; pendingBy[d] = (pendingBy[d] || 0) + 1; });
-        const tasksBy = {}; (p.backlog || []).forEach(b => { const m = /^\[([^\]]+)\]/.exec(b); const d = m ? m[1].toLowerCase() : 'strategist'; const k = Object.keys(DEPT_INFO).find(x => d.startsWith(x.slice(0, 5))) || 'strategist'; tasksBy[k] = (tasksBy[k] || 0) + 1; });
-        state.departments = Object.entries(DEPT_INFO).map(([id, name]) => ({ name, status: (tasksBy[id] || pendingBy[id]) ? 'ACTIVE' : 'STANDBY', meta: `${tasksBy[id] || 0} active · ${pendingBy[id] || 0} pending` }));
+        const DEPT_WORDS = { idle: 'IDLE', waiting: 'WAITING', working: 'WORKING', needs_you: 'NEEDS YOU', failed: 'FAILED' };
+        state.departments = (p.departments || []).map(d => { const now = d.items[0] || d.last; return { id: d.id, name: DEPT_INFO[d.id] || cap(d.id), state: d.state, status: DEPT_WORDS[d.state] || 'IDLE', setup: d.setup, items: d.items, last: d.last, meta: now ? `${now.id} ${now.title.slice(0, 70)}: ${now.words}` : 'No work yet' }; });
+        state.work = p.work || { open: [], recent: [], goals: [] };
+        state.notices = p.notices || [];
         const ops = [];
         if (p.leads) {
           const f = p.leads.total;
@@ -386,7 +389,7 @@
         try {
           const [pr, en] = await Promise.all([fetch('/api/v1/live/prefs', { credentials: 'same-origin' }), fetch('/api/v1/live/voice/engines', { credentials: 'same-origin' })]);
           if (pr.ok) { const j = await pr.json(); const v = j.prefs || {}; state.voice.ttsEngine = v.ttsEngine || state.voice.ttsEngine; state.voice.wakePhrase = v.wakePhrase || 'arthur'; state.voice.endpointSilenceMs = v.endpointSilenceMs || 1000; state.voice.expressiveness = v.expressiveness || 0.65; state.voice.voiceName = v.selectedBrowserVoice || state.voice.voiceName; }
-          if (en.ok) state.voice.engines = (await en.json()).engines || {};
+          if (en.ok) { const v = await en.json(); state.voice.engines = v.engines || {}; state.voice.engineStates = v.states || {}; }
           if (state.tab === 'settings') renderView();
         } catch (_) {}
       }
@@ -1175,7 +1178,7 @@
         const pending = state.approvals.filter(a => a.status === 'PENDING');
         const vetoPost = state.posts.find(p => p.status === 'SCHEDULED');
         const lastMsg = state.messages[state.messages.length - 1];
-        const deptsLive = state.departments.filter(d => d.status === 'ACTIVE').length;
+        const deptsLive = state.departments.filter(d => d.state === 'working' || d.state === 'needs_you').length;
         const ops = state.operations.slice(0, 3);
 
         root.innerHTML = `
@@ -1228,7 +1231,7 @@
                 <div class="font-hud text-lg font-bold text-crimson-hot mt-0.5">${state.posts.filter(p => p.status === 'SCHEDULED').length}</div>
               </button>
               <button type="button" data-go="departments" class="hud-card rounded-xl p-3 text-left">
-                <div class="font-tech text-[9px] text-[#8E95A8]">DEPTS LIVE</div>
+                <div class="font-tech text-[9px] text-[#8E95A8]">DEPTS BUSY</div>
                 <div class="font-hud text-lg font-bold text-emerald-400 mt-0.5">${deptsLive}</div>
               </button>
             </div>
@@ -1470,9 +1473,9 @@
           <div class="space-y-3">
             <div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">DEPARTMENTS</div>
             ${state.departments.map(d => `
-              <div class="hud-card rounded-2xl p-4 flex items-center justify-between">
-                <div><div class="text-sm font-bold text-white">${escapeHtml(d.name)}</div><div class="font-tech text-[11px] text-[#8E95A8]">${escapeHtml(d.meta)}</div></div>
-                <span class="font-tech text-[10px] ${d.status === 'ACTIVE' ? 'text-emerald-400' : 'text-[#8E95A8]'}">● ${d.status}</span>
+              <div class="hud-card rounded-2xl p-4 flex items-start justify-between gap-3">
+                <div class="min-w-0"><div class="text-sm font-bold text-white">${escapeHtml(d.name)}</div><div class="text-xs text-[#8E95A8] break-words">${escapeHtml(d.meta)}</div>${d.setup ? `<div class="text-xs text-amber-300">${escapeHtml(d.setup)}</div>` : ''}</div>
+                <span class="font-tech text-[10px] whitespace-nowrap ${{ working: 'text-emerald-400', needs_you: 'text-amber-300', failed: 'text-crimson-hot' }[d.state] || 'text-[#8E95A8]'}">● ${d.status}</span>
               </div>
             `).join('')}
           </div>
@@ -1485,6 +1488,13 @@
         const card = (title, inner) => `<div class="hud-card rounded-2xl p-4 space-y-2.5"><div class="font-hud text-[9px] tracking-[0.2em] text-crimson-hot">${title}</div>${inner}</div>`;
         const row = (tag, text, tone) => `<div class="flex items-start gap-2 text-xs text-[#DCE0EA]"><span class="shrink-0 px-1.5 py-0.5 rounded font-tech text-[9px] ${tone}">${tag}</span><span>${escapeHtml(text)}</span></div>`;
         const blocks = [];
+        const say = (text, label) => `<button type="button" data-work-say="${escapeHtml(text)}" class="px-3 py-1 rounded-lg bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">${label}</button>`;
+        const workRow = w => { const over = ['done', 'failed', 'cancelled'].includes(w.status); return `<div class="py-2 border-b border-white/[0.06] last:border-0 space-y-1"><div class="text-xs text-white break-words"><span class="font-tech text-[#8E95A8]">${w.id}</span> ${escapeHtml(w.title)}</div><div class="text-xs text-[#8E95A8] break-words">${escapeHtml(w.words)}${w.note || w.summary ? '. ' + escapeHtml(w.status === 'done' ? w.summary || w.note : w.note || w.summary) : ''}</div>${w.text ? `<details><summary class="font-tech text-[10px] text-crimson-hot">Read the result</summary><div class="pt-1 text-xs text-[#DCE0EA] whitespace-pre-line break-words">${escapeHtml(w.text)}</div></details>` : ''}<div class="flex gap-1.5">${over ? (w.status === 'done' ? '' : say('retry ' + w.id, 'TRY AGAIN') + (w.goal ? say('skip ' + w.id, 'SKIP') : '')) : say('cancel ' + w.id, 'CANCEL')}</div></div>`; };
+        if (state.notices.length) blocks.push(card('MESSAGES FOR YOU', state.notices.map(n => `<div class="py-2 border-b border-white/[0.06] last:border-0 space-y-1.5"><div class="text-xs text-[#DCE0EA] whitespace-pre-line break-words">${escapeHtml(n.text)}</div><div class="flex flex-wrap gap-1.5">${n.buttons.map(([id, t]) => `<button type="button" data-notice-button="${escapeHtml(id)}" class="px-3 py-1 rounded-lg bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">${escapeHtml(t)}</button>`).join('')}<button type="button" data-notice-read="${n.id}" class="px-3 py-1 rounded-lg bg-white/[0.06] border border-white/10 font-tech text-[10px] text-white">MARK READ</button></div></div>`).join('')));
+        state.work.goals.filter(g => g.status === 'active').forEach(g => blocks.push(card(`GOAL ${g.id}`, `<div class="flex items-start justify-between gap-2"><div class="text-sm font-bold text-white">${escapeHtml(g.title)}</div>${say('stop ' + g.id, 'STOP')}</div>` + g.items.map(workRow).join(''))));
+        const single = state.work.open.filter(w => !w.goal);
+        blocks.push(card('WORK UNDER WAY', single.map(workRow).join('') || '<div class="text-xs text-[#8E95A8]">Nothing under way.</div>'));
+        if (state.work.recent.length) blocks.push(card('RECENTLY FINISHED', state.work.recent.slice(0, 5).map(workRow).join('')));
         if (state.jobs.length) {
           blocks.push(card('HAND-OFFS', state.jobs.map(j => `
             <div class="flex items-center justify-between gap-2 py-1.5 border-b border-white/[0.06] last:border-0">
@@ -1531,6 +1541,10 @@
           livePost(`/api/v1/live/jobs/${encodeURIComponent(b.dataset.job)}/${b.dataset.verb}`, {}).then(j => { showToast(b.dataset.verb === 'done' ? 'Marked done. Thank you.' : "It's yours. Arthur won't nudge anyone else."); if (j.state) applyPicture(j.state); })
             .catch(e => { b.disabled = false; showToast(e.message); });
         }));
+        const sendTalk = (b, body) => { b.disabled = true; liveTalk(body).then(j => { showToast(((j.messages || [])[0] || 'Done.').split('\n')[0]); refreshLive(true); }).catch(e => { b.disabled = false; showToast(e.message); }); };
+        root.querySelectorAll('[data-work-say]').forEach(b => b.addEventListener('click', () => sendTalk(b, { text: b.dataset.workSay })));
+        root.querySelectorAll('[data-notice-button]').forEach(b => b.addEventListener('click', () => sendTalk(b, { button: b.dataset.noticeButton })));
+        root.querySelectorAll('[data-notice-read]').forEach(b => b.addEventListener('click', () => { b.disabled = true; livePost(`/api/v1/live/notices/${encodeURIComponent(b.dataset.noticeRead)}/read`).then(j => applyPicture(j.state)).catch(e => { b.disabled = false; showToast(e.message); }); }));
         root.querySelectorAll('[data-job-open]').forEach(b => b.addEventListener('click', () => openJobSheet(b.dataset.jobOpen)));
         root.querySelectorAll('[data-free-for]').forEach(f => f.addEventListener('submit', e => {
           e.preventDefault(); const i = f.querySelector('input'); if (!i || !i.value.trim()) return;

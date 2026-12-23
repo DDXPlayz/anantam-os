@@ -130,6 +130,18 @@ def build_live_router(state, talk) -> APIRouter:
         await state.run(act)
         return {"messages": [], "state": await fresh(person)}
 
+    @router.post("/notices/{notice_id}/read")
+    async def notice_read(notice_id: str, request: Request) -> dict:
+        """One of the person's own messages is read; `all` clears the list. Never anyone else's."""
+        person = checked(request)
+
+        def act() -> None:
+            state.org.notices.mark_read(person, None if notice_id == "all" else notice_id)
+            state.org.save_state()
+        if state.org is not None:
+            await state.run(act)
+        return {"state": await fresh(person)}
+
     @router.post("/away")
     async def away(request: Request) -> dict:
         person = checked(request)
@@ -238,7 +250,8 @@ def build_live_router(state, talk) -> APIRouter:
     async def voice_status(request: Request) -> dict:
         signed_in(request)
         router_ = getattr(state.org, "router", None)
-        ears, voices = await asyncio.gather(asyncio.to_thread(probe.ears, router_), asyncio.to_thread(probe.voices, router_))
+        ears, voices = await asyncio.gather(asyncio.to_thread(probe.ears, router_),
+                                            asyncio.to_thread(probe.voices, router_))
         for r in ears + voices:
             r.pop("family", None)
         return {"ears": ears, "ears_scored": any(r["route"] == "whisper-local" and r["on"] for r in ears),
