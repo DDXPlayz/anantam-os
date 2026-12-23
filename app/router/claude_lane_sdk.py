@@ -31,7 +31,7 @@ from typing import Any
 
 from app.router.adapters import ProviderError
 
-PAID_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+PAID_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")      # these bill the API: refuse, never just hide
 DEFAULT_MAX_CALLS = 8
 DEFAULT_TIMEOUT = 600.0
 LIMIT_WORDS = ("usage limit", "rate limit", "limit reached", "rate_limit", "429")
@@ -118,34 +118,57 @@ def _sdk_options(*, web: bool, model: str | None, system: str | None):
 
 
 async def _sdk_ask(prompt: str, *, web: bool, model: str | None, system: str | None) -> Answer:
+    """Reads every message to the end, then decides. Raising inside the `async for` leaves the SDK's stream
+    half-closed ("aclose(): asynchronous generator is already running") and hides the real error."""
     from claude_agent_sdk import AssistantMessage, RateLimitEvent, ResultMessage, TextBlock, query
     texts: list[str] = []
     ans = Answer("")
-    async for msg in query(prompt=prompt, options=_sdk_options(web=web, model=model, system=system)):
-        if isinstance(msg, RateLimitEvent):
-            info = msg.rate_limit_info
-            ans.limit = {"status": info.status, "resets_at": info.resets_at,
-                         "type": getattr(info, "rate_limit_type", None),
-                         "utilization": getattr(info, "utilization", None),
-                         "overage_status": getattr(info, "overage_status", None)}
-        elif isinstance(msg, AssistantMessage):
-            ans.model = msg.model or ans.model
-            if msg.error == "rate_limit":
-                ans.limit.setdefault("status", "rejected")
-            elif msg.error in ("authentication_failed", "billing_error"):
-                raise ProviderError(f"claude lane: {msg.error} (run `claude login` with the founder's plan)")
-            texts += [b.text for b in msg.content if isinstance(b, TextBlock)]
-        elif isinstance(msg, ResultMessage):
-            ans.usage = dict(msg.usage or {})
-            if msg.is_error:
-                if msg.api_error_status == 429:
+    failure = ""
+    with _plan_only_environment():
+        async for msg in query(prompt=prompt, options=_sdk_options(web=web, model=model, system=system)):
+            if isinstance(msg, RateLimitEvent):
+                info = msg.rate_limit_info
+                ans.limit = {"status": info.status, "resets_at": info.resets_at,
+                             "type": getattr(info, "rate_limit_type", None),
+                             "utilization": getattr(info, "utilization", None),
+                             "overage_status": getattr(info, "overage_status", None)}
+            elif isinstance(msg, AssistantMessage):
+                ans.model = msg.model or ans.model
+                if msg.error == "rate_limit":
                     ans.limit["status"] = "rejected"
-                    break
-                raise ProviderError(f"claude lane: {msg.subtype} {msg.api_error_status or ''}".strip())
-            if msg.result:
-                texts = [msg.result]
+                elif msg.error in ("authentication_failed", "billing_error"):
+                    failure = f"claude lane: {msg.error} (sign in once with `claude`, then /login, on the plan)"
+                texts += [b.text for b in msg.content if isinstance(b, TextBlock)]
+            elif isinstance(msg, ResultMessage):
+                ans.usage = dict(msg.usage or {})
+                if msg.is_error and msg.api_error_status == 429:
+                    ans.limit["status"] = "rejected"
+                elif msg.is_error:
+                    failure = failure or f"claude lane: {msg.subtype} {msg.api_error_status or ''}".strip()
+                elif msg.result:
+                    texts = [msg.result]
+    if failure:
+        raise ProviderError(failure)
     ans.text = "\n".join(t for t in texts if t).strip()
     return ans
+
+
+# Settings that would send Claude Code somewhere other than the founder's plan, or pick a model id meant for
+# another tool (e.g. a FreeLLMAPI "auto" left in .env). Hidden from the lane's process while it starts.
+REROUTE_ENV_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_")
+_ENV_LOCK = threading.Lock()
+
+
+class _plan_only_environment:
+    def __enter__(self):
+        _ENV_LOCK.acquire()
+        self.saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith(REROUTE_ENV_PREFIXES)}
+        return self
+
+    def __exit__(self, *exc):
+        os.environ.update(self.saved)
+        _ENV_LOCK.release()
+        return False
 
 
 def _run_sync(coro):
@@ -175,7 +198,7 @@ def _cli_ask(prompt: str, *, web: bool, model: str | None, system: str | None, t
     claude = shutil.which("claude")
     if claude is None:
         raise ProviderError("claude lane: neither claude-agent-sdk nor the claude command is installed")
-    env = {k: v for k, v in os.environ.items() if k not in PAID_ENV}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(REROUTE_ENV_PREFIXES)}
     cmd = [claude, "-p", "--output-format", "json"]
     cmd += ["--allowedTools", "WebSearch,WebFetch"] if web else ["--tools", ""]
     if model:
