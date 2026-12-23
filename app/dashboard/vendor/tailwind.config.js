@@ -2,7 +2,7 @@
 //   npx tailwindcss@3.4.17 -c app/dashboard/vendor/tailwind.config.js -i app/dashboard/vendor/tailwind.input.css \
 //       -o app/dashboard/vendor/tailwind.css --minify
 module.exports = {
-  content: [__dirname + '/../arthur-command-center.html'],
+  content: [__dirname + '/../arthur-command-center.html', __dirname + '/../social-studio.js'],
   darkMode: 'class',
   theme: {
     extend: {

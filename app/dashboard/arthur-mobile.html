@@ -21,6 +21,7 @@
   <!-- Accounts and sign-in (ADR-0012): the shared kit, and the phone's account and team screens in their own file. -->
   <script src="/login/auth-kit.js"></script>
   <script src="/api/v1/mobile/account.js"></script>
+  <script src="/api/v1/ui/social-studio.js"></script>
   <!-- tailwind.config now lives in app/dashboard/vendor/tailwind.mobile.config.js -->
   <style>
     :root {
@@ -107,6 +108,7 @@
 
     .scrollbar-none::-webkit-scrollbar { display: none; }
     .scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
+    .scrollbar-thin { scrollbar-width: thin; scrollbar-color: rgba(255, 71, 87, 0.28) transparent; }
   </style>
 </head>
 <body class="min-h-screen flex justify-center bg-[#010103]">
@@ -251,7 +253,6 @@
       // =========================================================================
       const state = {
         tab: 'core', // core | chat | approvals | social | departments | operations | team | settings
-        socialFilter: 'ALL',
         killSwitch: false,
         connected: true,
         orbState: 'IDLE', // IDLE | WAKE_DETECTED | LISTENING | PROCESSING | SPEAKING | INTERRUPTED | ERROR
@@ -329,7 +330,7 @@
           dept: DEPT_INFO[KIND_DEPT[r.kind]] || 'Operations', risk: r.tier >= 3 ? 'HIGH' : r.tier === 2 ? 'MED' : 'LOW',
           status: r.status === 'pending' ? 'PENDING' : r.status === 'approved' ? 'APPROVED' : 'REJECTED',
           summary: (r.status === 'changes_requested' || r.status === 'changes') && r.note ? `Changes asked: ${r.note}` : String(r.draft).slice(0, 280),
-          draft: String(r.draft), postId: r.kind === 'post' ? r.id : null, canApprove: r.can_approve !== false
+          media: r.media || [], draft: String(r.draft), postId: r.kind === 'post' ? r.id : null, canApprove: r.can_approve !== false
         }));
         state.posts = reqs.filter(r => r.kind === 'post' && r.status !== 'rejected' && r.status !== 'blocked').map(r => ({
           id: r.id, title: firstLine(r.draft).slice(0, 70) || 'Untitled post', platform: cap(r.channel),
@@ -1339,9 +1340,10 @@
         panel.querySelector('[data-jverb="cant"]').addEventListener('click', () => { document.getElementById('det-cant').classList.remove('hidden'); document.getElementById('det-cant-note').focus(); });
         document.getElementById('det-cant-send').addEventListener('click', () => { const note = document.getElementById('det-cant-note').value.trim(); if (note) act('cant', { note }); });
       }
+      // A reel is a video: when it can't be shown as a picture, it becomes a player.
       function mediaStrip(p) {
         if (!p.media || !p.media.length) return '';
-        return `<div class="flex gap-1.5 overflow-x-auto scrollbar-none">${p.media.slice(0, 10).map((m, i) => `<img src="/dashboard/media/${encodeURIComponent(m)}" alt="Photo ${i + 1} of the post" loading="lazy" class="h-32 rounded-lg border border-white/10 object-cover">`).join('')}</div>`;
+        return `<div class="flex gap-1.5 overflow-x-auto scrollbar-none">${p.media.slice(0, 10).map((m, i) => `<img src="/dashboard/media/${encodeURIComponent(m)}" alt="Photo ${i + 1} of the post" loading="lazy" onerror="const v = document.createElement('video'); v.controls = true; v.src = this.src; v.className = this.className; this.replaceWith(v)" class="h-32 rounded-lg border border-white/10 object-cover">`).join('')}</div>`;
       }
 
       function approvalCard(a, compact) {
@@ -1352,6 +1354,7 @@
                   <span class="px-2 py-0.5 rounded bg-white/10 text-white">${a.risk} RISK</span>
                 </div>
                 <div class="text-sm font-bold text-white">${escapeHtml(a.title)}</div>
+                ${a.status === 'PENDING' ? mediaStrip(a) : ''}
                 <p class="text-xs text-[#B4BACB] whitespace-pre-line ${a.status === 'PENDING' && !compact ? 'max-h-72 overflow-y-auto scrollbar-none' : ''}">${escapeHtml(a.status === 'PENDING' && !compact ? a.draft : a.summary)}</p>
                 ${a.status !== 'PENDING' ? `<div class="font-hud text-[10px] tracking-widest text-[#8E95A8]">${a.status}</div>` : a.canApprove ? `
                 <div class="grid grid-cols-2 gap-2 pt-2">
@@ -1404,17 +1407,16 @@
       }
 
       // --- 4. MOBILE SOCIAL STUDIO ---
+      // The studio itself is social-studio.js, shared with the command center: photo drop, drafts, approvals.
       function renderSocialView(root) {
-        const filters = ['ALL', 'AWAITING_APPROVAL', 'SCHEDULED', 'POST_BY_HAND', 'DRAFT', 'PUBLISHED'];
-        const list = state.socialFilter === 'ALL' ? state.posts : state.posts.filter(p => p.status === state.socialFilter);
-        root.innerHTML = `
-          <div class="space-y-3">
-            <div class="font-hud text-xs tracking-[0.2em] text-crimson-hot">SOCIAL STUDIO</div>
-            <div class="flex gap-1.5 overflow-x-auto scrollbar-none pb-1">
-              ${filters.map(f => `<button type="button" data-msf="${f}" class="shrink-0 px-3 py-1.5 rounded-lg font-hud text-[9px] tracking-widest border ${state.socialFilter === f ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.04] border-white/10 text-[#8E95A8]'}">${f.replace(/_/g, ' ')}</button>`).join('')}
-            </div>
-            <div class="space-y-3">
-              ${list.map(p => `
+        SocialStudio.mount(root, {
+          phone: true, csrf: () => LIVE.csrf, toast: showToast, login: '/login?next=' + encodeURIComponent('/api/v1/mobile/'),
+          decide: liveDecide, others: otherPosts, wireOthers: wireCommon
+        });
+      }
+      function otherPosts(skip) {
+        const list = state.posts.filter(p => !skip.has(p.id));
+        return list.length ? `<div class="space-y-3">${list.map(p => `
                 <button type="button" data-insp-p="${escapeHtml(p.id)}" class="w-full text-left hud-card rounded-2xl p-4 space-y-2 active:scale-[0.99] transition-transform">
                   <div class="flex justify-between font-tech text-[10px]">
                     <span class="text-crimson-hot">${escapeHtml(p.platform)} · ${escapeHtml(p.format)}</span>
@@ -1423,12 +1425,7 @@
                   <div class="text-sm font-bold text-white">${escapeHtml(p.title)}</div>
                   <p class="text-xs text-[#A8B0C2] line-clamp-2">${escapeHtml(p.caption)}</p>
                 </button>
-              `).join('') || '<div class="hud-card rounded-2xl p-8 text-center font-tech text-xs text-[#8E95A8]">No posts here yet. Ask Arthur: "make a post about ..."</div>'}
-            </div>
-          </div>
-        `;
-        root.querySelectorAll('[data-msf]').forEach(b => b.addEventListener('click', () => { state.socialFilter = b.dataset.msf; renderView(); }));
-        wireCommon(root);
+              `).join('')}</div>` : '';
       }
 
       function openPostSheet(id) {

@@ -17,6 +17,7 @@ numpy==2.4.6
 opencv-python-headless==4.10.0.84
 packaging==26.4
 pillow==11.3.0
+pillow-heif==1.8.1
 pluggy==1.7.0
 psycopg-binary==3.2.3
 psycopg==3.2.3

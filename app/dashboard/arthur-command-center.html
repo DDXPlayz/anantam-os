@@ -10,6 +10,7 @@
   <script src="/api/v1/ui/vendor/three.min.js"></script>
   <script src="/api/v1/ui/vendor/lucide.min.js"></script>
   <script src="/login/auth-kit.js"></script>
+  <script src="/api/v1/ui/social-studio.js"></script>
   <!-- tailwind.config now lives in app/dashboard/vendor/tailwind.config.js -->
   <style>
     :root {
@@ -320,7 +321,6 @@
         focusMode: false,
         authTab: 'face',
         selectedDepartmentId: null,
-        socialFilter: 'all',
         approvalFilter: 'PENDING',
         settingsTab: 'voice',
 
@@ -470,7 +470,7 @@
         state.approvals = reqs.map(r => ({
           id: r.id, title: `${cap(words(r.kind))} for ${cap(r.channel)}: ${firstLine(r.draft).slice(0, 80)}`,
           department: (DEPT_INFO[KIND_DEPT[r.kind]] || { name: 'Operations' }).name, actionType: `${r.kind}:${r.channel}`,
-          requiredPermission: r.needs, needsLabel: permWords(r.needs), draft: String(r.draft), risk: r.tier >= 3 ? 'High' : r.tier === 2 ? 'Medium' : 'Low',
+          media: r.media || [], requiredPermission: r.needs, needsLabel: permWords(r.needs), draft: String(r.draft), risk: r.tier >= 3 ? 'High' : r.tier === 2 ? 'Medium' : 'Low',
           status: r.status === 'pending' ? 'PENDING' : r.status === 'approved' ? 'APPROVED' : 'REJECTED',
           summary: (r.status === 'changes_requested' || r.status === 'changes') && r.note ? `Changes asked: ${r.note}` : String(r.draft).slice(0, 280),
           linkedPostId: r.kind === 'post' ? r.id : null,
@@ -1482,6 +1482,7 @@
           <div class="mt-2.5 rounded-lg border ${open ? 'border-crimson-bright/50 bg-black/60' : 'border-white/10 bg-black/40'} p-3 space-y-2 text-left">
             <div class="flex items-center justify-between gap-2"><span class="font-hud text-[10px] tracking-[0.18em] text-crimson-hot">${open ? 'NEEDS YOUR APPROVAL' : a.status}</span><span class="font-tech text-[10px] text-[#8A8A8E]">${escapeHtml(a.department)} · ${a.risk} risk</span></div>
             <div class="text-xs font-semibold text-white">${escapeHtml(a.title)}</div>
+            ${open ? mediaStrip(a) : ''}
             <pre class="whitespace-pre-wrap font-sans text-xs text-[#C4C4C7] leading-relaxed max-h-48 overflow-y-auto scrollbar-thin">${escapeHtml(a.summary)}</pre>
             ${open && a.canApprove !== false ? `<div class="flex flex-wrap gap-1.5 pt-1">
               <button type="button" data-talk-apr="approve" data-id="${a.id}" class="px-3 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button>
@@ -1820,20 +1821,19 @@
       }
 
       // --- D. SOCIAL STUDIO ---
+      // The studio itself is social-studio.js, shared with the phone app. This page lends it the posts made elsewhere.
       function renderSocialMedia(root) {
-        const filters = ['all', 'DRAFT', 'AWAITING_APPROVAL', 'SCHEDULED', 'POST_BY_HAND', 'PUBLISHED'];
-        const filtered = state.socialFilter === 'all' ? state.socialPosts : state.socialPosts.filter(p => p.status === state.socialFilter);
-        root.innerHTML = `
-          <div class="space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="flex flex-wrap gap-1.5">${filters.map(f => `<button type="button" data-sf="${f}" class="px-3 py-1.5 rounded-lg font-hud text-[10px] tracking-widest border ${state.socialFilter === f ? 'bg-crimson/25 border-crimson-bright text-white' : 'bg-white/[0.03] border-white/10 text-[#96969B]'}">${f.replace(/_/g, ' ')}</button>`).join('')}</div>
-              <button id="btn-request-post" type="button" class="px-3.5 py-1.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">+ NEW POST</button>
-            </div>
-            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              ${filtered.map(p => `
+        SocialStudio.mount(root, {
+          csrf: () => LIVE.csrf, toast: showToast, others: otherPosts, wireOthers: wireOtherPosts,
+          decide: (id, action) => livePost(`/api/v1/approvals/${encodeURIComponent(id)}/action`, { action }).then(j => { if (action === 'approve') playChime('confirm'); showToast(j.reply || 'Done.', action === 'approve' ? 'ok' : 'warn'); refreshLive(true); })
+        });
+      }
+      function otherPosts(skip) {
+        return state.socialPosts.filter(p => !skip.has(p.id)).length ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              ${state.socialPosts.filter(p => !skip.has(p.id)).map(p => `
                 <div class="hud-card rounded-xl p-4 flex flex-col justify-between gap-3">
                   <div class="space-y-2">
-                    <div class="flex items-center justify-between font-tech text-[10px]"><span class="text-crimson-hot">${p.platform} · ${p.format}</span><span class="px-2 py-0.5 rounded bg-white/10 text-white">${p.status.replace(/_/g, ' ')}</span></div>
+                    <div class="flex items-center justify-between font-tech text-[10px]"><span class="text-crimson-hot">${escapeHtml(p.platform)} · ${escapeHtml(p.format)}</span><span class="px-2 py-0.5 rounded bg-white/10 text-white">${p.status.replace(/_/g, ' ')}</span></div>
                     <h3 class="text-sm font-bold text-white">${escapeHtml(p.title)}</h3>
                     ${mediaStrip(p)}
                     <p class="text-xs text-[#A2A2A6] leading-relaxed">${escapeHtml(p.caption)}</p>
@@ -1846,20 +1846,19 @@
                   </div>
                 </div>
               `).join('')}
-            </div>
-          </div>
-        `;
-        root.querySelectorAll('[data-sf]').forEach(b => b.addEventListener('click', () => { state.socialFilter = b.dataset.sf; renderWorkspace(); }));
+            </div>` : '';
+      }
+      function wireOtherPosts(root) {
         root.querySelectorAll('[data-inspect-post]').forEach(b => b.addEventListener('click', () => openPostInspector(b.dataset.inspectPost)));
         root.querySelectorAll('[data-approve-post]').forEach(b => b.addEventListener('click', () => approvePost(b.dataset.approvePost)));
         root.querySelectorAll('[data-stop-post]').forEach(b => b.addEventListener('click', () => stopScheduledPost(b.dataset.stopPost)));
         root.querySelectorAll('[data-jump]').forEach(b => b.addEventListener('click', () => { state.activeView = b.dataset.jump; renderNav(); renderWorkspace(); }));
-        document.getElementById('btn-request-post').addEventListener('click', openRequestPostDialog);
       }
       // The photos or cover that go out with the post, so it is approved as it will look.
+      // A reel is a video: when it can't be shown as a picture, it becomes a player.
       function mediaStrip(p, big) {
         if (!p.media || !p.media.length) return '';
-        return `<div class="flex gap-1.5 overflow-x-auto scrollbar-thin">${p.media.slice(0, big ? 10 : 4).map((m, i) => `<img src="/dashboard/media/${encodeURIComponent(m)}" alt="Photo ${i + 1} of the post" loading="lazy" class="${big ? 'h-32' : 'h-14'} rounded border border-white/10 object-cover">`).join('')}</div>`;
+        return `<div class="flex gap-1.5 overflow-x-auto scrollbar-thin">${p.media.slice(0, big ? 10 : 4).map((m, i) => `<img src="/dashboard/media/${encodeURIComponent(m)}" alt="Photo ${i + 1} of the post" loading="lazy" onerror="const v = document.createElement('video'); v.controls = true; v.src = this.src; v.className = this.className; this.replaceWith(v)" class="${big ? 'h-32' : 'h-14'} rounded border border-white/10 object-cover">`).join('')}</div>`;
       }
 
       function openPostInspector(postId) {
@@ -1897,21 +1896,6 @@
         liveTalk({ text: 'veto:' + (p.approvalId || p.id) }).then(j => { showToast((j.messages || ['Stopped.'])[0], 'warn'); refreshLive(); })
           .catch(e => showToast(e.message, 'error'));
       }
-      function openRequestPostDialog() {
-        const panel = document.getElementById('dialog-panel');
-        panel.innerHTML = `<form id="rp-form" class="space-y-3"><h2 class="font-hud text-sm tracking-widest text-white">REQUEST NEW POST</h2><input id="rp-title" type="text" placeholder="What is the post about? e.g. our robotics workshop at Sector 15" class="w-full rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-sm font-tech text-white outline-none" required /><select id="rp-plat" class="w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-sm font-tech text-white"><option>Instagram</option><option>LinkedIn</option><option>X</option></select><div class="flex justify-end gap-2 pt-2"><button type="button" id="rp-cancel" class="px-3 py-1.5 rounded bg-white/10 font-tech text-xs">Cancel</button><button type="submit" class="px-4 py-1.5 rounded bg-crimson font-hud text-xs text-white">CREATE DRAFT</button></div></form>`;
-        document.getElementById('dialog-root').classList.remove('hidden');
-        document.getElementById('rp-cancel').addEventListener('click', closeDialog);
-        document.getElementById('rp-form').addEventListener('submit', (e) => {
-          e.preventDefault();
-          const t = document.getElementById('rp-title').value.trim(), pl = document.getElementById('rp-plat').value;
-          if (t.length < 5) { showToast('Say a little more about the post.', 'warn'); return; }
-          livePost('/api/v1/social/posts', { platform: pl, brief: t }).then(j => {
-            const r = j.reply || {}; showToast((r.messages || ['Asked for a draft.'])[0], 'ok'); closeDialog();
-            state.socialFilter = 'AWAITING_APPROVAL'; refreshLive();
-          }).catch(e => showToast(e.message, 'error'));
-        });
-      }
 
       // --- E. APPROVALS ---
       function renderApprovals(root) {
@@ -1925,6 +1909,7 @@
                 return `
                   <div class="hud-card rounded-xl p-5 space-y-3">
                     <div class="flex flex-wrap justify-between gap-2"><div><div class="text-sm font-bold text-white">${escapeHtml(a.title)}</div><div class="font-tech text-[11px] text-[#8A8A8E]">${escapeHtml(a.department)} · Needs: ${escapeHtml(a.needsLabel)} · ${a.requestedAt}</div></div><span class="px-2 py-0.5 rounded font-tech text-[10px] ${a.risk === 'High' ? 'bg-crimson/25 text-crimson-hot' : 'bg-white/10 text-white'}">${a.risk} RISK</span></div>
+                    ${a.status === 'PENDING' ? mediaStrip(a, true) : ''}
                     ${a.status === 'PENDING' ? `<pre class="whitespace-pre-wrap font-sans text-xs text-[#C4C4C7] leading-relaxed max-h-80 overflow-y-auto scrollbar-thin">${escapeHtml(a.draft)}</pre>` : `<p class="text-xs text-[#C4C4C7]">${escapeHtml(a.summary)}</p>`}
                     <div class="flex flex-wrap gap-1.5">${a.gateChecks.map(g => `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-tech text-[10px]">✓ ${escapeHtml(g)}</span>`).join('')}</div>
                     ${a.status === 'PENDING' ? (allowed ? `<div class="pt-2 flex gap-2"><button type="button" data-apr-act="APPROVE" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 font-hud text-[10px] tracking-widest text-emerald-300">APPROVE</button><button type="button" data-apr-act="CHANGES" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-white/[0.05] border border-white/15 font-hud text-[10px] tracking-widest text-[#DCDCDE]">ASK FOR CHANGES</button><button type="button" data-apr-act="REJECT" data-apr-id="${a.id}" class="px-3.5 py-1.5 rounded-lg bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-crimson-hot">REJECT</button></div>` : `<div class="font-tech text-[11px] text-amber-300">🔒 Waiting for someone who can ${escapeHtml(a.needsLabel)}.</div>`) : ''}

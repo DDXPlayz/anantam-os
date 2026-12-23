@@ -102,6 +102,7 @@ class Org:
     outreach: object | None = None           # app.departments.outreach.Outreach
     opportunities: object | None = None      # app.departments.opportunities.Opportunities
     savers: list = field(default_factory=list)
+    studio: object | None = None             # app.wiring_studio.StudioDesk
 
     def tell_founders(self, text: str) -> None:
         for person in self.founders():
@@ -327,6 +328,8 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     attach_growth(org, env)
     from app.wiring_pr import attach_pr
     attach_pr(org)
+    from app.wiring_studio import attach_studio
+    attach_studio(org, env)
     from app.workflows.lane_worker import build_worker
     org.lane_worker = build_worker(org, env)
 

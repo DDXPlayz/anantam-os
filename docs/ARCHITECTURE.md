@@ -32,6 +32,9 @@ schedules them.
       │            pr (blog and press notes), scheduling (calls with leads), partnerships (pitch, briefs,
       │            partner register), track_record (past work, used once the founder confirms it) (ADR-0017)
       │
+ Studio            app/studio/: the photo library (drop, sort, score, label), choosing photos, drafts and the bridge
+      │            to the private design pipeline; wired in app/wiring_studio.py, API app/api/studio.py (ADR-0018)
+      │
  Workflows         app/workflows/: approvals desk, hand-offs, graduated autonomy, watchdog, Claude lane
       │            and its in-server worker (ADR-0016), scheduler
       │
@@ -81,7 +84,7 @@ Wiring: `app/wiring.py` builds the org, and the `app/wiring_*.py` files attach e
 
 ## Status (23 Dec 2026)
 
-- The v1 prototype code is complete: about 730 automated tests pass.
+- The v1 prototype code is complete: about 820 automated tests pass.
 - Free AI (Groq, Cloudflare, the local pool) has answered for real on the founder's PC. No outgoing account
   (Telegram, email, social) is connected yet; those are exercised with fakes.
 - What is done and what is left: `docs/handoff/2026-12-23-v1-merged.md`. Setup stages: `docs/runbook.md`.

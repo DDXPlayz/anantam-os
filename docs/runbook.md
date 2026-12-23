@@ -135,6 +135,23 @@ Public addresses are refused by the code.
 - Put the private history file under `data/track-record/` (git ignores it) and set `TRACK_RECORD_PATH`. In chat say
   `track record`, remove anything wrong with `drop from track record: 3b`, then `confirm track record`.
 
+## The Social Studio and the photo drive (ADR-0018)
+
+1. `pip install -r requirements.txt` again: iPhone photos (HEIC) need one more package.
+2. Install the design pipeline (a private zip, never committed):
+   `python -m tools.social_pipeline install D:\Downloads\anantam-social-pipeline-1.8.0.zip`. It checks for Chrome or Edge.
+3. Choose where photos live, for example `PHOTO_LIBRARY_DIR=D:\Anantam Photos`, and restart. Open **Social Studio**, then
+   **Photos**, and drop photos, a folder or a zip. You can close the page while they are sorted.
+4. Files copied into the library's `drop-here` folder are added too. A synced Google Drive or OneDrive folder works:
+   list it in `PHOTO_INBOX_DIRS`.
+5. Better face finding (recommended before any post): `python -m app.identity.face_models`.
+6. Descriptions and kinds of photo, on your own computer only: in Ollama `ollama pull qwen3-vl:4b`, and set
+   `WORKER_URL=http://127.0.0.1:11434/v1`.
+7. The Claude designer needs `requirements-claude.txt` and Claude Code signed in (Stage 3). Two designs a day by default.
+
+The **Setup** tab says what is on, what is off, and how to turn it on. Back up the photo folder like any other: Arthur
+keeps no second copy.
+
 ## Every day it just runs
 
 Morning brief 08:17 · outreach 10:37 · reminders 18:43 · inbox every 20 min · photos every 2 min · reels every

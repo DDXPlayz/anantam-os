@@ -250,6 +250,9 @@ def default_routes(*, allow_confidential_groq: bool = False,
         Route("pc-worker", "worker", "7-9B local model", "local-mid",
               text | {"transcribe", "image"}, {P, INT, C, X}, available=worker_online,
               quality={"draft": 0.65}),
+        # Looking at photos for the library (app/studio/vision.py). Children are in them, so there is no cloud route.
+        Route("pc-vision", "worker", "small local vision model", "local-vision", {"vision"}, {P, INT, C, X},
+              available=worker_online, quality={"vision": 0.7}),
         # A.R.T.H.U.R.'s spoken voice, on the founder's PC (heavy local AI lives there). Local only, so any data.
         Route("chatterbox-local", "chatterbox", "chatterbox-turbo (local)", "chatterbox", {"speak"},
               {P, INT, C, X}, available=False, quality={"speak": 0.9}),

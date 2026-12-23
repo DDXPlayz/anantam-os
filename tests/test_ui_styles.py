@@ -39,6 +39,21 @@ class StylesheetIsCurrent(unittest.TestCase):
     def test_mobile_classes_are_built(self):
         self.assertEqual(missing_classes("arthur-mobile.html", "tailwind.mobile.css"), [])
 
+    def test_the_shared_studio_is_built_into_both(self):
+        """social-studio.js is used by both pages, and most of its classes are in named strings."""
+        text = (DASH / "social-studio.js").read_text(encoding="utf-8")
+        tokens = set()
+        for m in re.finditer(r"class=\"([^\"]*)\"|const (?:BTN|INPUT|LABEL|HEAD) = '([^']*)'", text):
+            plain = re.sub(r"\$\{(?:[^{}]|\{[^{}]*\})*\}", " ", m.group(1) or m.group(2) or "")
+            tokens.update(t for t in plain.split() if re.fullmatch(r"[\w:\[\]/.#%-]+", t))
+        self.assertGreater(len(tokens), 100)
+        pages = {"arthur-command-center.html": "tailwind.css", "arthur-mobile.html": "tailwind.mobile.css"}
+        for page, sheet in pages.items():
+            css = (DASH / "vendor" / sheet).read_text(encoding="utf-8")
+            own = (DASH / page).read_text(encoding="utf-8")
+            missing = [t for t in sorted(tokens) if "." + _escape(t) not in css and f".{t}" not in own]
+            self.assertEqual(missing, [], sheet)
+
     def test_the_check_sees_a_missing_class(self):
         self.assertEqual(_escape("md:grid-cols-[1fr_auto]"), "md\\:grid-cols-\\[1fr_auto\\]")
         self.assertEqual(_escape("shadow-[0_0_4px_rgba(1,2,3,0.5)]"),

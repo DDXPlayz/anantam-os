@@ -70,7 +70,7 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
                     f"{org.settings.hashtags.split()[0]}")
         else:
             text = (f"{clean[0].upper() + clean[1:]}! At {org.settings.org_name}, every session is about learning "
-                    "by making: sketch it, build it, test it, improve it.\n\n{org.settings.hashtags}")
+                    f"by making: sketch it, build it, test it, improve it.\n\n{org.settings.hashtags}")
         return text[:270] if channel == "x" else text, " ".join(clean.split()[:5]).title(), org.settings.org_name
 
     def parse(result: str, topic: str, channel: str, ctx: str) -> tuple[str, str, str, dict] | None:

@@ -240,7 +240,7 @@ def extra_routes(*, pool_internal: bool = False) -> list[Route]:
 # Anantam's own machines: Ollama on the server (core_cpu) and on the founder's PC over Tailscale (worker).
 # These are the only routes allowed to see children's data, so their address must be private.
 LOCAL_URLS = {"core_cpu": "CORE_CPU_URL", "worker": "WORKER_URL"}
-LOCAL_DEFAULT_MODELS = {"core-cpu": "qwen2.5:3b", "pc-worker": "qwen2.5:7b"}
+LOCAL_DEFAULT_MODELS = {"core-cpu": "qwen2.5:3b", "pc-worker": "qwen2.5:7b", "pc-vision": "qwen3-vl:4b"}
 
 
 def is_private_url(url: str) -> bool:
