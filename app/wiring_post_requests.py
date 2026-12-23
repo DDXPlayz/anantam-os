@@ -53,10 +53,13 @@ def allowed_numbers(*texts: str) -> set[int]:
 def attach_post_requests(org, env: dict[str, str], context) -> None:
     kit = BrandKit.from_env(env)
     pending: dict[str, dict] = {}         # request id -> {"topic", "channel", "by", "job"}
+    requests: dict[str, dict] = {}        # every request, with what became of it: {"open", "request", "error"}
     if org.journal is not None:
         for d in org.journal.records("post_request"):
+            requests[d["id"]] = d
             if d.get("open"):
                 pending[d["id"]] = d
+    org.post_requests = requests
     org.savers.append(lambda journal: [journal.put_record("post_request", rid, p) for rid, p in pending.items()])
 
     def fallback(topic: str, channel: str) -> tuple[str, str, str]:
@@ -93,8 +96,11 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
         p = pending.pop(rid, None)
         if p is None:
             return "That post request has already been handled."
-        if org.journal is not None:
-            org.journal.put_record("post_request", rid, dict(p, open=False))
+
+        def close(**what) -> None:
+            p.update(open=False, **what)
+            if org.journal is not None:
+                org.journal.put_record("post_request", rid, p)
         media = []
         out = os.path.join(str(org.media.root), "safe", f"post-{rid}.jpg") if getattr(org, "media", None) else None
         if out:
@@ -106,7 +112,9 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
         res = org.desk.submit(OutboundAction("post", p["channel"], tier=2, fact_claims=claims), text,
                               f"ai:social ({source})", media=media)
         if res.request is None:
+            close(error="the safety gate stopped it: " + "; ".join(res.decision.reasons))
             return "The draft was stopped by the gate: " + "; ".join(res.decision.reasons)
+        close(request=res.request.id)
         org.notify_card(res.request, res.notify)
         org.save_state()
         topic = p["topic"] if len(p["topic"]) <= 60 else p["topic"][:60].rsplit(" ", 1)[0] + "…"
@@ -140,16 +148,20 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
             reply = write_now(rid)
         else:
             reply = finish(rid, *got, "claude")
-        org.message(pending.get(rid, {}).get("by") or org.founders()[0], reply)
+        org.message(requests[rid].get("by") or org.founders()[0], reply)
         org.deliver()
     org.lane.on_result("social.post", on_written)
 
     def request_post(person: str, topic: str, channel: str = "instagram") -> str:
+        return start_post(person, topic, channel)[1]
+
+    def start_post(person: str, topic: str, channel: str = "instagram") -> tuple[str, str]:
+        """(request id, what to tell the person)."""
         rid = secrets.token_hex(4)
-        pending[rid] = {"id": rid, "topic": topic.strip(), "channel": channel, "by": person, "open": True,
+        pending[rid] = requests[rid] = {"id": rid, "topic": topic.strip(), "channel": channel, "by": person, "open": True,
                         "at": datetime.now(timezone.utc).isoformat()}
         if org.social.lane is None:
-            return write_now(rid)
+            return rid, write_now(rid)
         ctx = context()
         job = org.lane.submit("social.post", WRITE.format(channel=channel, org=org.settings.org_name,
                                                           rules=org.social.prompt_for(channel)),
@@ -157,10 +169,10 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
                               Sensitivity.INTERNAL)
         pending[rid]["job"] = job.id
         org.save_state()
-        return (f"On it. The {channel} post is queued for Claude, who writes it the next time the Claude lane runs "
+        return rid, (f"On it. The {channel} post is queued for Claude, who writes it the next time the Claude lane runs "
                 "on your PC. If that hasn't happened within 6 hours, a free model writes it instead. Either way "
                 "you'll get the caption and cover to approve. Nothing is posted without your yes.")
-    org.request_post = request_post
+    org.request_post, org.start_post = request_post, start_post
 
     def expire(now) -> int:
         """Claude didn't get to it within 6 hours (PC off): a free model writes it so it isn't lost."""
@@ -185,6 +197,9 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
         if not (org.access.can(person, "posts.approve_routine") or org.access.can(person, "decisions.founder")):
             return None
         channel = CHANNEL.get((m.group("channel") or "instagram").lower(), "instagram")
-        return request_post(person, m.group("topic"), channel)
+        from app.pa.intents import Intent
+        topic = m.group("topic").strip()
+        return org.begin_work(Intent("social.post", f"{channel.capitalize()} post: {topic}",
+                                     {"topic": topic, "channel": channel}), person)
     org.dispatcher.handlers.insert(0, handler)
 

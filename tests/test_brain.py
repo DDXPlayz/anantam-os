@@ -56,7 +56,7 @@ class TestBrain(unittest.TestCase):
     def test_question_without_ai_gives_status(self):
         org, _ = build(keys=False)
         org.router.routes["gemini-flash"].available = False
-        r = say(org, "what's pending for me?")
+        r = say(org, "how is everything going for me?")
         self.assertIn("here's the current status", r)
         self.assertIn("Approvals waiting", r)
 
@@ -68,9 +68,11 @@ class TestBrain(unittest.TestCase):
 
     def test_instruction_filed_to_department(self):
         org, _ = build()
-        r = say(org, "send a thank-you note to the Acme CSR team")
+        r = say(org, "send the old visiting cards to the Acme office")
         self.assertIn("Added to the outreach list", r)
-        self.assertEqual(org.open_backlog("outreach")[0].text, "send a thank-you note to the Acme CSR team")
+        self.assertIn("Nothing is running yet", r)                       # noted is not started, and it says so
+        self.assertEqual(org.open_backlog("outreach")[0].text,
+                         "send the old visiting cards to the Acme office")
 
     def test_idea_kept_for_strategist(self):
         org, _ = build()
@@ -106,7 +108,7 @@ class TestSmallTalk(unittest.TestCase):
         self.assertIn(", sir.", say(org, "hi"))                          # the founder is "sir" by default
         self.assertIn("nothing needs you", say(org, "Good morning!").lower())
         self.assertIn("'help'", say(org, "asdfgh"))                       # no AI route: the voiced fallback
-        self.assertIn("general to-do list", say(org, "send a thank you note to the principal"))
+        self.assertIn("Nothing is running yet", say(org, "send the old banners to the principal"))
 
     def test_open_conversation_uses_the_voice(self):
         org, seen = build(answer_fn=None)

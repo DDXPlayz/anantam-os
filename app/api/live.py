@@ -34,6 +34,7 @@ from app.core.facts import Sensitivity
 from app.dashboard.auth import COOKIE, csrf_token
 from app.dashboard.command import attach_pulse, fingerprint, picture
 from app.dashboard.prefs import PrefStore
+from app.router import probe
 from app.router.policy import CallResult, Priority
 
 POLL_SECONDS = 1.0
@@ -159,8 +160,11 @@ def build_live_router(state, talk) -> APIRouter:
     @router.get("/voice/engines")
     async def engines(request: Request) -> dict:
         signed_in(request)
-        live = {r.family: r.available for r in speech_routes()}
-        return {"engines": {name: bool(live.get(fam)) for name, fam in ENGINES.items()} | {"browser-neural": True}}
+        running = {v["family"]: v for v in await asyncio.to_thread(probe.voices, getattr(state.org, "router", None))}
+        return {"engines": {name: running.get(fam, {}).get("state") == "ready" for name, fam in ENGINES.items()}
+                | {"browser-neural": True},
+                "states": {name: running.get(fam, {}).get("words", "not set up") for name, fam in ENGINES.items()}
+                | {"browser-neural": "built into this browser"}}
 
     @router.post("/voice/speak")
     async def speak(request: Request) -> Response:
@@ -230,18 +234,14 @@ def build_live_router(state, talk) -> APIRouter:
         except (TypeError, ValueError):
             return None
 
-    def routes_for(cap: str) -> list[dict]:
-        router_ = getattr(state.org, "router", None)
-        routes = getattr(router_, "routes", {}) or {}
-        rs = routes.values() if isinstance(routes, dict) else routes
-        return sorted(({"route": r.name, "on": bool(r.available), "quality": r.quality.get(cap, 0.5)}
-                       for r in rs if cap in r.capabilities), key=lambda x: (not x["on"], -x["quality"]))
-
     @router.get("/voice/status")
     async def voice_status(request: Request) -> dict:
         signed_in(request)
-        ears, voices = routes_for("transcribe"), routes_for("speak")
-        return {"ears": ears, "ears_scored": any(r["on"] for r in routes_for("transcribe_scored")),
+        router_ = getattr(state.org, "router", None)
+        ears, voices = await asyncio.gather(asyncio.to_thread(probe.ears, router_), asyncio.to_thread(probe.voices, router_))
+        for r in ears + voices:
+            r.pop("family", None)
+        return {"ears": ears, "ears_scored": any(r["route"] == "whisper-local" and r["on"] for r in ears),
                 "voices": voices + [{"route": "browser", "on": True, "quality": 0.3}],
                 "fallback": "local Whisper -> other free Whisper -> ask before acting; "
                             "chosen local voice -> other local voice -> the browser's own voice"}

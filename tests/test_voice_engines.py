@@ -54,9 +54,27 @@ class EndpointTests(Base):
         self.org.router = speech_router(env, lambda request: httpx.Response(200, content=WAV))
 
     def test_engines_report_what_is_running(self):
-        self.use_voices({"KOKORO_URL": "http://127.0.0.1:8880"})
-        got = self.c.get("/api/v1/live/voice/engines").json()["engines"]
-        self.assertEqual(got, {"chatterbox-turbo": False, "kokoro-82m": True, "browser-neural": True})
+        """A real local server is asked; an address in the settings is not enough."""
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Quiet(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Quiet)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        env = {"KOKORO_URL": f"http://127.0.0.1:{server.server_port}", "CHATTERBOX_URL": "http://127.0.0.1:9"}
+        self.use_voices(env)
+        self.org.router.local_env = env
+        got = self.c.get("/api/v1/live/voice/engines").json()
+        self.assertEqual(got["engines"], {"chatterbox-turbo": False, "kokoro-82m": True, "browser-neural": True})
+        self.assertEqual(got["states"]["chatterbox-turbo"], "set up, but not running")
 
     def test_speak_returns_audio_from_the_running_voice(self):
         self.use_voices({"KOKORO_URL": "http://127.0.0.1:8880"})

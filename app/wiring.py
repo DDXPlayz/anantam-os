@@ -13,7 +13,7 @@ from datetime import datetime, time, timedelta
 
 from app.access.permissions import TEMPLATES, AccessControl
 from app.channels.model import Outbox
-from app.channels.senders import SendError, TelegramSender, WhatsAppSender
+from app.channels.senders import Button, SendError, TelegramSender, WhatsAppSender
 from app.config import Settings
 from app.core.events import AuditLog, EventLog
 from app.core.facts import ClaimLevel, FactStore, Status
@@ -21,10 +21,11 @@ from app.core.journal import Journal
 from app.departments.outreach import REPLY_LABEL, funnel_words
 from app.departments.scheduling import slot_words
 from app.departments.social import SocialDepartment
-from app.departments.strategist import Strategist
+from app.departments.strategist import Proposal, Strategist
 from app.gate.outbound import Gate, OutboundAction
 from app.pa.brief import BriefData, compose
 from app.pa.dispatcher import IST, Dispatcher
+from app.pa.notices import Notice, Notices
 from app.pa.reminders import Activity, ActivityStatus, due_reminders, reminder_text
 from app.router.policy import Router
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus, action_label, card_buttons, card_text
@@ -54,7 +55,7 @@ def approval_from(d: dict) -> ApprovalRequest:
     return ApprovalRequest(action=OutboundAction(**a), draft=d["draft"], drafted_by=d["drafted_by"],
                            needs=d["needs"], status=ApprovalStatus(d["status"]), decided_by=d.get("decided_by"),
                            note=d.get("note", ""), media=list(d.get("media", [])), created_at=d["created_at"],
-                           id=d["id"])
+                           replaces=d.get("replaces", ""), id=d["id"])
 
 
 def parse_pairs(raw: str | None) -> dict[str, str]:
@@ -103,6 +104,8 @@ class Org:
     opportunities: object | None = None      # app.departments.opportunities.Opportunities
     savers: list = field(default_factory=list)
     studio: object | None = None             # app.wiring_studio.StudioDesk
+    notices: Notices = field(default_factory=Notices)     # for people with no chat linked
+    work: object | None = None               # app.workflows.work.WorkBoard
 
     def tell_founders(self, text: str) -> None:
         for person in self.founders():
@@ -116,6 +119,7 @@ class Org:
                 media: list | None = None) -> tuple[str, str] | None:
         ids = self.chat_ids(person)
         if not ids:
+            self.notices.add(person, text, buttons)          # shown on the screens until read
             return None
         channel, chat_id = ids[0]
         self.outbox.send(channel, chat_id, text, buttons, media=media)
@@ -207,6 +211,7 @@ class Org:
             self.journal.put_record("approval", r.id, r)
         for j in self.lane.jobs.values():
             self.journal.put_record("lane", j.id, j)
+        self.journal.put_record("notices", "all", {"items": self.notices.items})
         for saver in self.savers:
             saver(self.journal)
 
@@ -227,7 +232,9 @@ class Org:
                 self.outbox.send(channel, chat_id, card_text(request), card_buttons(request), media=paths)
 
     def deliver(self) -> int:
-        """Save state, then send everything waiting in the outbox through real senders, where configured."""
+        """Move the work board along, save, then send everything waiting through real senders, where configured."""
+        if self.work is not None:
+            self.work.advance()
         self.save_state()
         sent = 0
         waiting, self.outbox.messages = self.outbox.messages, []
@@ -254,7 +261,15 @@ class Org:
                 self.delivery_errors.append(str(exc))
                 self.outbox.messages.append(m)
                 self._nudge_whatsapp(m.channel, m.to, sender)
+        self._save_outbox()
         return sent
+
+    def _save_outbox(self) -> None:
+        """What could not be sent yet survives a restart (a sent message must not come back, so: after sending)."""
+        if self.journal is not None:
+            self.journal.put_record("outbox", "waiting", {"messages": [
+                {"channel": m.channel, "to": m.to, "text": m.text, "buttons": [[b.id, b.title] for b in m.buttons],
+                 "media": [str(p) for p in m.media]} for m in self.outbox.messages if m.channel in self.senders][-200:]})
 
     def _nudge_whatsapp(self, channel: str, to: str, sender) -> None:
         """Outside WhatsApp's 24-hour window only templates go through: send one approved nudge a day so the
@@ -272,6 +287,26 @@ class Org:
             self._nudged = nudged
         except SendError as exc:
             self.delivery_errors.append(str(exc))
+
+
+def restore_basics(org: Org) -> None:
+    """Counts and messages that a restart used to forget: today's sends against the daily caps, today's AI use against
+    the free limits, messages not delivered yet, and notices not read yet."""
+    j = org.journal
+    if j is None:
+        return
+    for d in j.records("gate_sent"):
+        org.gate.load_sent(d.get("counts", []))
+    org.savers.append(lambda journal: journal.put_record("gate_sent", "counts", {"counts": org.gate.sent_counts()}))
+    if org.router is not None:
+        for d in j.records("ai_use"):
+            org.router.quotas.load(d.get("days", []))
+        org.savers.append(lambda journal: journal.put_record("ai_use", "days", {"days": org.router.quotas.dump()}))
+    for d in j.records("notices"):
+        org.notices.items = [Notice(**n) for n in d.get("items", [])]
+    for d in j.records("outbox"):
+        for m in d.get("messages", []):
+            org.outbox.send(m["channel"], m["to"], m["text"], [Button(*b) for b in m["buttons"]], media=m["media"])
 
 
 def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: Router | None = None,
@@ -313,8 +348,13 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
         if env.get("WHATSAPP_TOKEN") and env.get("WHATSAPP_PHONE_NUMBER_ID"):
             senders["whatsapp"] = WhatsAppSender(env["WHATSAPP_TOKEN"], env["WHATSAPP_PHONE_NUMBER_ID"])
     org.senders = senders
+    restore_basics(org)
     org.whatsapp_nudge_template = env.get("WHATSAPP_NUDGE_TEMPLATE")      # an approved Meta template name
     org.strategist = Strategist(facts, org.lane, desk, org.notify_card, org=settings.org_name, about=settings.about)
+    if journal is not None:
+        for d in journal.records("strategist"):
+            org.strategist.proposals.update({k: Proposal(**v) for k, v in d.get("proposals", {}).items()})
+        org.savers.append(lambda j: j.put_record("strategist", "state", {"proposals": org.strategist.open_proposals()}))
     events.subscribe("approval.approved", org.strategist.on_approved)
     if journal is not None:
         for d in journal.records("lane"):
@@ -330,6 +370,11 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     attach_pr(org)
     from app.wiring_studio import attach_studio
     attach_studio(org, env)
+    from app.pa.recall import attach_recall
+    attach_recall(org)
+    from app.wiring_growth import pitch_context
+    from app.wiring_work import attach_work
+    attach_work(org, lambda: pitch_context(org))       # after every department: it starts and follows their work
     from app.workflows.lane_worker import build_worker
     org.lane_worker = build_worker(org, env)
 

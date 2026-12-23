@@ -29,8 +29,9 @@ class Critic:
         self.facts, self.lane, self.context, self.tell_founders, self.org = facts, lane, context, tell_founders, org
         lane.on_result("critic.review", self.on_result)
 
-    def request(self) -> LaneJob:
-        return self.lane.submit("critic.review", INSTRUCTIONS.format(org=self.org), self.context(),
+    def request(self, about: str = "") -> LaneJob:
+        focus = f"THE FOUNDER ASKS ABOUT: {about[:300]}\n\n" if about else ""
+        return self.lane.submit("critic.review", INSTRUCTIONS.format(org=self.org), focus + self.context(),
                                 Sensitivity.INTERNAL)
 
     def on_result(self, job: LaneJob) -> None:

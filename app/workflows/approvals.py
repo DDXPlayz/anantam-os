@@ -40,6 +40,7 @@ class ApprovalRequest:
     note: str = ""
     media: list[str] = field(default_factory=list)   # media asset ids shown with the card and posted
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    replaces: str = ""               # the request this is a rewrite of (after "Change")
     id: str = field(default_factory=lambda: secrets.token_hex(4))
 
 

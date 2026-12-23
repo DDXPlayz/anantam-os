@@ -130,13 +130,21 @@ class Talk:
         channel, sender = chat.split(":", 1)
         msg = InboundMessage(channel, sender, text=text, button_reply=button)
         before = {id(m) for m in state.outbox.messages}
+        org, person = getattr(state, "org", None), state.dispatcher.team.get(chat, "")
+        old = {n.id for n in org.notices.items} if org is not None else set()
         reply = state.dispatcher.handle(msg)
         mine = [m for m in state.outbox.messages
                 if id(m) not in before and (m.channel, m.to) == (channel, sender)]
         state.outbox.messages = [m for m in state.outbox.messages if m not in mine]
         state.deliver()                                   # everything meant for other people goes out
         replies = ([reply] if reply else []) + [m.text for m in mine]
-        return replies, [[b.id, b.title] for m in mine for b in m.buttons]
+        buttons = [[b.id, b.title] for m in mine for b in m.buttons]
+        if org is not None:                               # nobody to send to: said here, in the conversation itself
+            for n in [n for n in org.notices.of(person, unread=True) if n.id not in old]:
+                n.read = True
+                replies.append(n.text)
+                buttons += n.buttons
+        return replies, buttons
 
     @staticmethod
     def _open_question(state, person: str, chat: str) -> bool:

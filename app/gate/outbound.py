@@ -94,6 +94,15 @@ class Gate:
     def record_sent(self, a: OutboundAction, today: date) -> None:
         self._sent[(a.kind, today)] += 1
 
+    def sent_counts(self) -> list[list]:
+        """[kind, ISO day, count] for the last few days: saved, so a restart can't reset a daily cap."""
+        recent = sorted({d for _, d in self._sent}, reverse=True)[:3]
+        return [[k, d.isoformat(), n] for (k, d), n in self._sent.items() if d in recent and n]
+
+    def load_sent(self, counts: list[list]) -> None:
+        for kind, day, n in counts:
+            self._sent[(kind, date.fromisoformat(day))] = int(n)
+
     # ---------------------------------------------------------------
     def _check(self, a: OutboundAction, today: date, switches: frozenset[str] = frozenset()) -> Decision:
         if "all_outbound" in switches:

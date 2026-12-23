@@ -94,12 +94,18 @@ def attach_context(org) -> None:
             r = summarise(org.router, notes, source=f"notes:{person}")
             for b in r.items:
                 org.backlog[b.id] = b
+            if "without AI" not in r.summary:
+                old = org.facts.current("org:meetings", "meeting_note")
+                org.facts.verify(org.facts.add(Fact(
+                    subject="org:meetings", kind="meeting_note", value=r.summary, source=f"notes:{person}", writer=person,
+                    sensitivity=Sensitivity.INTERNAL, supersedes=old.id if old else None)).id, by=person, human=True)
             org.events.publish(Event(type="notes.recorded", source="notes",
                                      payload={"items": len(r.items), "decisions": len(r.decisions)}))
             pending_decisions[person] = list(r.decisions)
             for i, d in enumerate(r.decisions):
                 org.message(person, f"Decision in the notes: {d}\nRecord it as decided?",
                             [Button(f"dec_yes:{i}", "Yes, decided"), Button(f"dec_no:{i}", "No")])
+            org.offer_items(person, r.items)
             by_dept: dict[str, int] = {}
             for b in r.items:
                 by_dept[b.department] = by_dept.get(b.department, 0) + 1

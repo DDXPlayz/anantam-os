@@ -72,6 +72,10 @@ def org_context(org) -> str:
         lines.append(f"The programme now (from the founder): {str(programme.value)[:1200]}")
     shared = ("decision", "strategy", "partnership")
     lines += [f"- {f.kind}: {str(f.value)[:300]}" for f in facts if f.kind in shared][-10:]
+    from app.pa.recall import preference_lines
+    prefs = preference_lines(org)
+    if prefs:
+        lines += ["Standing preferences from the founder (always follow these):", *prefs]
     report = getattr(org, "latest_social_report", None)
     if report:
         lines.append("Latest social media report:\n" + report)
@@ -90,6 +94,8 @@ def attach_growth(org, env: dict[str, str]) -> None:
 
     def notify_handoff(h: Handoff, people: list[str], media: list[str] | None = None) -> None:
         for person in people:
+            if not org.chat_ids(person):
+                continue                          # the job is already on their screen, with its text to copy
             org.message(person, card_text(h), card_buttons(h), media=media)
             for label, text in h.copy:
                 org.message(person, f"{label}:\n\n{text}")
@@ -294,6 +300,12 @@ def attach_growth(org, env: dict[str, str]) -> None:
     org.strategist.backlog = lambda: [f"[{b.department}] {b.text}" for b in org.open_backlog()
                                       if b.department in ("strategy", "social", "outreach", "partnerships",
                                                           "opportunities")]
+
+    def considered(job) -> None:
+        for b in org.open_backlog():                      # read by the strategist this week: off the list
+            if f"[{b.department}] {b.text}" in job.context:
+                b.status = "used"
+    org.strategist.on_considered = considered
 
 
 def _split(rest: str, n: int) -> list[str]:

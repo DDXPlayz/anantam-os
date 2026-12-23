@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
+CATCH_UP_DAYS = 3        # a weekly job missed because the computer was off still runs within this many days
 
 
 @dataclass
@@ -32,6 +33,11 @@ class Scheduler:
     def add(self, job: Job) -> None:
         self.jobs.append(job)
 
+    def _missed(self, job: Job, due: date, late: int) -> bool:
+        """Was this week's run missed? Only when it ran before: a new installation doesn't catch up on the past."""
+        last = self.last_run.get(job.name)
+        return late <= CATCH_UP_DAYS and last is not None and date.fromisoformat(last) < due
+
     def tick(self, now: datetime) -> list[str]:
         local = now.astimezone(IST)
         today: date = local.date()
@@ -50,7 +56,8 @@ class Scheduler:
                 except Exception as exc:  # one failing job must not stop the others
                     self.errors.append(f"{job.name}: {type(exc).__name__}: {exc}")
                 continue
-            if job.weekday is not None and local.weekday() != job.weekday:
+            late = (local.weekday() - job.weekday) % 7 if job.weekday is not None else 0
+            if late and not self._missed(job, today - timedelta(days=late), late):
                 continue
             if local.time() < job.at or self.last_run.get(job.name) == today.isoformat():
                 continue

@@ -407,15 +407,13 @@ def create_app(state: AppState | None = None) -> FastAPI:
         kind = request.headers.get("content-type", "")
         ext = "mp4" if "mp4" in kind else "ogg" if "ogg" in kind else "webm"
 
-        def hear() -> dict:
-            said, problem = hear_recording(state.router, audio, f"voice.{ext}")
-            if not said:
-                return {"messages": [problem],
-                        "buttons": [], "panel": None, "review": person in talk.reviews}
-            return {**talk.handle(state, person, said[:2000]), "heard": said[:2000]}
         if not audio:
             raise HTTPException(status_code=400, detail="The recording was empty.")
-        return await state.run(hear)
+        # Listening can take many seconds: on its own thread, so nobody else's message waits for it.
+        said, problem = await asyncio.to_thread(hear_recording, state.router, audio, f"voice.{ext}")
+        if not said:
+            return {"messages": [problem], "buttons": [], "panel": None, "review": person in talk.reviews}
+        return {**await state.run(talk.handle, state, person, said[:2000]), "heard": said[:2000]}
 
     @app.get("/dashboard/media/{asset_id}")
     def dashboard_media(asset_id: str, request: Request) -> FileResponse:

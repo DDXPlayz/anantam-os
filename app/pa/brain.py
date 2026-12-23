@@ -14,6 +14,13 @@ from app.router.policy import CallResult, Priority, Router
 HELP = """I'm A.R.T.H.U.R., Anantam's assistant. Just talk to me normally ("Arthur, ..." works too; in a team
 group I only answer when you start with my name). These shortcuts also work:
 
+Ask for work: "make a post about ...", "find grants we can apply for", "write an email to Asha at Acme about ...",
+  "find us sponsors", "press coverage for ...", "critique our pitch", "make a strategy to ...", "how are our posts
+  doing". Each starts as a numbered item: "work" lists them, "W12" shows one, "retry W12", "cancel W12".
+Goals: "increase our visibility over the next month" → the departments work on it together, one step after another.
+  "goals", "G3", "stop G3". Drafts still come to you before anything goes out.
+Memory: "remember: never use exclamation marks" → every department follows it. "what do you remember", "forget 2",
+  "what do we know about Acme".
 Reports: "session done, about 30 kids" (with photos or a voice note) → I record it, ask you to confirm, then
   draft posts and a reel for approval.
 Upcoming: "workshop at X school on 5/12" → I note it and check in afterwards.

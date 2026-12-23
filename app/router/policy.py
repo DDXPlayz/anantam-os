@@ -111,6 +111,17 @@ class QuotaBook:
         self.tokens[key] = self.tokens.get(key, 0) + tokens
 
 
+    def dump(self) -> list[list]:
+        """[route, ISO day, calls, tokens] for the last few days: saved, so a restart can't forget today's use."""
+        recent = sorted({d for _, d in self.used}, reverse=True)[:3]
+        return [[r, d.isoformat(), n, self.tokens.get((r, d), 0)] for (r, d), n in self.used.items() if d in recent]
+
+    def load(self, days: list[list]) -> None:
+        for route, day, calls, tokens in days:
+            key = (route, date.fromisoformat(day))
+            self.used[key], self.tokens[key] = int(calls), int(tokens)
+
+
 class Health:
     """A simple circuit breaker: three consecutive errors open the route for a cool-down."""
 
@@ -230,7 +241,7 @@ def default_routes(*, allow_confidential_groq: bool = False,
     text = {"classify", "extract", "summarise", "draft", "converse"}
     return [
         Route("gemini-flash", "gemini", "gemini-flash (free tier)", "gemini",
-              text | {"reason", "research", "transcribe"}, {P}, daily_requests=None,
+              text | {"reason", "research"}, {P}, daily_requests=None,
               quota_tz="America/Los_Angeles", quality={"research": 0.8, "draft": 0.75}),
         Route("groq-large", "groq", "gpt-oss-120b", "gpt-oss", text | {"reason"}, groq_classes,
               daily_requests=1000, daily_tokens=200_000, quality={"reason": 0.75, "extract": 0.8}),
@@ -241,14 +252,14 @@ def default_routes(*, allow_confidential_groq: bool = False,
               daily_requests=None,          # also the backstop for talking when Groq is resting
               quality={"classify": 0.65, "draft": 0.4, "converse": 0.4}),
         Route("cf-whisper", "cloudflare", "whisper-large-v3-turbo", "whisper", {"transcribe"},
-              cf_classes, quality={"transcribe": 0.8}),
+              cf_classes, daily_requests=150, quality={"transcribe": 0.8}),     # inside its free daily allowance
         Route("openrouter-free", "openrouter", "(free model)", "openrouter-mixed",
               {"draft", "reason", "classify"}, {P}, daily_requests=50, quality={"reason": 0.6}),
         Route("core-cpu", "core_cpu", "small local model", "local-small",
-              {"classify", "extract", "summarise", "embed", "detect_faces", "transcribe"},
-              {P, INT, C, X}, quality={"classify": 0.55, "transcribe": 0.5}),
+              {"classify", "extract", "summarise", "embed", "detect_faces"},
+              {P, INT, C, X}, quality={"classify": 0.55}),
         Route("pc-worker", "worker", "7-9B local model", "local-mid",
-              text | {"transcribe", "image"}, {P, INT, C, X}, available=worker_online,
+              text | {"image"}, {P, INT, C, X}, available=worker_online,
               quality={"draft": 0.65}),
         # Looking at photos for the library (app/studio/vision.py). Children are in them, so there is no cloud route.
         Route("pc-vision", "worker", "small local vision model", "local-vision", {"vision"}, {P, INT, C, X},
