@@ -107,8 +107,8 @@
     .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(255, 31, 45, 0.28); border-radius: 9999px; }
   </style>
 </head>
-<body class="min-h-screen hud-bg text-[#F2F2F2] selection:bg-crimson/40 selection:text-white">
-  <div class="flex min-h-screen w-full overflow-x-hidden">
+<body class="h-[100dvh] overflow-hidden hud-bg text-[#F2F2F2] selection:bg-crimson/40 selection:text-white">
+  <div class="flex h-full w-full overflow-hidden">
     <!-- Left Tactical Rail -->
     <aside id="left-rail" class="hidden md:flex md:flex-col w-56 shrink-0 bg-[#050505]/90 backdrop-blur-2xl border-r border-crimson/15 z-30 transition-all">
       <div class="px-4 h-16 flex items-center gap-3 border-b border-crimson/15">
@@ -150,9 +150,9 @@
     </aside>
 
     <!-- Main Viewport Column -->
-    <div class="flex-1 flex flex-col min-w-0 min-h-screen relative">
+    <div class="flex-1 flex flex-col min-w-0 h-full relative">
       <!-- Top HUD Horizon -->
-      <header class="h-16 px-4 md:px-6 flex items-center justify-between gap-3 bg-[#050505]/80 backdrop-blur-2xl border-b border-crimson/15 sticky top-0 z-20">
+      <header class="h-16 shrink-0 px-4 md:px-6 flex items-center justify-between gap-3 bg-[#050505]/80 backdrop-blur-2xl border-b border-crimson/15 z-20">
         <div class="flex items-center gap-2.5 min-w-0">
           <button id="btn-mobile-menu" type="button" class="md:hidden p-2 rounded-lg text-[#96969B] hover:text-white hover:bg-white/10" aria-label="Menu">
             <i data-lucide="menu" class="w-5 h-5"></i>
@@ -210,10 +210,12 @@
       <div id="search-results-bar" class="hidden px-4 md:px-6 py-3 bg-[#0A0A0A]/95 border-b border-crimson/30 z-20"></div>
 
       <!-- Main Workspace Canvas -->
-      <main id="workspace-root" class="flex-1 p-4 md:p-5 max-w-[1640px] w-full mx-auto pb-24"></main>
+      <div id="workspace-scroll" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scrollbar-thin">
+        <main id="workspace-root" class="p-4 md:p-5 max-w-[1640px] w-full mx-auto"></main>
+      </div>
 
       <!-- Bottom Iconic "TALK TO ARTHUR" Bar -->
-      <footer id="bottom-bar" class="fixed bottom-0 right-0 left-0 md:left-56 z-20 px-4 py-2.5 bg-[#050505]/[0.88] backdrop-blur-2xl border-t border-crimson/20 flex items-center justify-between gap-3 transition-all">
+      <footer id="bottom-bar" class="shrink-0 z-20 px-4 py-2.5 bg-[#050505]/[0.88] backdrop-blur-2xl border-t border-crimson/20 flex items-center justify-between gap-3 transition-all">
         <div class="hidden lg:flex items-center gap-4 text-[11px] font-tech text-[#8A8A8E]">
           <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>ZERO-PAID ROUTER</span>
           <span class="flex items-center gap-1.5"><i data-lucide="volume-2" class="w-3.5 h-3.5 text-crimson-hot"></i><span id="footer-tts-label">MODEL: CHATTERBOX-TURBO</span></span>
@@ -317,6 +319,7 @@
       };
 
       const state = {
+        work: { open: [], recent: [], goals: [] }, notices: [],
         activeView: 'command',
         focusMode: false,
         authTab: 'face',
@@ -404,15 +407,12 @@
       // =========================================================================
       const LIVE = { csrf: '', person: '', name: '', picture: null, es: null, poll: null, soon: null, buttons: [], panel: null };
       const DEPT_INFO = {
-        social: { name: 'Social Media', module: 'social.py + publisher.py', purpose: 'Fact-verified captions, campaign buffers, Instagram/LinkedIn/X/YouTube publishing.', permissions: ['posts.draft', 'posts.approve_routine', 'posts.approve_important', 'social.publish_manual'] },
-        opportunities: { name: 'Opportunities', module: 'opportunities.py + scout.py', purpose: 'Scouts STEM grants, fellowships, and institutional funding deadlines.', permissions: ['opportunities.view', 'opportunities.approve_submission', 'opportunities.submit'] },
-        outreach: { name: 'Outreach', module: 'outreach.py + mailbox.py', purpose: 'Finds leads, sends approved campaigns, sorts replies and the mailbox.', permissions: ['outreach.view', 'outreach.approve_campaign', 'leads.view', 'leads.handle'] },
-        partnerships: { name: 'Partnerships', module: 'partnerships.py', purpose: 'Partner pitches, a brief before each first conversation, and staying in touch with partners.', permissions: ['partners.view', 'partners.manage'] },
-        strategist: { name: 'Strategist', module: 'strategist.py + growth.py', purpose: 'Growth mandates, trends, and content cadence without scheduling programmes.', permissions: ['decisions.founder', 'posts.draft'] },
-        critic: { name: 'Critic / Advisor', module: 'critic.py', purpose: 'Audits outbound drafts for unverified claims, tone, and child privacy.', permissions: ['posts.draft'] },
-        developer: { name: 'Developer', module: 'developer.py', purpose: 'System health diagnostics, watchdog alerts, and local pipeline tooling.', permissions: ['system.view'] }
+        strategist: { name: 'Strategist' }, social: { name: 'Social Media' }, pr: { name: 'PR & Publicity' }, partnerships: { name: 'Partnerships' },
+        sponsorship: { name: 'Sponsorship & Funding' }, opportunities: { name: 'Opportunities' }, outreach: { name: 'Outreach' },
+        developer: { name: 'Developer' }, analyst: { name: 'Analyst' }, critic: { name: 'Critic & Advisor' }
       };
-      const KIND_DEPT = { post: 'social', reel: 'social', story: 'social', email: 'outreach', email_batch: 'outreach', reply: 'outreach', campaign: 'outreach', submission: 'opportunities', opportunity: 'opportunities', pipeline: 'developer', mandate: 'strategist', autonomy: 'strategist' };
+      const DEPT_STATE = { idle: ['IDLE', 'text-[#8A8A8E]'], waiting: ['WAITING', 'text-[#B2B2B5]'], working: ['WORKING', 'text-emerald-400'], needs_you: ['NEEDS YOU', 'text-amber-300'], failed: ['FAILED', 'text-crimson-hot'] };
+      const KIND_DEPT = { post: 'social', reel: 'social', story: 'social', blog: 'pr', press: 'pr', email: 'outreach', email_batch: 'outreach', reply: 'outreach', campaign: 'outreach', submission: 'opportunities', opportunity: 'opportunities', pipeline: 'developer', mandate: 'strategist', autonomy: 'strategist' };
       const cap = s => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
       const words = s => String(s || '').replace(/[_.]/g, ' ');
       // A permission as a person reads it: "decisions.founder" -> "founder decisions", "posts.approve" -> "approve posts".
@@ -502,10 +502,11 @@
         const tagOf = t => /fail|error|block|veto|paused|cant/.test(t) ? 'WARN' : /approved|sent|published|done|resumed/.test(t) ? 'LIVE' : 'INFO';
         state.activityLog = (p.events || []).map((e, i) => ({ id: 'ev-' + i, time: e.at, dept: cap(words(e.type.split('.')[0])), text: eventText(e.type), tag: tagOf(e.type), jump: eventView(e.type) }));
         state.providers = (p.routes || []).map(r => ({ name: r.name, status: r.available ? `${r.used} calls today` : 'Off', active: !!r.available }))
-          .concat([{ name: 'Claude Lane', status: p.lane_jobs ? `${p.lane_jobs} queued` : 'Idle', active: true }, { name: 'Paid APIs', status: 'Blocked', active: false }]);
-        const pendingBy = {}; reqs.filter(r => r.status === 'pending').forEach(r => { const d = KIND_DEPT[r.kind] || 'strategist'; pendingBy[d] = (pendingBy[d] || 0) + 1; });
-        const tasksBy = {}; (p.backlog || []).forEach(b => { const m = /^\[([^\]]+)\]/.exec(b); const d = m ? m[1].toLowerCase() : 'strategist'; const k = Object.keys(DEPT_INFO).find(x => d.startsWith(x.slice(0, 5))) || 'strategist'; tasksBy[k] = (tasksBy[k] || 0) + 1; });
-        state.departments = Object.entries(DEPT_INFO).map(([id, d]) => ({ id, ...d, activeTasks: tasksBy[id] || 0, pendingApprovals: pendingBy[id] || 0, status: (tasksBy[id] || pendingBy[id]) ? 'active' : 'standby' }));
+          .concat([{ name: 'Claude', status: (p.claude || {}).words || 'Off', active: !!(p.claude || {}).on }, { name: 'Paid APIs', status: 'Blocked', active: false }]);
+        // What each department is really doing, from the work board. Nothing here is counted or guessed by the page.
+        state.departments = (p.departments || []).map(d => ({ ...d, name: (DEPT_INFO[d.id] || { name: cap(d.id) }).name }));
+        state.work = p.work || { open: [], recent: [], goals: [] };
+        state.notices = p.notices || [];
         state.sessions = [{ id: 'sess-current', device: 'Web Command Center · This Browser', authMethod: 'HMAC aos_session (12h)', ip: 'This device', expires: '12h session', current: true },
                           { id: 'sess-tg', device: 'Telegram PA Bridge · Mobile', authMethod: 'Team Allowlist', ip: 'Webhook Secret', expires: 'Active', current: false }];
         const conv = state.conversations[0];
@@ -555,8 +556,15 @@
         try {
           const [pr, en] = await Promise.all([fetch('/api/v1/live/prefs', { credentials: 'same-origin' }), fetch('/api/v1/live/voice/engines', { credentials: 'same-origin' })]);
           if (pr.ok) { const j = await pr.json(); PREF_KEYS.forEach(k => { if (j.prefs && j.prefs[k] !== undefined) state.voice[k] = j.prefs[k]; }); if (j.prefs) applyVoicePreset(state.voice.voicePreset, true); }
-          if (en.ok) state.voice.engines = (await en.json()).engines || {};
+          if (en.ok) { const v = await en.json(); state.voice.engines = v.engines || {}; state.voice.engineStates = v.states || {}; }
           syncVoiceUI(); if (state.activeView === 'settings') renderWorkspace();
+        } catch (_) {}
+      }
+      // A voice server that stopped or came back is noticed within a minute, without a reload.
+      async function checkVoices() {
+        try {
+          const r = await fetch('/api/v1/live/voice/engines', { credentials: 'same-origin' }); if (!r.ok) return;
+          const v = await r.json(); state.voice.engines = v.engines || {}; state.voice.engineStates = v.states || {}; syncVoiceUI();
         } catch (_) {}
       }
       let prefTimer = null;
@@ -567,7 +575,7 @@
           livePost('/api/v1/live/prefs', body).then(j => PREF_KEYS.forEach(k => { if (j.prefs) state.voice[k] = j.prefs[k]; })).catch(e => showToast(e.message, 'error'));
         }, 400);
       }
-      function liveBoot() { loadVoiceSetup(); refreshLive(); liveConnect(); setInterval(() => { if (liveHeld && !busyTyping() && !overlayOpen() && !['SPEAKING', 'LISTENING'].includes(state.orbState)) refreshLive(); }, 5000); }
+      function liveBoot() { loadVoiceSetup(); refreshLive(); liveConnect(); setInterval(checkVoices, 60000); setInterval(() => { if (liveHeld && !busyTyping() && !overlayOpen() && !['SPEAKING', 'LISTENING'].includes(state.orbState)) refreshLive(); }, 5000); }
 
       // Calls with leads (task E), away mode and the brief (task F), in the Operations view, in the kit's style.
       function wireLiveOperations(root) {
@@ -1525,7 +1533,8 @@
         const pending = state.approvals.filter(a => a.status === 'PENDING').length;
         const html = NAV_ITEMS.map(item => {
           const active = state.activeView === item.id;
-          const badge = item.id === 'approvals' && pending > 0 ? `<span class="px-1.5 py-px rounded bg-crimson/25 text-crimson-hot font-tech text-[10px]">${pending}</span>` : '';
+          const n = item.id === 'approvals' ? pending : item.id === 'operations' ? (state.notices || []).length : 0;
+          const badge = n > 0 ? `<span class="px-1.5 py-px rounded bg-crimson/25 text-crimson-hot font-tech text-[10px]">${n}</span>` : '';
           return `
             <button type="button" data-nav="${item.id}" class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-semibold tracking-wide transition-all ${active ? 'nav-active' : 'nav-idle'}">
               <span class="flex items-center gap-2.5"><i data-lucide="${item.icon}" class="w-4 h-4 ${active ? 'text-crimson-bright' : ''}"></i><span>${item.label}</span></span>
@@ -1537,6 +1546,7 @@
         document.getElementById('mobile-nav').innerHTML = html;
         document.querySelectorAll('[data-nav]').forEach(b => b.addEventListener('click', () => {
           state.activeView = b.dataset.nav; state.selectedDepartmentId = null;
+          document.getElementById('workspace-scroll').scrollTop = 0;
           document.getElementById('mobile-drawer').classList.add('hidden');
           renderNav(); renderWorkspace();
         }));
@@ -1564,13 +1574,13 @@
       // --- A. COMMAND CENTER ---
       function renderCommandCenter(root) {
         const pendingApprovals = state.approvals.filter(a => a.status === 'PENDING');
-        const activeDepts = state.departments.filter(d => d.status === 'active').length;
+        const activeDepts = state.departments.filter(d => d.state === 'working' || d.state === 'needs_you').length;
         const lastMsg = state.conversations[0].messages[state.conversations[0].messages.length - 1];
         const cfg = ORB_CONFIG[state.orbState] || ORB_CONFIG.IDLE;
 
         if (state.focusMode) {
           root.innerHTML = `
-            <div class="min-h-[calc(100vh-10rem)] flex flex-col items-center justify-center max-w-2xl mx-auto text-center space-y-4">
+            <div class="min-h-[calc(100dvh-11rem)] flex flex-col items-center justify-center max-w-2xl mx-auto text-center space-y-4">
               <div class="font-hud text-[10px] tracking-[0.28em] text-crimson-hot uppercase">NEURAL INTERFACE · FOCUS MODE</div>
               <div class="relative flex items-center justify-center">
                 <div id="orb-canvas-host" class="w-80 h-80 sm:w-96 sm:h-96 cursor-pointer"></div>
@@ -1608,7 +1618,7 @@
                     { icon: 'cpu', label: 'Arthur Core', val: state.killSwitch ? 'Halted' : 'Active · Gate Enforced', tone: state.killSwitch ? 'text-crimson-bright' : 'text-emerald-400' },
                     { icon: 'mic', label: 'Voice Pipeline', val: `${state.voice.ttsEngine} · ${state.voice.armed ? 'LIVE' : 'STANDBY'}`, tone: state.voice.armed ? 'text-crimson-hot' : 'text-[#96969B]' },
                     { icon: 'scan-face', label: 'Face Sign-in', val: state.gaze.enrolledProfile ? `On (${state.gaze.enrolledProfile.name})` : 'Off', tone: state.gaze.enrolledProfile ? 'text-emerald-400' : 'text-amber-300' },
-                    { icon: 'network', label: 'Departments', val: `${activeDepts} Running · ${state.departments.length} Loaded`, tone: 'text-white' },
+                    { icon: 'network', label: 'Departments', val: `${activeDepts} busy of ${state.departments.length}`, tone: 'text-white' },
                     { icon: 'shield-check', label: 'Approvals', val: `${pendingApprovals.length} Pending Review`, tone: 'text-amber-300' },
                     { icon: 'lock', label: 'Operator', val: `${state.currentUser.name} (${state.currentUser.role})`, tone: 'text-crimson-hot' }
                   ].map(row => `
@@ -1688,13 +1698,13 @@
                   <button type="button" data-jump="departments" class="font-tech text-[10px] text-[#96969B] hover:text-white">VIEW ALL →</button>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  ${state.departments.slice(0, 4).map(d => `
+                  ${state.departments.slice().sort((a, b) => ['needs_you', 'failed', 'working', 'waiting', 'idle'].indexOf(a.state) - ['needs_you', 'failed', 'working', 'waiting', 'idle'].indexOf(b.state)).slice(0, 4).map(d => `
                     <button type="button" data-open-dept="${d.id}" class="text-left p-3 rounded-lg bg-white/[0.025] hover:bg-crimson/10 border border-white/[0.06] hover:border-crimson/40 transition-all">
                       <div class="flex items-center justify-between">
                         <span class="text-xs font-bold text-white">${escapeHtml(d.name)}</span>
-                        <span class="font-tech text-[9px] uppercase ${d.status === 'active' ? 'text-emerald-400' : 'text-[#76767B]'}">● ${d.status}</span>
+                        <span class="font-tech text-[9px] whitespace-nowrap ${(DEPT_STATE[d.state] || DEPT_STATE.idle)[1]}">● ${(DEPT_STATE[d.state] || DEPT_STATE.idle)[0]}</span>
                       </div>
-                      <div class="font-tech text-[10px] text-[#8A8A8E] mt-1 truncate">${d.activeTasks} active · ${d.pendingApprovals} pending</div>
+                      <div class="font-tech text-[10px] text-[#8A8A8E] mt-1 truncate">${d.items.length ? escapeHtml(d.items[0].title) : 'Nothing under way'}</div>
                     </button>
                   `).join('')}
                 </div>
@@ -1758,7 +1768,7 @@
       function renderConversations(root) {
         const conv = state.conversations[0];
         root.innerHTML = `
-          <div class="hud-card rounded-xl flex flex-col h-[calc(100vh-11rem)] min-h-[480px] overflow-hidden">
+          <div class="hud-card rounded-xl flex flex-col h-[calc(100dvh-11rem)] min-h-[300px] overflow-hidden">
             <div class="px-5 py-3.5 border-b border-crimson/20 flex items-center justify-between">
               <div><div class="font-hud text-xs tracking-[0.2em] text-white">UNIFIED ARTHUR CONVERSATION</div><div class="font-tech text-[10px] text-[#8A8A8E]">Voice & Text share the same Dispatcher thread</div></div>
               <button id="btn-conv-speak" type="button" class="px-3 py-1.5 rounded-lg bg-crimson/20 border border-crimson/45 font-hud text-[10px] tracking-widest text-white">ARM VOICE</button>
@@ -1787,37 +1797,80 @@
       }
 
       // --- C. DEPARTMENTS ---
+      const WORK_TONE = { done: 'text-emerald-400', failed: 'text-crimson-hot', needs_approval: 'text-amber-300', needs_person: 'text-amber-300', cancelled: 'text-[#76767B]' };
+      const workBtn = (say, label) => `<button type="button" data-work-say="${escapeHtml(say)}" class="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 font-tech text-[11px] text-white">${label}</button>`;
+      // One piece of work: what it is, where it really is, and only the actions that can do something now.
+      function workRowHtml(w, open) {
+        const live = !['done', 'failed', 'cancelled'].includes(w.status), acts = [];
+        if (w.status === 'needs_approval') acts.push('<button type="button" data-work-go="approvals" class="px-2.5 py-1 rounded bg-crimson hover:bg-crimson-bright font-tech text-[11px] text-white">REVIEW</button>');
+        if (w.status === 'needs_person') acts.push('<button type="button" data-work-go="operations" class="px-2.5 py-1 rounded bg-white/10 font-tech text-[11px] text-white">SEE THE JOB</button>');
+        if (['failed', 'cancelled'].includes(w.status)) acts.push(workBtn('retry ' + w.id, 'TRY AGAIN'));
+        if (w.goal && ['failed', 'cancelled'].includes(w.status)) acts.push(workBtn('skip ' + w.id, 'SKIP'));
+        if (live) acts.push(workBtn('cancel ' + w.id, 'CANCEL'));
+        return `<div class="py-3 border-b border-white/[0.06] last:border-0 space-y-1.5">
+          <div class="flex items-start justify-between gap-3"><span class="text-sm text-white min-w-0 break-words"><span class="font-tech text-[11px] text-[#8A8A8E]">${w.id}</span> ${escapeHtml(w.title)}</span><span class="font-tech text-[11px] whitespace-nowrap ${WORK_TONE[w.status] || 'text-[#DCDCDE]'}">${escapeHtml(w.words)}</span></div>
+          ${w.note || w.summary ? `<div class="text-xs text-[#96969B] break-words">${escapeHtml(w.status === 'done' ? w.summary || w.note : w.note || w.summary)}</div>` : ''}
+          ${w.text ? `<details ${open ? 'open' : ''}><summary class="cursor-pointer font-tech text-[11px] text-crimson-hot">Read the result</summary><pre class="mt-2 whitespace-pre-wrap font-sans text-xs text-[#DCDCDE] max-h-72 overflow-y-auto scrollbar-thin">${escapeHtml(w.text)}</pre></details>` : ''}
+          ${acts.length ? `<div class="flex flex-wrap gap-1.5">${acts.join('')}</div>` : ''}
+        </div>`;
+      }
+      function wireWork(root) {
+        root.querySelectorAll('[data-work-go]').forEach(b => b.addEventListener('click', () => { state.activeView = b.dataset.workGo; renderNav(); renderWorkspace(); }));
+        const send = (b, body) => {
+          b.disabled = true;
+          liveTalk(body).then(j => { showToast(firstLine((j.messages || [])[0]) || 'Done.', 'ok'); refreshLive(true); }).catch(e => { b.disabled = false; showToast(e.message, 'error'); });
+        };
+        root.querySelectorAll('[data-work-say]').forEach(b => b.addEventListener('click', () => send(b, { text: b.dataset.workSay })));
+        root.querySelectorAll('[data-notice-button]').forEach(b => b.addEventListener('click', () => send(b, { button: b.dataset.noticeButton })));
+        root.querySelectorAll('[data-notice-read]').forEach(b => b.addEventListener('click', () => {
+          b.disabled = true;
+          livePost(`/api/v1/live/notices/${encodeURIComponent(b.dataset.noticeRead)}/read`).then(j => { hydrate(j.state); renderWorkspace(); }).catch(e => { b.disabled = false; showToast(e.message, 'error'); });
+        }));
+        const ask = root.querySelector('#dept-ask');
+        if (ask) ask.addEventListener('submit', e => {
+          e.preventDefault(); const i = document.getElementById('dept-ask-input'), text = i.value.trim(); if (!text) return;
+          const out = document.getElementById('dept-ask-reply'), b = ask.querySelector('button'); b.disabled = true; out.textContent = 'Sending…';
+          liveTalk({ text }).then(j => { i.value = ''; i.blur(); state.deptReply = (j.messages || []).join('\n\n'); refreshLive(true); })
+            .catch(err => { b.disabled = false; out.textContent = err.message; });
+        });
+      }
       function renderDepartments(root) {
-        if (state.selectedDepartmentId) {
-          const d = state.departments.find(x => x.id === state.selectedDepartmentId);
-          if (d) {
-            root.innerHTML = `
-              <div class="space-y-4">
-                <button id="btn-dept-back" type="button" class="font-tech text-xs text-crimson-hot hover:text-white">← BACK TO DEPARTMENTS</button>
-                <div class="hud-card rounded-xl p-6 space-y-3">
-                  <div class="flex items-center justify-between"><h2 class="font-hud text-lg font-bold tracking-wider text-white">${escapeHtml(d.name)}</h2><span class="font-tech text-xs text-emerald-400 uppercase">● ${d.status}</span></div>
-                  <p class="text-sm text-[#B2B2B5]">${escapeHtml(d.purpose)}</p>
-                  <div class="font-tech text-xs text-[#76767B]">Module: app/departments/${escapeHtml(d.module)}</div>
-                  <div class="flex flex-wrap gap-2 pt-2">${d.permissions.map(p => `<span class="px-2 py-1 rounded bg-white/[0.05] border border-white/10 font-tech text-[11px] text-[#DCDCDE]">${p}</span>`).join('')}</div>
-                </div>
+        const d = state.selectedDepartmentId && state.departments.find(x => x.id === state.selectedDepartmentId);
+        if (d) {
+          const [label, tone] = DEPT_STATE[d.state] || DEPT_STATE.idle;
+          const done = state.work.recent.filter(w => w.department === d.id);
+          root.innerHTML = `
+            <div class="space-y-4">
+              <button id="btn-dept-back" type="button" class="font-tech text-xs text-crimson-hot hover:text-white">← BACK TO DEPARTMENTS</button>
+              <div class="hud-card rounded-xl p-6 space-y-3">
+                <div class="flex items-center justify-between gap-3"><h2 class="font-hud text-lg font-bold tracking-wider text-white">${escapeHtml(d.name)}</h2><span class="font-tech text-xs ${tone}">● ${label}</span></div>
+                <p class="text-sm text-[#B2B2B5]">${escapeHtml(d.purpose)}</p>
+                ${d.setup ? `<p class="text-sm text-amber-300">${escapeHtml(d.setup)}</p>` : ''}
+                ${d.can.length ? `<div class="text-xs text-[#96969B]">You can ask it to: ${escapeHtml(d.can.join('; '))}.</div>
+                <form id="dept-ask" class="flex gap-2 pt-1"><input id="dept-ask-input" type="text" aria-label="Ask ${escapeHtml(d.name)}" placeholder="Ask in your own words" class="flex-1 min-w-0 bg-black/70 border border-white/15 focus:border-crimson-bright rounded-lg px-4 py-2 text-sm font-tech text-white outline-none" /><button type="submit" class="px-5 py-2 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-widest">ASK</button></form>
+                <div id="dept-ask-reply" class="text-sm text-[#DCDCDE] whitespace-pre-line">${escapeHtml(state.deptReply || '')}</div>` : '<div class="text-xs text-[#96969B]">Your account can\'t start work here. The founder can change that under Team & Access.</div>'}
               </div>
-            `;
-            document.getElementById('btn-dept-back').addEventListener('click', () => { state.selectedDepartmentId = null; renderWorkspace(); });
-            return;
-          }
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div class="hud-card rounded-xl p-5"><div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">UNDER WAY</div>${d.items.map(w => workRowHtml(w)).join('') || '<div class="pt-3 text-xs text-[#8A8A8E]">Nothing under way.</div>'}</div>
+                <div class="hud-card rounded-xl p-5"><div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">FINISHED</div>${done.map((w, i) => workRowHtml(w, i === 0)).join('') || '<div class="pt-3 text-xs text-[#8A8A8E]">Nothing finished in the last two months.</div>'}</div>
+              </div>
+            </div>`;
+          document.getElementById('btn-dept-back').addEventListener('click', () => { state.selectedDepartmentId = null; renderWorkspace(); });
+          wireWork(root);
+          return;
         }
         root.innerHTML = `
           <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            ${state.departments.map(d => `
-              <button type="button" data-dept="${d.id}" class="text-left hud-card rounded-xl p-5 hover:border-crimson-bright/60 transition-all space-y-3">
-                <div class="flex items-center justify-between"><span class="font-hud text-sm font-bold tracking-wider text-white">${escapeHtml(d.name)}</span><span class="font-tech text-[10px] uppercase ${d.status === 'active' ? 'text-emerald-400' : 'text-[#8A8A8E]'}">● ${d.status}</span></div>
-                <p class="text-xs text-[#A2A2A6] leading-relaxed">${escapeHtml(d.purpose)}</p>
-                <div class="pt-2 border-t border-white/[0.06] flex justify-between font-tech text-[11px] text-crimson-hot"><span>${d.activeTasks} ACTIVE · ${d.pendingApprovals} PENDING</span><span>OPEN →</span></div>
-              </button>
-            `).join('')}
-          </div>
-        `;
-        root.querySelectorAll('[data-dept]').forEach(b => b.addEventListener('click', () => { state.selectedDepartmentId = b.dataset.dept; renderWorkspace(); }));
+            ${state.departments.map(x => {
+              const [label, tone] = DEPT_STATE[x.state] || DEPT_STATE.idle, now = x.items[0] || x.last;
+              return `<button type="button" data-dept="${x.id}" class="flex flex-col justify-start text-left hud-card rounded-xl p-5 hover:border-crimson-bright/60 transition-all space-y-3">
+                <div class="flex items-center justify-between gap-2"><span class="font-hud text-sm font-bold tracking-wider text-white">${escapeHtml(x.name)}</span><span class="font-tech text-[10px] whitespace-nowrap ${tone}">● ${label}</span></div>
+                <p class="text-xs text-[#A2A2A6] leading-relaxed">${escapeHtml(x.purpose)}</p>
+                <div class="text-xs text-[#DCDCDE] break-words">${now ? `${now.id} ${escapeHtml(now.title.slice(0, 80))}: ${escapeHtml(now.words)}` : 'No work yet.'}</div>
+                ${x.setup ? `<div class="text-xs text-amber-300">${escapeHtml(x.setup)}</div>` : ''}
+              </button>`; }).join('') || '<div class="hud-card rounded-xl p-6 text-xs text-[#8A8A8E]">Loading the departments…</div>'}
+          </div>`;
+        root.querySelectorAll('[data-dept]').forEach(b => b.addEventListener('click', () => { state.selectedDepartmentId = b.dataset.dept; state.deptReply = ''; renderWorkspace(); }));
       }
 
       // --- D. SOCIAL STUDIO ---
@@ -1945,10 +1998,20 @@
 
       // --- F. OPERATIONS ---
       function renderOperations(root) {
+        const w = state.work, single = w.open.filter(x => !x.goal);
         root.innerHTML = `
+          ${state.notices.length ? `<div class="hud-card rounded-xl p-5 mb-4"><div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">MESSAGES FOR YOU</div>${state.notices.map(n => `
+            <div class="py-3 border-b border-white/[0.06] last:border-0 space-y-2"><div class="text-sm text-[#DCDCDE] whitespace-pre-line break-words max-h-60 overflow-y-auto scrollbar-thin">${escapeHtml(n.text)}</div>
+            <div class="flex flex-wrap items-center gap-1.5">${n.buttons.map(([id, t]) => `<button type="button" data-notice-button="${escapeHtml(id)}" class="px-2.5 py-1 rounded bg-crimson font-tech text-[11px] text-white">${escapeHtml(t)}</button>`).join('')}<button type="button" data-notice-read="${n.id}" class="px-2.5 py-1 rounded bg-white/10 font-tech text-[11px] text-white">MARK READ</button><span class="font-tech text-[10px] text-[#76767B]">${istTime(n.at)}</span></div></div>`).join('')}</div>` : ''}
+          ${w.goals.filter(g => g.status === 'active').map(g => `<div class="hud-card rounded-xl p-5 mb-4"><div class="flex items-start justify-between gap-3"><div><div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">GOAL ${g.id} · ${g.items.filter(i => i.status === 'done').length} OF ${g.items.length} STEPS DONE</div><div class="text-base font-bold text-white pt-1">${escapeHtml(g.title)}</div></div>${workBtn('stop ' + g.id, 'STOP THIS GOAL')}</div>${g.items.map(i => workRowHtml({ ...i, title: `${(DEPT_INFO[i.department] || {}).name || i.department}: ${i.title}` })).join('')}</div>`).join('')}
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+            <div class="hud-card rounded-xl p-5"><div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">WORK UNDER WAY</div>${single.map(x => workRowHtml(x)).join('') || '<div class="pt-3 text-xs text-[#8A8A8E]">Nothing under way. Ask Arthur for something, for example "find grants we can apply for".</div>'}</div>
+            <div class="hud-card rounded-xl p-5"><div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">RECENTLY FINISHED</div>${w.recent.slice(0, 6).map(x => workRowHtml(x)).join('') || '<div class="pt-3 text-xs text-[#8A8A8E]">Nothing finished yet.</div>'}</div>
+          </div>
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div class="space-y-3">
-              <div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">ACTIVE WORKFLOWS</div>
+              <div class="font-hud text-[11px] tracking-[0.2em] text-crimson-hot">FUNNELS AND PIPELINES</div>
+              ${state.operations.length ? '' : '<div class="hud-card rounded-xl p-6 font-tech text-xs text-[#8A8A8E]">No leads and no pipelines yet.</div>'}
               ${state.operations.map(op => `
                 <div class="hud-card rounded-xl p-5 space-y-3">
                   <div class="flex justify-between"><span class="text-sm font-bold text-white">${escapeHtml(op.title)}</span><span class="font-tech text-xs text-crimson-hot">${op.progress}%</span></div>
@@ -2003,6 +2066,7 @@
           document.getElementById('cant-cancel').addEventListener('click', closeDialog);
           document.getElementById('cant-form').addEventListener('submit', e => { e.preventDefault(); const note = document.getElementById('cant-note').value.trim(); if (!note) return; closeDialog(); jobAct(id, 'cant', { note }); });
         }));
+        wireWork(root);
         wireLiveOperations(root);
       }
 
@@ -2149,7 +2213,7 @@
                     <div>
                       <label class="font-tech text-[10px] uppercase text-[#8A8A8E]">Voice Model Backend</label>
                       <select id="set-tts-engine" class="mt-1 w-full rounded-lg bg-black/80 border border-white/15 px-3 py-2 text-xs font-tech text-white">
-                        ${[['chatterbox-turbo', 'Chatterbox Turbo (MIT · expressive)'], ['kokoro-82m', 'Kokoro-82M (Apache 2.0 · fast)'], ['browser-neural', 'Browser voice (always available)']].map(([id, label]) => `<option value="${id}" ${state.voice.ttsEngine === id ? 'selected' : ''}>${label}${id !== 'browser-neural' && !(state.voice.engines || {})[id] ? ' · not running' : ''}</option>`).join('')}
+                        ${[['chatterbox-turbo', 'Chatterbox Turbo (MIT · expressive)'], ['kokoro-82m', 'Kokoro-82M (Apache 2.0 · fast)'], ['browser-neural', 'Browser voice (always available)']].map(([id, label]) => `<option value="${id}" ${state.voice.ttsEngine === id ? 'selected' : ''}>${label}${id !== 'browser-neural' && !(state.voice.engines || {})[id] ? ' · ' + ((state.voice.engineStates || {})[id] || 'not running') : ''}</option>`).join('')}
                       </select>
                     </div>
                     <div>
@@ -2425,9 +2489,9 @@
 
       function toggleFocusMode() {
         state.focusMode = !state.focusMode;
-        const rail = document.getElementById('left-rail'), exitBtn = document.getElementById('btn-exit-focus'), bottomBar = document.getElementById('bottom-bar');
-        if (state.focusMode) { rail.classList.add('md:hidden'); exitBtn.classList.remove('hidden'); exitBtn.classList.add('flex'); bottomBar.classList.remove('md:left-56'); state.activeView = 'command'; }
-        else { rail.classList.remove('md:hidden'); exitBtn.classList.add('hidden'); exitBtn.classList.remove('flex'); bottomBar.classList.add('md:left-56'); }
+        const rail = document.getElementById('left-rail'), exitBtn = document.getElementById('btn-exit-focus');
+        if (state.focusMode) { rail.classList.add('md:hidden'); exitBtn.classList.remove('hidden'); exitBtn.classList.add('flex'); state.activeView = 'command'; }
+        else { rail.classList.remove('md:hidden'); exitBtn.classList.add('hidden'); exitBtn.classList.remove('flex'); }
         renderWorkspace();
       }
 

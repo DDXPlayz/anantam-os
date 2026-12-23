@@ -48,7 +48,8 @@ def attach_pulse(state) -> Pulse:
 def fingerprint(state) -> tuple[int, int]:
     """What the event stream watches: the pulse, plus queued messages (the outbox never publishes events)."""
     pulse = getattr(state, "pulse", None)
-    return (pulse.version if pulse else 0, len(state.outbox.messages))
+    notices = getattr(getattr(state, "org", None), "notices", None)
+    return (pulse.version if pulse else 0, len(state.outbox.messages) + (len(notices.items) if notices else 0))
 
 
 def _iso(dt) -> str | None:
@@ -163,6 +164,28 @@ def _requests(state, person: str) -> list[dict]:
     return out[:80]
 
 
+def _notices(org, person: str) -> list[dict]:
+    """Messages that had no chat to go to, not read yet (newest first)."""
+    box = getattr(org, "notices", None) if org is not None else None
+    return [{"id": n.id, "text": n.text, "buttons": n.buttons, "at": n.at}
+            for n in reversed(box.of(person, unread=True))][:20] if box is not None else []
+
+
+def _claude(org) -> dict:
+    """Whether Claude's work is really being done here, in words."""
+    lane = getattr(org, "lane", None) if org is not None else None
+    waiting = len(lane.queued()) if lane is not None else 0
+    worker = getattr(org, "lane_worker", None) if org is not None else None
+    if worker is None or not worker.enabled:
+        return {"on": False, "words": f"{waiting} waiting for your Claude Code" if waiting
+                else "Off: your Claude Code does it"}
+    if worker.clock() < worker.resting_until:
+        return {"on": False, "words": f"Resting at the plan's limit, {waiting} waiting"}
+    if not worker.claude_ready():
+        return {"on": False, "words": f"Not signed in here, {waiting} waiting"}
+    return {"on": True, "words": f"{waiting} in the queue" if waiting else "Ready"}
+
+
 def _lanes(org, person: str) -> list[dict] | None:
     auto = getattr(org, "autonomy", None) if org is not None else None
     if auto is None or not org.access.can(person, "decisions.founder"):
@@ -218,6 +241,10 @@ def picture(state, person: str) -> dict:
         "health": snap.health,
         "routes": snap.routes,
         "events": snap.recent_events,
+        "departments": org.department_status(person) if org is not None and hasattr(org, "department_status") else [],
+        "work": org.work_view(person) if org is not None and hasattr(org, "work_view") else None,
+        "notices": _notices(org, person),
+        "claude": _claude(org),
         "team": _team(org, person),
         "requests": _requests(state, person),
         "lanes": _lanes(org, person),

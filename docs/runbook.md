@@ -152,6 +152,16 @@ Public addresses are refused by the code.
 The **Setup** tab says what is on, what is off, and how to turn it on. Back up the photo folder like any other: Arthur
 keeps no second copy.
 
+## Asking for work, goals and memory (ADR-0019)
+
+- Ask in your own words: "find us sponsors", "write an email to Asha at Acme about the kits", "critique our pitch". Arthur
+  answers with a number. `work` lists what is under way; `W12`, `retry W12` and `cancel W12` do what they say.
+- "Increase our visibility over the next month" starts a goal. `goals`, `G1`, `stop G1`. If a step fails the rest wait:
+  `retry W3` or `skip W3`.
+- `remember: ...` is followed by every department. `what do you remember` lists it, `forget 2` takes one back.
+- `python -m tools.voice_check` checks the voice and listening servers on the PC against each other.
+- No Telegram linked? Messages wait under Operations on the screen, or say `notices`.
+
 ## Every day it just runs
 
 Morning brief 08:17 · outreach 10:37 · reminders 18:43 · inbox every 20 min · photos every 2 min · reels every

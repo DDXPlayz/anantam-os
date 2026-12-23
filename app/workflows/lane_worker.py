@@ -33,7 +33,8 @@ from app.config import settings
 from app.workflows.lane import ClaudeLane, LaneJob
 
 MODES = ("off", "auto", "claude", "free")
-NEVER_FREE = ("growth.leads", "social.trends", "opportunity.research", "outreach.campaign")
+NEVER_FREE = ("growth.leads", "social.trends", "opportunity.research", "outreach.campaign",
+              "outreach.letter")
 NEVER_HERE = ("developer.build",)
 RETRY_AFTER = 30 * 60.0            # a job no route could do now is tried again after this
 IST = timezone(timedelta(hours=5, minutes=30))

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 
 from app.config import settings
@@ -71,6 +71,7 @@ class Strategist:
         self.about = about
         self.proposals: dict[str, Proposal] = {}          # approval request id -> proposal
         self.context_extra: Callable[[], str] | None = None      # shared organisation context
+        self.on_considered: Callable[[LaneJob], None] | None = None    # the items it read can come off the list
         self.backlog: Callable[[], list[str]] | None = None       # open items from meetings
         self.on_pipeline: Callable[[Proposal], None] | None = None  # new channel/capability proposals
         lane.on_result("strategy.weekly", self.on_result)
@@ -92,11 +93,18 @@ class Strategist:
             out += "\n\nIdeas from team meetings:\n" + "\n".join(f"- {i}" for i in items[:10])
         return out
 
+    def open_proposals(self) -> dict[str, dict]:
+        """Proposals still waiting for a yes, to be saved: approving one after a restart must still count."""
+        return {rid: asdict(p) for rid, p in self.proposals.items()
+                if (r := self.desk.requests.get(rid)) is not None and r.status.value == "pending"}
+
     def weekly(self, now: datetime) -> LaneJob:
         return self.lane.submit("strategy.weekly", INSTRUCTIONS.format(org=self.org, about=self.about),
                                 self.context(now), Sensitivity.INTERNAL)
 
     def on_result(self, job: LaneJob) -> None:
+        if self.on_considered is not None:
+            self.on_considered(job)
         for p in parse_proposals(job.result or ""):
             if p.kind == "pipeline" and self.on_pipeline is not None:
                 self.on_pipeline(p)               # becomes a new-pipeline proposal for the founder

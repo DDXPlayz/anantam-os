@@ -31,6 +31,8 @@ schedules them.
       │            critic, developer, analyst, planner, publisher, platforms (Facebook, YouTube), mailbox, trends,
       │            pr (blog and press notes), scheduling (calls with leads), partnerships (pitch, briefs,
       │            partner register), track_record (past work, used once the founder confirms it) (ADR-0017)
+      │            Asked in plain words through app/pa/intents.py; followed on the work board
+      │            (app/workflows/work.py, app/wiring_work.py, ADR-0019)
       │
  Studio            app/studio/: the photo library (drop, sort, score, label), choosing photos, drafts and the bridge
       │            to the private design pipeline; wired in app/wiring_studio.py, API app/api/studio.py (ADR-0018)
@@ -79,12 +81,16 @@ Wiring: `app/wiring.py` builds the org, and the `app/wiring_*.py` files attach e
   - The founder reviews the daily email batch; follow-ups go out.
   - The inbox is triaged, and warm replies are handed to a person as a job.
   - A meeting is recorded with a calendar invite, and a weekly review follows.
+- **A request in plain words:**
+  - "Find grants we can apply for" is recognised by a rule and becomes a numbered item for one department.
+  - Its state is read from the AI job, approval card or hand-off behind it, and shown on every screen.
+  - "Increase our visibility" becomes a goal: six items, each building on the ones before, saved across restarts.
 - **Self-care:** the watchdog checks the Claude lane, delivery, jobs, posting and bounce rate. It tells the
   founder once, and pauses outreach itself if bounces get dangerous.
 
 ## Status (23 Dec 2026)
 
-- The v1 prototype code is complete: about 820 automated tests pass.
+- The v1 prototype code is complete: about 870 automated tests pass.
 - Free AI (Groq, Cloudflare, the local pool) has answered for real on the founder's PC. No outgoing account
   (Telegram, email, social) is connected yet; those are exercised with fakes.
-- What is done and what is left: `docs/handoff/2026-12-23-v1-merged.md`. Setup stages: `docs/runbook.md`.
+- What is done and what is left: `docs/handoff/2026-12-23-full-system.md`. Setup stages: `docs/runbook.md`.

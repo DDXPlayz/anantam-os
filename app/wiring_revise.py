@@ -28,6 +28,7 @@ def attach_revisions(org) -> None:
     def resubmit(r, text: str, by: str) -> None:
         out = org.desk.submit(r.action, header_of(r.draft) + text, by, media=list(r.media))
         if out.request is not None:
+            out.request.replaces = r.id
             planned = org.planner.schedule.pop(r.id, None)          # a planned post keeps its time through a rewrite
             if planned:
                 org.planner.schedule[out.request.id] = planned

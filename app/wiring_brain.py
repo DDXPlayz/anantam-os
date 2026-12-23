@@ -9,6 +9,7 @@ from app.core.facts import Status
 from app.departments.notes import BacklogItem
 from app.departments.outreach import REPLY_LABEL, funnel_words
 from app.pa import brain, persona
+from app.pa.recall import search
 from app.pa.speech_acts import Act
 
 
@@ -102,21 +103,30 @@ def attach_brain(org) -> None:
 
     def respond(person: str, act: Act, text: str) -> str | None:
         if act is Act.QUESTION:
-            return brain.answer(org.router, org.settings.org_name, org_status(org, person, text), text,
+            known = search(org, person, text, 6)
+            found = "What the records say:\n" + "\n".join(f.line() for f in known) + "\n" if known else ""
+            return brain.answer(org.router, org.settings.org_name, found + org_status(org, person, text), text,
                                 who=org.address(person), history=history(person))
         if act is Act.EXPLORATION:
             out = brain.research(org.router, text, org.settings)
-            if out.startswith("No AI route"):
+            known = search(org, person, text, 5)
+            if known:
+                out = "What we already have:\n" + "\n".join(f.line() for f in known) + "\n\n" + out
+            if "No AI route is free right now, so I've saved" in out:
                 item = BacklogItem("strategy", f"Research: {text[:280]}", f"chat:{person}")
                 org.backlog[item.id] = item
             return out
         if act is Act.INSTRUCTION:
+            started = org.route_instruction(person, text)
+            if started is not None:
+                return started
             dept = brain.department_for(org.router, text)
             item = BacklogItem(dept, text[:300], f"chat:{person}")
             org.backlog[item.id] = item
             if dept == "other":
-                return "Added to the general to-do list. I'll pick it up with the next round of work."
-            return (f"Added to the {dept} list. It'll go into that department's next round of work"
+                return ("I can't start that by itself, so I've noted it on the to-do list. Nothing is running yet. "
+                        "The strategist reads the list every week.")
+            return (f"Added to the {dept} list. Nothing is running yet: the strategist reads the list every week"
                     + (" (programme ideas stay with you to decide)." if dept == "programme" else "."))
         if act is Act.BRAINSTORM and len(text) > 25:
             item = BacklogItem("strategy", f"Idea: {text[:280]}", f"chat:{person}")
@@ -141,6 +151,10 @@ def attach_brain(org) -> None:
         word = text.lower().strip("/ ").strip()
         if word in ("help", "start", "menu", "what can you do", "commands"):
             return brain.HELP
+        if word in ("notices", "messages", "my messages"):
+            got = org.notices.of(person, unread=True)
+            org.notices.mark_read(person)
+            return "\n\n".join(n.text for n in got[-10:]) or "No new messages."
         if word in ("status", "update", "what's up", "whats up"):
             return org_status(org, person)
         if org.dispatcher.expecting(person, "show_waiting") and SHOW.match(text):

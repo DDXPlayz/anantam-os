@@ -8,6 +8,7 @@ The paid Anthropic API has no adapter on purpose: the router can never reach it.
 """
 from __future__ import annotations
 
+import base64
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -88,6 +89,7 @@ DEFAULT_MODEL_IDS = {
     "mistral-small": "mistral-small-latest",
     "freellmapi-pool": "auto",
     "groq-whisper": "whisper-large-v3-turbo",
+    "cf-whisper": "@cf/openai/whisper-large-v3-turbo",
 }
 
 PAID_PROVIDERS = {"anthropic_api"}
@@ -182,7 +184,7 @@ def _transcribe(http: httpx.Client, provider: Provider, base: str, key: str, mod
                 payload: dict[str, Any]) -> str:
     """OpenAI-style speech to text (Groq Whisper). payload: {"audio": bytes, "filename"?, "language"?}."""
     if provider.name == "cloudflare":
-        raise ProviderError("cloudflare: transcription uses a different API; not wired yet")
+        return _transcribe_cloudflare(http, base, key, model, payload)
     data = {"model": model, "response_format": "json", "temperature": "0"}
     if payload.get("language"):
         data["language"] = payload["language"]
@@ -201,6 +203,23 @@ def _transcribe(http: httpx.Client, provider: Provider, base: str, key: str, mod
         return str(r.json().get("text", "")).strip()
     except ValueError as exc:
         raise ProviderError(f"{provider.name}: unexpected response") from exc
+
+
+def _transcribe_cloudflare(http: httpx.Client, base: str, key: str, model: str, payload: dict[str, Any]) -> str:
+    """Cloudflare has no OpenAI-style audio endpoint: its own /ai/run takes base64 audio (docs, 23 Dec 2026)."""
+    body: dict[str, Any] = {"audio": base64.b64encode(payload["audio"]).decode("ascii"), "task": "transcribe"}
+    if payload.get("language"):
+        body["language"] = payload["language"]
+    try:
+        r = http.post(f"{base.removesuffix('/v1')}/run/{model}", json=body, headers={"Authorization": f"Bearer {key}"})
+    except httpx.HTTPError as exc:
+        raise ProviderError(f"cloudflare: {type(exc).__name__}") from exc
+    if r.status_code != 200:
+        raise _error("cloudflare", r)
+    try:
+        return str(r.json()["result"]["text"]).strip()
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ProviderError("cloudflare: unexpected response") from exc
 
 
 def build_adapters(*, client: httpx.Client | None = None,
@@ -430,4 +449,7 @@ def build_router(settings, *, env: dict[str, str] | None = None, client: httpx.C
         OBSERVED_LIMITS.get("freellmapi", {}).pop("blocked", None)
     pool_internal = settings.allow_internal_on_pool and bool(pool_allowlist(env)) and not blocked
     routes = with_availability(routes + extra_routes(pool_internal=pool_internal), env)
-    return Router(routes, build_adapters(client=client, env=env))
+    router = Router(routes, build_adapters(client=client, env=env))
+    # Addresses on Anantam's own machine, for asking whether those programs are running (app/router/probe.py).
+    router.local_env = {k: env[k] for k in (*LOCAL_SPEECH.values(), LOCAL_WHISPER_ENV, "AOS_PORT") if env.get(k)}
+    return router

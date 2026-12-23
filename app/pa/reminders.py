@@ -49,11 +49,16 @@ def reminder_text(a: Activity) -> str:
 
 
 def parse_new_date(text: str, today: date) -> date | None:
-    m = re.search(r"(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?", text)
+    m = re.search(r"\b(?!24/7\b)(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?", text)
     if m:
         d, mth, y = int(m.group(1)), int(m.group(2)), m.group(3)
-        year = int(y) + (2000 if y and len(y) == 2 else 0) if y else today.year
-        return date(year, mth, d)
+        year = int(y) + (2000 if len(y) == 2 else 0) if y else today.year
+        try:
+            day = date(year, mth, d)
+            # "on 5/1" said in late December is next January, not one already gone. A recent date stays in the past.
+            return day if y or (today - day).days < 180 else date(year + 1, mth, d)
+        except ValueError:                             # 31/2, or 24/7: not a date
+            return None
     for i, name in enumerate(WEEKDAYS):
         if name in text:
             ahead = (i - today.weekday()) % 7 or 7

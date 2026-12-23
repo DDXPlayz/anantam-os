@@ -110,6 +110,9 @@ class TestLaneEndToEnd(unittest.TestCase):
         self.assertIn("Approved", self.org.desk.handle_button("dhruva", approve))
         strategy = [f for f in self.org.facts.all() if f.kind == "strategy" and self.org.facts.is_current(f.id)]
         self.assertEqual(len(strategy), 1)
+        plan = self.mcp_call("anantam_next_job")               # the approved campaign starts: its plan comes first
+        self.assertIn("(strategy.plan)", plan)
+        self.assertEqual([g.source for g in self.org.work.goals.values()], [f"approval:{approve.split(':')[1]}"])
         self.assertEqual(self.mcp_call("anantam_next_job"), "no jobs")
 
     def test_wrong_token_refused(self):
