@@ -23,7 +23,7 @@ from app.gate.outbound import Gate, OutboundAction
 from app.router.policy import CallResult, Priority, Router
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest
 from app.workflows.handoffs import Handoff, HandoffDesk
-from app.workflows.lane import ClaudeLane, LaneJob
+from app.workflows.lane import ClaudeLane, LaneJob, lane_author
 
 EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$", re.I)
 OPT_OUT = re.compile(r"\b(no thanks|not interested|unsubscribe|remove me|stop (emailing|writing)|do not contact|"
@@ -245,7 +245,7 @@ class Outreach:
         c.follow_up_1, c.follow_up_2 = parts["FOLLOWUP1"], parts["FOLLOWUP2"]
         c.status = CampaignStatus.PENDING
         out = self.desk.submit(OutboundAction("email", "email", tier=2, campaign_id=c.id), c.card(),
-                               f"ai:outreach ({job.written_by})")
+                               f"ai:outreach ({lane_author(job)})")
         if out.request is not None:
             c.request_id = out.request.id
             self.notify_card(out.request, out.notify)

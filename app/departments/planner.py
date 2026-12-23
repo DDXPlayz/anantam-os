@@ -15,7 +15,7 @@ from app.core.facts import Sensitivity
 from app.departments.social import grounded
 from app.gate.outbound import OutboundAction
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest
-from app.workflows.lane import ClaudeLane, LaneJob
+from app.workflows.lane import ClaudeLane, LaneJob, lane_author
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
@@ -100,7 +100,7 @@ class Planner:
             self.upcoming = when                      # a standing approval keeps the planned time
             try:
                 out = self.desk.submit(OutboundAction("post", "instagram", tier=1), card,
-                                       "ai:social planner (Claude)", media=[photo])
+                                       f"ai:social planner ({lane_author(job)})", media=[photo])
             finally:
                 self.upcoming = None
             if out.request is not None:

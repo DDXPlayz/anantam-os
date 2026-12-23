@@ -110,6 +110,7 @@ def attach_engine(org, env: dict[str, str], context) -> None:
             m.status, m.approved_at = "active", datetime.now(timezone.utc)
             if not m.campaign_ids:
                 start_pitch(m)
+            request_leads(m, min(60, m.lead_target))      # research starts now, not at tomorrow's daily run
             org.save_state()
             return
         bulk = state["bulk"].pop(rid, None)
