@@ -3,7 +3,7 @@
   python -m tests.e2e.auth_preview 8765
 
 Synthetic data only. The face engine here is a stand-in that pretends every camera frame shows the same
-person turning their head the way the server asked (it reads the pending challenge), because the cloud
+person turning their head the way the server asked (it notes the challenge), because the cloud
 browser has no real face to film. The real engine (OpenCV YuNet + SFace) is used everywhere else.
 Prints a one-time founder setup link.
 """
@@ -28,13 +28,22 @@ class PreviewFaceEngine:
     available = True
 
     def __init__(self):
-        self.state = None
         self.i = 0
+        self.steps = ["left", "right"]
+
+    def watch(self, face):
+        """The server spends a challenge before it looks at the frames, so note its steps as it is taken."""
+        take = face._take
+
+        def taken(token, kind):
+            out = take(token, kind)
+            self.steps, self.i = out[0], 0
+            return out
+        face._take = taken
 
     def analyze(self, image: bytes):
         import numpy as np
-        pending = list(self.state.face._pending.values())
-        steps = pending[-1][1] if pending else ["left", "right"]
+        steps = self.steps
         first = 0.35 if steps[0] == "left" else -0.35
         script = [0, 0, first, first, first, first, 0, -first, -first, -first, -first, 0]
         yaw = script[self.i % 12]
@@ -56,8 +65,8 @@ def main(port: int) -> None:
     base = f"http://localhost:{port}"
     state = AppState(Secrets(), org.dispatcher, outbox=org.outbox, auth=DashboardAuth("preview-only-secret"),
                      org=org, base_url=base, face_engine=engine)
-    engine.state = state
     app = create_app(state)
+    engine.watch(state.face)
     founder = (org.founders() or ["dhruva"])[0]
     code = state.identity.founder_setup(founder, founder.title())
     print(f"SETUP {base}/login?invite={code}", flush=True)

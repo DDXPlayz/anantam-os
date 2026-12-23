@@ -54,6 +54,7 @@ function fakeBridge() {
   check('the command goes to the real server and the reply shows', (await label()) === 'REPLY' && said.length > 0, said.slice(0, 80));
   check('what was heard is shown', (await p.textContent('#heard')).includes('what is waiting for me'));
   check('the reply is spoken', (await p.evaluate(() => window.__spoken.length)) >= 1);
+  for (let i = 0; i < 20 && !(await calls()).some(x => x[0] === 'speaking' && x[1] === false); i++) await p.waitForTimeout(100);
   const c = await calls();
   check('the recording was fetched once', c.filter(x => x[0] === 'utterance').length === 1);
   check('the wake service is told while Arthur speaks', c.some(x => x[0] === 'speaking' && x[1] === true) && c.some(x => x[0] === 'speaking' && x[1] === false));
