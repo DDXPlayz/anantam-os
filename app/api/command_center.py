@@ -46,8 +46,8 @@ class TeamInvitePayload(BaseModel):
 
 
 class SocialPostRequestPayload(BaseModel):
-    campaign: str = Field(..., max_length=120)
-    platform: Literal["Instagram", "LinkedIn", "X", "YouTube", "Facebook"]
+    campaign: str = Field("", max_length=120)
+    platform: Literal["Instagram", "LinkedIn", "X"]         # the channels the social department writes for
     brief: str = Field(..., min_length=5, max_length=2000)
 
 
@@ -191,7 +191,12 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
     async def request_social_post(body: SocialPostRequestPayload, request: Request) -> dict[str, Any]:
         person = _require_operator(request, state, check_csrf=True)
         _require_perm(state, person, "posts.draft")
-        prompt = f"Draft a {body.platform} post for campaign '{body.campaign}': {body.brief}"
+        # The same words the founder would say in chat, so the post-request handler takes it: "make a linkedin post
+        # about ...". A campaign name is context for the writer, never part of the caption.
+        topic = " ".join(body.brief.split())
+        if body.campaign.strip():
+            topic += f" (part of the {body.campaign.strip()} campaign)"
+        prompt = f"make a {body.platform.lower()} post about {topic}"
 
         def _dispatch() -> Any:
             return talk.handle(state, person, prompt)

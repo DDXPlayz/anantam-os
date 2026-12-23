@@ -211,7 +211,8 @@ class Org:
 
     def chat_ids(self, person: str) -> list[tuple[str, str]]:
         """(channel, id) pairs for a person, Telegram first (cheaper and no 24-hour window)."""
-        pairs = [tuple(k.split(":", 1)) for k, p in self.dispatcher.team.items() if p == person]
+        pairs = [tuple(k.split(":", 1)) for k, p in self.dispatcher.team.items()
+                 if p == person and not k.startswith("dashboard:")]     # the dashboard's stand-in key: no sender
         return sorted(pairs, key=lambda cp: cp[0] != "telegram")
 
     def notify_card(self, request: ApprovalRequest, people: list[str]) -> None:
