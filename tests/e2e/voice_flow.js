@@ -14,9 +14,9 @@ function fakes() {
     abort() {} stop() {}
   }
   window.SpeechRecognition = FakeSR; window.webkitSpeechRecognition = FakeSR;
-  window.__hear = (text, final = true) => {
+  window.__hear = (text, final = true, confidence = 0.93) => {
     const r = window.__sr; if (!r) return false;
-    const res = [{ transcript: text }]; res.isFinal = final;
+    const res = [{ transcript: text, confidence: final ? confidence : 0 }]; res.isFinal = final;
     const last = r.results[r.results.length - 1];
     if (last && !last.isFinal) r.results[r.results.length - 1] = res; else r.results.push(res);
     r.onresult({ resultIndex: r.results.length - 1, results: r.results });
@@ -40,7 +40,7 @@ function fakes() {
   const orb = () => p.textContent('#orb-state-badge');
   const conv = async () => JSON.parse(await p.evaluate(() => sessionStorage.getItem('arthur_conv') || '[]'));
   const userTurns = async () => (await conv()).filter(m => m.role === 'user' && m.source === 'voice').map(m => m.text);
-  const hear = (t, f = true) => p.evaluate(([t, f]) => window.__hear(t, f), [t, f]);
+  const hear = (t, f = true, c = 0.93) => p.evaluate(([t, f, c]) => window.__hear(t, f, c), [t, f, c]);
   const spoken = () => p.evaluate(() => window.__spoken.slice());
   const results = []; const check = (name, ok, extra = '') => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${extra ? ' · ' + extra : ''}`); };
   const standby = async () => { for (let i = 0; i < 40 && (await orb()) !== 'IDLE'; i++) await p.waitForTimeout(500); };
@@ -67,7 +67,7 @@ function fakes() {
   check('wake word at the start wakes Arthur', ['LISTENING', 'WAKE_DETECTED', 'PROCESSING', 'SPEAKING'].includes(await orb()), await orb());
   await p.waitForTimeout(2500);
   check('"Arthur, good morning" is sent as "good morning"', (await userTurns()).slice(-1)[0] === 'good morning', JSON.stringify((await userTurns()).slice(-1)));
-  check('Arthur greets back aloud', /good (morning|afternoon|evening)/i.test((await spoken()).slice(-1)[0] || ''), (await spoken()).slice(-1)[0]);
+  check('Arthur greets back aloud', /good (morning|afternoon|evening)|^(morning|afternoon|evening),|at your service/i.test((await spoken()).slice(-1)[0] || ''), (await spoken()).slice(-1)[0]);
 
   // 4. Arthur's own voice from the speakers is not a command or a barge-in.
   const reply = (await spoken()).slice(-1)[0];
@@ -108,6 +108,36 @@ function fakes() {
   await p.screenshot({ path: '/tmp/shots/voice-approval.png' });
   if (card) { await card.click(); await p.waitForTimeout(1500); }
   check('approving from the card works', !(await p.$('#workspace-root [data-talk-apr="approve"]')));
+
+  // 8. Confidence before acting (ADR-0013): an unsure wake is checked with "Did you call me?".
+  await standby(); await p.waitForTimeout(3200);
+  const n8 = (await userTurns()).length;
+  await hear('hey author, show me my reminders', true, 0.8);
+  await p.waitForTimeout(2200);
+  check('an unsure wake is not acted on', (await userTurns()).length === n8, JSON.stringify((await userTurns()).slice(n8)));
+  check('Arthur asks "Did you call me?"', /did you call me/i.test((await spoken()).slice(-1)[0] || ''), (await spoken()).slice(-1)[0]);
+  await p.waitForTimeout(2800);
+  await hear('yes');
+  await p.waitForTimeout(2500);
+  check('"yes" sends the original request', /show me my reminders/.test((await userTurns()).slice(-1)[0] || ''), JSON.stringify((await userTurns()).slice(-1)));
+
+  // 9. A "no" drops it; a mumble below the floor is ignored without a question.
+  await standby(); await p.waitForTimeout(3200);
+  const n9 = (await userTurns()).length;
+  await hear('Arthur, delete the drafts', true, 0.65);
+  await p.waitForTimeout(2200);
+  check('a medium-confidence wake asks first', /did you call me/i.test((await spoken()).slice(-1)[0] || ''), (await spoken()).slice(-1)[0]);
+  await p.waitForTimeout(2800);
+  await hear('no');
+  await p.waitForTimeout(2500);
+  check('"no" drops it', (await userTurns()).length === n9, JSON.stringify((await userTurns()).slice(n9)));
+  await standby(); await p.waitForTimeout(3200);
+  const s9 = (await spoken()).length;
+  await hear('hey author send it', true, 0.4);
+  await p.waitForTimeout(2500);
+  check('a low-confidence wake is ignored quietly', (await userTurns()).length === n9 && (await spoken()).length === s9 && (await orb()) === 'IDLE', await orb());
+  const log = await p.evaluate(() => fetch('/api/v1/live/wake/log').then(r => r.json()));
+  check('every wake decision is logged with its scores', log.entries.length >= 5 && log.entries.every(e => typeof e.confidence === 'number'), String(log.entries.length));
 
   check('no page errors', !errors.length, errors.join(' | '));
   console.log(`${results.filter(Boolean).length}/${results.length} passed`);

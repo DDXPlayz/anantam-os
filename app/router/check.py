@@ -16,7 +16,8 @@ import time
 from datetime import datetime, timezone
 
 PROMPT = {"messages": [{"role": "user", "content": "Reply with the single word OK."}], "max_tokens": 256}
-SKIP_CAPS = {"transcribe", "embed", "detect_faces", "image", "speak"}     # routes that only do these are not chat
+# routes that only do these are not chat
+SKIP_CAPS = {"transcribe", "transcribe_scored", "embed", "detect_faces", "image", "speak"}
 
 
 def why(route, env: dict[str, str]) -> str:
@@ -24,9 +25,11 @@ def why(route, env: dict[str, str]) -> str:
     from app.router.adapters import LOCAL_URLS, PROVIDERS, is_private_url
     if route.paid:
         return "paid route: never called"
-    if route.provider in LOCAL_URLS:
-        url = env.get(LOCAL_URLS[route.provider], "")
-        return f"{LOCAL_URLS[route.provider]} not set" if not url else (
+    from app.router.adapters import LOCAL_SPEECH, LOCAL_WHISPER_ENV
+    local = dict(LOCAL_URLS, **LOCAL_SPEECH, whisper_local=LOCAL_WHISPER_ENV)
+    if route.provider in local:
+        url = env.get(local[route.provider], "")
+        return f"{local[route.provider]} not set" if not url else (
             "address is not private" if not is_private_url(url) else "off")
     p = PROVIDERS.get(route.provider)
     if p is None:

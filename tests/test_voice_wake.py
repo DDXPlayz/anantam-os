@@ -36,7 +36,9 @@ def run(calls: list[tuple]) -> list:
         "  if (fn === 'echo') { state.voice.echoText = args[0]; state.voice.echoUntil = Date.now() + 5000;"
         " return isEcho(args[1]); }\n"
         "  if (fn === 'cue') return ONLY_CUE.test(args[0]);\n"
-        "  return ({ detectWakePhrase, stripWake })[fn](...args);\n"
+        "  if (fn === 'results') return resultsConfidence(args[0].map(([t, c, f]) => Object.assign([{ transcript: t,"
+        " confidence: c }], { isFinal: f })), args[1]);\n"
+        "  return ({ detectWakePhrase, stripWake, wakeConfidence, localWakeDecision, isYes })[fn](...args);\n"
         "});\nprocess.stdout.write(JSON.stringify(out));\n"
     )
     res = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
@@ -87,3 +89,34 @@ class WakeWordTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class WakeConfidenceTests(unittest.TestCase):
+    """ADR-0013: the page judges the recogniser's confidence before it acts on "Arthur"."""
+
+    def test_recogniser_confidence_from_final_results_only(self):
+        got = run([("results", [["arthur", 0.0, False]], 0),
+                   ("results", [["arthur", 0.91, True], ["what's next", 0.74, True]], 0),
+                   ("results", [["old words", 0.2, True], ["arthur", 0.9, True]], 1)])
+        self.assertEqual(got, [None, 0.74, 0.9])
+
+    def test_name_match_times_recogniser_confidence(self):
+        th = {"act_at": 0.8, "confirm_at": 0.55}
+        got = run([("wakeConfidence", 0.98, 0.93), ("wakeConfidence", 0.98, None), ("wakeConfidence", 0.8, 0.9),
+                   ("wakeConfidence", 0.8, 0.5)])
+        self.assertEqual(got, [0.911, 0.804, 0.72, 0.4])
+        self.assertEqual(run([("localWakeDecision", c, th) for c in got]), ["act", "act", "confirm", "ignore"])
+
+    def test_a_clear_arthur_acts_and_author_is_checked_first(self):
+        clear = run([("detectWakePhrase", "Arthur what's next")])[0]["score"]
+        sound_alike = run([("detectWakePhrase", "hey author what's next")])[0]["score"]
+        th = {"act_at": 0.8, "confirm_at": 0.55}
+        got = run([("localWakeDecision", round(clear * 0.9, 3), th),
+                   ("localWakeDecision", round(sound_alike * 0.9, 3), th)])
+        self.assertEqual(got, ["act", "confirm"])
+
+    def test_yes_answers(self):
+        self.assertEqual(run([("isYes", t) for t in ("yes", "Yeah go on", "haan", "no", "what time is it")]),
+                         [True, True, True, False, False])
+
