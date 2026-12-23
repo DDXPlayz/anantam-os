@@ -186,7 +186,12 @@ def create_app(state: AppState | None = None) -> FastAPI:
                     if n == 0 and poller.errors:
                         await asyncio.sleep(5)
             tasks.append(asyncio.create_task(poll()))
+        studio = getattr(org, "studio", None) if org is not None else None
+        if studio is not None:
+            studio.start()                      # its own threads: photos and pictures never hold up the organisation
         yield
+        if studio is not None:
+            await asyncio.to_thread(studio.stop)
         for t in tasks:
             t.cancel()
         if org is not None:                     # finish in-flight work, then save everything
@@ -356,6 +361,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app.include_router(build_live_router(state, talk))                 # real data for the command center
     app.include_router(build_command_center_router(state, talk))       # the command center kit, /api/v1/ui
     from app.api.mobile import build_mobile_router
+    from app.api.studio import build_studio_router
+    app.include_router(build_studio_router(state))                     # the social studio and photo library (ADR-0018)
     app.include_router(build_mobile_router(state))                     # the phone app, /api/v1/mobile/ (ADR-0011)
     from app.api.desktop import build_desktop_router
     app.include_router(build_desktop_router())                         # the desktop notch pop-up (ADR-0014)
@@ -418,7 +425,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
         asset = media.assets.get(asset_id) if media is not None else None
         if asset is None or not asset.postable_path or not org.access.can(person, "posts.view"):
             raise HTTPException(status_code=404)
-        return FileResponse(asset.postable_path, media_type="image/jpeg",
+        kind = "video/mp4" if str(asset.postable_path).endswith(".mp4") else "image/jpeg"
+        return FileResponse(asset.postable_path, media_type=kind,
                             headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/m/{asset_id}")

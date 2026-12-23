@@ -100,6 +100,13 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
             headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Content-Security-Policy": PAGE_CSP},
         )
 
+    @router.get("/ui/social-studio.js")
+    async def studio_script(request: Request) -> FileResponse:
+        """The Social Studio, shared by the command center and the phone app (ADR-0018)."""
+        _require_operator(request, state)
+        return FileResponse(VENDOR.parent / "social-studio.js", media_type="text/javascript",
+                            headers={"Cache-Control": "no-cache"})
+
     @router.get("/ui/vendor/{name:path}")
     async def vendor_asset(name: str, request: Request) -> FileResponse:
         """The page's libraries and fonts, served from here so nothing loads from outside."""

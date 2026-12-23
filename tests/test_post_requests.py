@@ -49,6 +49,19 @@ class Base(unittest.TestCase):
         return [r for r in self.org.desk.pending() if r.action.kind == "post"]
 
 
+class TestNoModelAnswers(Base):
+    ai = staticmethod(lambda request: httpx.Response(503))
+
+    def test_the_plain_post_ends_with_real_hashtags(self):
+        self.org = build_org(Settings(hashtags="#MakeThings #Anantam"), env=self.env, senders={"telegram": self.tg},
+                             router=build_router(Settings(), env=self.env,
+                                                 client=httpx.Client(transport=httpx.MockTransport(self.ai))))
+        self.say(100, "Arthur, make an Instagram post about our robotics club building line-following robots")
+        draft = self.post_cards()[0].draft
+        self.assertIn("#MakeThings", draft)
+        self.assertNotIn("{", draft)
+
+
 class TestFreeModelWrites(Base):
     def test_post_request_ends_on_the_approval_desk_with_a_cover(self):
         r = self.say(100, "Arthur, make an Instagram post about our robotics club building line-following robots")
