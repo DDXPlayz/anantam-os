@@ -20,6 +20,8 @@ from datetime import datetime, timedelta, timezone
 from app.core.events import Event
 from app.core.facts import ClaimLevel, Fact, Sensitivity
 from app.departments.social import grounded, numbers_in
+from app.departments.track_record import SUBJECT as PAST
+from app.departments.track_record import item_text
 from app.gate.outbound import OutboundAction
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest
 from app.workflows.handoffs import Handoff, HandoffDesk
@@ -31,12 +33,13 @@ PLACE_NUMBER = re.compile(r"\b(?:sector|block|phase|plot|grade|class|std\.?)\s*(
 SECTION_RE = re.compile(r"^(TITLE|BLOG|PRESS NOTE):\s*", re.M)
 
 INSTRUCTIONS = """You are the PR writer for {org}. From the verified facts and context below, write:
-1. a blog post of 400 to 600 words about this session, warm and specific, in plain English, for parents,
-   teachers and supporters. Tell what the students did and learnt, and why hands-on STEM matters. End with one
+1. a blog post of 400 to 600 words about {what}, warm and specific, in plain English, for parents,
+   teachers and supporters. Tell what the students did and learnt, and why it matters. End with one
    line inviting schools and supporters to get in touch.
 2. a press note of at most 150 words that an education journalist could use: what happened, where, why it
    matters, one line about {org}.
-Use ONLY numbers listed under "Verified facts" (years are fine). No children's names. Do not invent quotes,
+Use ONLY numbers listed under "Verified facts" (years are fine). If the context has a TRACK RECORD, one sentence may
+mention it as past work, naming the activity next to its number. No children's names. Do not invent quotes,
 partners, places or outcomes. Follow the positioning in the context: if the programme isn't final, describe the
 mission, not a curriculum.
 Format exactly:
@@ -76,10 +79,13 @@ class PRDepartment:
                  verified: Callable[[str], list[Fact]], context: Callable[[], str],
                  notify_card: Callable[[ApprovalRequest, list[str]], None],
                  notify_handoff: Callable[..., None], org: str = "Anantam",
-                 note: Callable[[str], str] | None = None) -> None:
+                 note: Callable[[str], str] | None = None,
+                 cite: Callable[[str, set[int]], tuple[bool, dict[str, ClaimLevel]]] | None = None) -> None:
         self.lane, self.desk, self.handoffs, self.verified, self.context = lane, desk, handoffs, verified, context
         self.notify_card, self.notify_handoff, self.org = notify_card, notify_handoff, org
         self.note = note or (lambda subject: "")    # the founder's own report of the session
+        # Backs numbers from past work (the track record); without one, only the session's own numbers pass.
+        self.cite = cite or (lambda text, allowed: (grounded(text, allowed), {}))
         self.stories: dict[str, Story] = {}          # subject -> story
         self.recent_subjects: list[str] = []         # confirmed sessions, newest last
         self.errors: list[str] = []
@@ -113,13 +119,25 @@ class PRDepartment:
         facts = [f for f in self.verified(subject) if f.kind not in ("founder_note", "media_hashes", "consent")]
         if not facts:
             return None
-        lines = "\n".join(f"- {f.kind.replace('_', ' ')}: {f.value}" for f in facts)
+        past = subject.startswith(PAST)
+        lines = "\n".join("- " + (item_text(f) if past else f"{f.kind.replace('_', ' ')}: {f.value}") for f in facts)
         note = self.note(subject)
         ctx = (f"SUBJECT: {subject}\nVerified facts:\n{lines}\n"
                f"Founder's report (context only; numbers only if listed above): {note[:600]}\n\n{self.context()}")
-        job = self.lane.submit("pr.story", INSTRUCTIONS.format(org=self.org), ctx, Sensitivity.INTERNAL)
+        job = self.lane.submit("pr.story", INSTRUCTIONS.format(
+            org=self.org, what="this past activity (it happened before: write it as a look back)" if past
+            else "this session"), ctx, Sensitivity.INTERNAL)
         self.stories[subject] = Story(subject, job_id=job.id)
         return job
+
+    def ask_past(self, subject: str, title: str) -> str:
+        """The founder said "blog: hackathon": a look back at one confirmed past activity."""
+        s = self.stories.get(subject)
+        if s is not None and s.status != "unusable":
+            return f"There is already a story about {title} ({s.status})."
+        if self.request(subject) is None:
+            return "I can't write that one yet: nothing about it is confirmed for public text."
+        return f"On it: Claude is writing a look back at {title}, from your confirmed track record only."
 
     def ask(self) -> str:
         """The founder said "blog" or "pr story": write one about the latest confirmed session."""
@@ -137,7 +155,7 @@ class PRDepartment:
         facts = self.verified(subject)
         claims, allowed = {}, set()
         for f in facts:
-            if f.kind == "participant_count":
+            if f.kind.removeprefix("past_") == "participant_count":
                 claims[f.id] = ClaimLevel.E1
             allowed |= numbers_in(str(f.value))      # "26 students": numbers the facts state
         allowed |= {int(n) for n in PLACE_NUMBER.findall(self.note(subject))}   # "Sector 15", "grade 8"
@@ -155,10 +173,12 @@ class PRDepartment:
             story.status = "unusable"
             self.errors.append(f"pr.story {job.id}: missing BLOG or PRESS NOTE")
             return
-        if not grounded(f"{title}\n{blog}\n{press}", allowed):
+        backed, past = self.cite(f"{title}\n{blog}\n{press}", allowed)
+        if not backed:
             story.status = "unusable"
             self.errors.append(f"pr.story {job.id}: a number that isn't a verified fact")
             return
+        claims.update(past)
         story.title, story.blog, story.press, story.by = title, blog, press, lane_author(job)
         note = credit(job)
         card = (f"Blog story and press note ({len(blog.split())} words): approve and I'll hand you both "

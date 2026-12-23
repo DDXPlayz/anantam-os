@@ -29,6 +29,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
+from app.config import settings
 from app.workflows.lane import ClaudeLane, LaneJob
 
 MODES = ("off", "auto", "claude", "free")
@@ -37,7 +38,7 @@ NEVER_HERE = ("developer.build",)
 RETRY_AFTER = 30 * 60.0            # a job no route could do now is tried again after this
 IST = timezone(timedelta(hours=5, minutes=30))
 
-FREE_SYSTEM = """You are doing one job for Anantam OS, a student-led STEM nonprofit's assistant system.
+FREE_SYSTEM = """You are doing one job for the assistant system of {org}, a {short}.
 Do exactly what the instructions say, using only the context given. You cannot browse the web: never invent
 facts, numbers, names, links or email addresses. Reply with the finished result only, in exactly the format the
 instructions ask for: no preamble, no notes.
@@ -107,7 +108,8 @@ class LaneWorker:
     def _free(self, job: LaneJob) -> tuple[str | None, str]:
         from app.router.policy import CallResult, Priority
         res = self.router.call("reason", job.sensitivity, {"messages": [
-            {"role": "system", "content": FREE_SYSTEM.format(instructions=job.instructions)},
+            {"role": "system", "content": FREE_SYSTEM.format(
+                org=settings.org_name, short=settings.short, instructions=job.instructions)},
             {"role": "user", "content": "CONTEXT:\n" + (job.context or "(none)")}], "max_tokens": 2500},
             priority=Priority.BATCH, avoid_families={"claude"})
         if isinstance(res, CallResult) and isinstance(res.output, str) and res.output.strip():

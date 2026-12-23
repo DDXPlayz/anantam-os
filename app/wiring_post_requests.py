@@ -17,6 +17,7 @@ from datetime import datetime, time, timedelta, timezone
 
 from app.core.facts import Sensitivity
 from app.departments.social import NUMBER, parse_sections
+from app.departments.track_record import MARK as PAST_WORK
 from app.gate.outbound import OutboundAction
 from app.media.cover import BrandKit, make_announcement
 from app.router.policy import CallResult, Priority
@@ -49,14 +50,6 @@ def allowed_numbers(*texts: str) -> set[int]:
     return out
 
 
-def grounded_in(text: str, allowed: set[int]) -> bool:
-    for n in NUMBER.findall(text):
-        v = int(n.replace(",", ""))
-        if v not in allowed and not 1990 <= v <= 2100:
-            return False
-    return True
-
-
 def attach_post_requests(org, env: dict[str, str], context) -> None:
     kit = BrandKit.from_env(env)
     pending: dict[str, dict] = {}         # request id -> {"topic", "channel", "by", "job"}
@@ -70,29 +63,33 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
         clean = topic.strip().rstrip(".")
         if channel == "linkedin":
             text = (f"{clean[0].upper() + clean[1:]}.\n\nAt {org.settings.org_name}, students learn engineering by "
-                    "making: sketch it, build it, test it, improve it.\n\nIf your organisation supports STEM "
-                    "education in Delhi NCR, we'd love to connect.\n\n#STEMEducation #CSR #Anantam")
+                    "making: sketch it, build it, test it, improve it.\n\nIf your organisation supports "
+                    f"work like this, we'd love to connect.\n\n{org.settings.hashtags}")
         elif channel == "x":
-            text = f"{clean[0].upper() + clean[1:]}. Learning by making, with {org.settings.org_name}. #STEMForAll"
+            text = (f"{clean[0].upper() + clean[1:]}. Learning by making, with {org.settings.org_name}. "
+                    f"{org.settings.hashtags.split()[0]}")
         else:
             text = (f"{clean[0].upper() + clean[1:]}! At {org.settings.org_name}, every session is about learning "
-                    "by making: sketch it, build it, test it, improve it.\n\n#STEMForAll #LearningByDoing #Anantam")
+                    "by making: sketch it, build it, test it, improve it.\n\n{org.settings.hashtags}")
         return text[:270] if channel == "x" else text, " ".join(clean.split()[:5]).title(), org.settings.org_name
 
-    def parse(result: str, topic: str, channel: str, ctx: str) -> tuple[str, str, str] | None:
+    def parse(result: str, topic: str, channel: str, ctx: str) -> tuple[str, str, str, dict] | None:
+        """(post, cover title, subtitle, past facts it relies on), or None when it can't be used."""
         parts = parse_sections(re.sub(r"^(POST|SUBTITLE):", lambda m: {"POST": "INSTAGRAM:",
                                                                          "SUBTITLE": "X:"}[m.group(1)],
                                       result or "", flags=re.M))
         text, cover, sub = parts.get("instagram", ""), parts.get("cover", ""), parts.get("x", "")
-        allowed = allowed_numbers(topic, ctx)
-        if not text or not grounded_in(f"{text}\n{cover}\n{sub}", allowed):
+        allowed = allowed_numbers(topic, ctx.split(PAST_WORK)[0])
+        years = {n for n in allowed_numbers(text, cover, sub) if 1990 <= n <= 2100}
+        backed, claims = org.track_record.cite(f"{text}\n{cover}\n{sub}", allowed | years)
+        if not text or not backed:
             return None
         if channel == "x" and len(text) > 270:
             return None
         return text.strip(), (cover.strip().strip('"')[:60] or fallback(topic, channel)[1]), \
-            (sub.strip().strip('"')[:80] or org.settings.org_name)
+            (sub.strip().strip('"')[:80] or org.settings.org_name), claims
 
-    def finish(rid: str, text: str, cover: str, subtitle: str, source: str) -> str:
+    def finish(rid: str, text: str, cover: str, subtitle: str, claims: dict, source: str) -> str:
         p = pending.pop(rid, None)
         if p is None:
             return "That post request has already been handled."
@@ -106,8 +103,8 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
                 media = [org.media.add_cover(out, None).id]
             except (OSError, ValueError) as exc:
                 org.media_errors.append(f"post graphic: {exc}")
-        res = org.desk.submit(OutboundAction("post", p["channel"], tier=2), text, f"ai:social ({source})",
-                              media=media)
+        res = org.desk.submit(OutboundAction("post", p["channel"], tier=2, fact_claims=claims), text,
+                              f"ai:social ({source})", media=media)
         if res.request is None:
             return "The draft was stopped by the gate: " + "; ".join(res.decision.reasons)
         org.notify_card(res.request, res.notify)
@@ -130,7 +127,7 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
                     return finish(rid, *got, f"model:{res.route}")
                 org.social.log.append({"subject": f"request:{rid}", "rejected": res.route,
                                        "reason": "unusable or ungrounded"})
-        return finish(rid, *fallback(p["topic"], p["channel"]), "template")
+        return finish(rid, *fallback(p["topic"], p["channel"]), {}, "template")
 
     def on_written(job) -> None:
         m = re.search(r"^REQUEST: (\w+)", job.context, re.M)

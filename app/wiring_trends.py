@@ -10,7 +10,7 @@ from app.workflows.scheduler import Job
 
 def attach_trends(org, base_context):
     """Returns the context function for social work: what Anantam may say, plus this week's trends and dates."""
-    org.trends = TrendScout(org.lane, org.settings.org_name)
+    org.trends = TrendScout(org.lane, org.settings.org_name, org.settings.about)
     if org.journal is not None:
         for d in org.journal.records("trends"):
             org.trends.items = [Trend(**t) for t in d.get("items", [])]

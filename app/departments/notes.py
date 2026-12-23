@@ -16,11 +16,11 @@ from datetime import datetime, timezone
 from app.core.facts import Sensitivity
 from app.router.policy import CallResult, Priority, Router
 
-DEPARTMENTS = ("social", "outreach", "opportunities", "strategy", "programme", "other")
+DEPARTMENTS = ("social", "outreach", "partnerships", "opportunities", "strategy", "programme", "other")
 
-SUMMARY_PROMPT = """You turn meeting notes from a student-led STEM nonprofit into structured items.
+SUMMARY_PROMPT = """You turn meeting notes from a nonprofit into structured items.
 Return JSON only: {"summary": "<2 sentences>", "decisions": ["<decision stated in the notes>"],
-"items": [{"department": "social|outreach|opportunities|strategy|programme|other", "item": "<one line>"}]}
+"items": [{"department": "social|outreach|partnerships|opportunities|strategy|programme|other", "item": "<one line>"}]}
 Only include decisions the notes clearly state as decided. Never add anything that is not in the notes.
 Programme items are ideas for the founder to consider, never schedules or assignments."""
 

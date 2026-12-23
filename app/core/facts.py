@@ -108,7 +108,7 @@ class FactStore:
         old = self._by_id[fact_id]
         if old.id in self._replaced:
             raise VerificationError("only the current row can be verified")
-        if old.kind in PROTECTED_KINDS and not human:
+        if old.kind.removeprefix("past_") in PROTECTED_KINDS and not human:
             raise VerificationError(f"'{old.kind}' needs a human confirmation")
         new = replace(old, id=uuid.uuid4().hex, status=Status.VERIFIED, writer=by,
                       claim_level=claim_level or old.claim_level, supersedes=old.id,

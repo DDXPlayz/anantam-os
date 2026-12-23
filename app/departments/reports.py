@@ -30,6 +30,12 @@ def weekly_digest(org, now: datetime) -> tuple[str, str]:
     if report:
         lines += [f"  {ln}" for ln in report.splitlines()[1:4]]
 
+    dept = getattr(org, "partnerships", None)
+    if dept is not None and dept.partners:
+        quiet = dept.quiet(now.date())
+        lines += ["", "Partners", f"- {len(dept.active())} active"
+                  + (f"; not contacted for a month: {', '.join(p.org for p in quiet[:5])}" if quiet else "")]
+
     out = getattr(org, "outreach", None)
     if out is not None:
         c = {k: v for k, v in out.pipeline_counts().items() if v}

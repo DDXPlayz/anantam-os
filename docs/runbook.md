@@ -49,7 +49,7 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
 ## Stage 4: Oracle server (45 minutes)
 
 1. Create the Always Free A1 instance (Ubuntu 24.04, Mumbai), add your SSH key.
-2. Copy the repository to the server, then `sudo bash infra/setup-server.sh os.anantamracing.com`
+2. Copy the repository to the server, then `sudo bash infra/setup-server.sh os.<your-domain>`
    (or without a domain for now: polling keeps working).
 3. Edit `/etc/anantam/aos.env` (the same values as your `.env`, plus `DASHBOARD_SECRET`, `PUBLIC_BASE_URL`).
 4. `sudo systemctl restart aos && curl -s http://127.0.0.1:8000/health`
@@ -125,6 +125,15 @@ those jobs simply wait. To run them:
 - PC (faster): run Ollama on your PC, `ollama pull qwen2.5:7b`, and set `WORKER_URL` to your PC's Tailscale
   address, e.g. `http://100.x.y.z:11434/v1` (Tailscale keeps it private). It's used only while your PC is on.
 Public addresses are refused by the code.
+- Voice notes: with Whisper running on the PC (`WHISPER_URL=http://127.0.0.1:8001`), set `VOICE_NOTES_LOCAL=1` and
+  recordings never go to a cloud provider. When the PC is off, Arthur asks people to type.
+
+## Brand words and past work (ADR-0017)
+
+- Fill in `ORG_NAME`, `ORG_ABOUT`, `ORG_SHORT`, `ORG_HASHTAGS` and `INSTAGRAM_HANDLE` in `.env` once the brand is
+  settled, then restart. Until then every department uses neutral wording.
+- Put the private history file under `data/track-record/` (git ignores it) and set `TRACK_RECORD_PATH`. In chat say
+  `track record`, remove anything wrong with `drop from track record: 3b`, then `confirm track record`.
 
 ## Every day it just runs
 

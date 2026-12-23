@@ -41,7 +41,7 @@ TRIAL_ENV = {
     "SOCIAL_WRITER": "claude", "EMAIL_REVIEW": "campaign", "AOS_SCHEDULER": "0",
 }
 NEVER = ("TELEGRAM_BOT_TOKEN", "WHATSAPP_TOKEN", "IG_ACCESS_TOKEN", "FB_PAGE_TOKEN", "YOUTUBE_REFRESH_TOKEN",
-         "BUFFER_API_KEY", "OUTREACH_MAILBOXES", "FOUNDER_EMAIL", "PUBLIC_BASE_URL", "LANE_TOKEN")
+         "BUFFER_API_KEY", "OUTREACH_MAILBOXES", "FOUNDER_EMAIL", "TRACK_RECORD_PATH", "PUBLIC_BASE_URL", "LANE_TOKEN")
 
 # Only when the Claude lane did not write the campaign: a plain stand-in so sending, reply sorting and call
 # scheduling still get exercised. Marked in the report; a real campaign is always written by the Claude lane.
@@ -404,6 +404,13 @@ class Trial:
             st, detail = judged(("outreach.campaign",), len(written), "campaign(s) written")
             return st, detail + f"; {len(MemorySMTP.sent)} email(s) captured"
 
+        def partnerships():
+            dept = org.partnerships
+            asked = [c for c in org.outreach.campaigns.values() if c.department == "partnerships" and c.subject]
+            st, detail = judged(("partnerships.brief",), len(dept.partners) + len(asked),
+                                "partner(s) and pitch(es)")
+            return st, detail + (f"; {dept.errors[-1]}" if dept.errors else "")
+
         def inbox():
             n = sum(1 for c in calls if c["capability"] == "classify")
             counts = org.outreach.pipeline_counts()
@@ -442,7 +449,8 @@ class Trial:
 
         return [check("PA (A.R.T.H.U.R.)", pa), check("Social media", social), check("Content planner", planner),
                 check("Trends", lambda: judged(("social.trends",), len(org.trends.items), "trend(s)")),
-                check("PR and publicity", pr), check("Outreach (campaigns)", outreach), check("Inbox sorting", inbox),
+                check("PR and publicity", pr), check("Outreach (campaigns)", outreach),
+                check("Partnerships", partnerships), check("Inbox sorting", inbox),
                 check("Growth engine", growth), check("Lead research", leads),
                 check("Opportunities", opportunities),
                 check("Strategist", lambda: judged(("strategy",), len(by_prefix("ai:strategist"))

@@ -302,7 +302,8 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
             desk.requests[r.id] = r
     org = Org(settings, facts, events, audit, access, gate, desk, router, dispatcher,
               social=None, journal=journal)  # type: ignore[arg-type]
-    org.social = SocialDepartment(facts, router, desk, org.notify_card, org=settings.org_name)
+    org.social = SocialDepartment(facts, router, desk, org.notify_card, org=settings.org_name,
+                                  brand=settings)
     events.subscribe("activity.confirmed", org.social.on_activity_confirmed)
     if senders is None:
         senders = {}
@@ -312,7 +313,7 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
             senders["whatsapp"] = WhatsAppSender(env["WHATSAPP_TOKEN"], env["WHATSAPP_PHONE_NUMBER_ID"])
     org.senders = senders
     org.whatsapp_nudge_template = env.get("WHATSAPP_NUDGE_TEMPLATE")      # an approved Meta template name
-    org.strategist = Strategist(facts, org.lane, desk, org.notify_card, org=settings.org_name)
+    org.strategist = Strategist(facts, org.lane, desk, org.notify_card, org=settings.org_name, about=settings.about)
     events.subscribe("approval.approved", org.strategist.on_approved)
     if journal is not None:
         for d in journal.records("lane"):

@@ -66,7 +66,8 @@ def attach_engine(org, env: dict[str, str], context) -> None:
         return "defined" if p is not None and p.status is Status.VERIFIED else "exploring"
 
     def pitch_context() -> str:
-        return (EXPLORING if stage() == "exploring" else DEFINED) + "\n\n" + context()
+        return (EXPLORING.format(org=org.settings.org_name, about=org.settings.about) if stage() == "exploring"
+                else DEFINED) + "\n\n" + context()
 
     org.growth_stage = stage
 
@@ -95,7 +96,7 @@ def attach_engine(org, env: dict[str, str], context) -> None:
 
     def start_pitch(m: Mandate) -> None:
         c = org.outreach.propose_campaign(f"{m.department}: {m.goal[:60]}", m.goal, m.audience, pitch_context(),
-                                          daily_cap=0)
+                                          daily_cap=0, department=m.department)
         m.campaign_ids.append(c.id)
 
     def on_approved(e: Event) -> None:
@@ -287,6 +288,9 @@ def attach_engine(org, env: dict[str, str], context) -> None:
                 lines.append(f"Mandate {m.department}/{m.audience} ({m.status}, {m.daily}/day): sent {f['sent']}, "
                              f"replies {f['replied']}, meetings {f['meetings']}, won {f['won']}, "
                              f"opted out {f['opted_out']}")
+        partners = org.partnerships
+        lines.append(f"Partners: {len(partners.active())} active, {len(partners.quiet(now.astimezone(IST).date()))} "
+                     "not contacted for a month")
         opp = [o for o in org.opportunities.items.values() if o.status.value in ("found", "suggested")]
         lines.append(f"Open opportunities found: {len(opp)}")
         return org.lane.submit("growth.review", REVIEW_INSTRUCTIONS.format(org=org.settings.org_name),

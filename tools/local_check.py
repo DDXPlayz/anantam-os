@@ -134,6 +134,27 @@ def check_setup(env: dict[str, str]) -> str | None:
         "installed" if has_face else "not installed (optional): python -m app.identity.face_models")
     say("PASS" if shutil.which("node") else "WARN", "Node.js", "found" if shutil.which("node")
         else "not found (only the browser voice tests need it)")
+    from app.router.adapters import whisper_port_clash
+    if whisper_port_clash(env):
+        say("FAIL", "Whisper address", "WHISPER_URL points at Arthur's own port. In .env change it to "
+                                       "http://127.0.0.1:8001, then run scripts\\voice\\start-voices.ps1 again")
+    elif not env.get("WHISPER_URL"):
+        local = env.get("VOICE_NOTES_LOCAL") == "1"
+        say("FAIL" if local else "WARN", "Whisper ears", "WHISPER_URL not set: " + (
+            "VOICE_NOTES_LOCAL=1 needs it, so voice notes can't be heard" if local
+            else "recordings go to Groq or Cloudflare"))
+    else:
+        up = port_open(env["WHISPER_URL"])
+        say("PASS" if up else "WARN", "Whisper ears", "answering" if up
+            else "not running: start scripts\\voice\\start-voices.ps1")
+    record = env.get("TRACK_RECORD_PATH")
+    if record:
+        from app.departments.track_record import TrackRecordError, read
+        try:
+            facts, held = read(record)
+            say("PASS", "Track record file", f"{len(facts)} facts, {len(held)} held back")
+        except TrackRecordError as exc:
+            say("FAIL", "Track record file", str(exc))
     for name, key in [("Chatterbox voice", "CHATTERBOX_URL"), ("Kokoro voice", "KOKORO_URL")]:
         url = env.get(key)
         if not url:

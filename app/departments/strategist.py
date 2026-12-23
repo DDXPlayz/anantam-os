@@ -10,15 +10,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from app.config import settings
 from app.core.events import Event
 from app.core.facts import Fact, FactStore, Sensitivity, Status
 from app.gate.outbound import OutboundAction
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest
 from app.workflows.lane import ClaudeLane, LaneJob, credit, lane_author
 
-INSTRUCTIONS = """You are the growth strategist for {org}, a student-led STEM-access nonprofit in Delhi NCR
-(grades 6-10, NGO and government schools). Propose at most 3 campaigns for the next two weeks that grow
-reach, partnerships or funding, based only on the context below.
+INSTRUCTIONS = """You are the growth strategist for {org}, {about}. Propose at most 3
+campaigns for the next two weeks that grow reach, partnerships or funding, based only on the context below.
 Rules:
 - Do NOT plan, schedule or change programmes or sessions. Those belong to the founder.
 - Use only facts in the context; never invent numbers or results.
@@ -65,8 +65,10 @@ def parse_proposals(text: str) -> list[Proposal]:
 
 class Strategist:
     def __init__(self, facts: FactStore, lane: ClaudeLane, desk: ApprovalDesk,
-                 notify: Callable[[ApprovalRequest, list[str]], None], *, org: str = "Anantam") -> None:
+                 notify: Callable[[ApprovalRequest, list[str]], None], *, org: str = "Anantam",
+                 about: str = settings.about) -> None:
         self.facts, self.lane, self.desk, self.notify, self.org = facts, lane, desk, notify, org
+        self.about = about
         self.proposals: dict[str, Proposal] = {}          # approval request id -> proposal
         self.context_extra: Callable[[], str] | None = None      # shared organisation context
         self.backlog: Callable[[], list[str]] | None = None       # open items from meetings
@@ -91,8 +93,8 @@ class Strategist:
         return out
 
     def weekly(self, now: datetime) -> LaneJob:
-        return self.lane.submit("strategy.weekly", INSTRUCTIONS.format(org=self.org), self.context(now),
-                                Sensitivity.INTERNAL)
+        return self.lane.submit("strategy.weekly", INSTRUCTIONS.format(org=self.org, about=self.about),
+                                self.context(now), Sensitivity.INTERNAL)
 
     def on_result(self, job: LaneJob) -> None:
         for p in parse_proposals(job.result or ""):

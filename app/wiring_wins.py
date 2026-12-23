@@ -37,7 +37,7 @@ def attach_wins(org, env: dict[str, str]) -> None:
             return
         card = org.media.add_cover(out, None)
         text = (f"{title}\n\n{subtitle}. Thank you to everyone who made this possible: our students, partner "
-                f"schools and team.\n\n#Anantam #STEMForAll")
+                f"schools and team.\n\n{org.settings.hashtags}")
         res = org.desk.submit(OutboundAction("post", "instagram", tier=2, fact_claims={fact.id: ClaimLevel.E1}),
                               text, "ai:social (celebration)", media=[card.id])
         if res.request is not None:

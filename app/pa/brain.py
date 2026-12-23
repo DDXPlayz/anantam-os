@@ -6,6 +6,7 @@ search. Instructions and ideas are filed to the right department's list so nothi
 """
 from __future__ import annotations
 
+from app.config import Settings, settings
 from app.core.facts import Sensitivity
 from app.pa.persona import VOICE
 from app.router.policy import CallResult, Priority, Router
@@ -22,6 +23,10 @@ Meeting notes: "notes: ..." or send the meeting's transcript file (Google Meet, 
   → decisions to confirm and items for each department.
 Leads: "lead: Org | email | kind | why they fit | name", "leads", "campaign: name | audience | goal",
   then "won: Org | what they agreed", "lost: Org", "lead note: Org | note".
+Partners: "partners", "partner: Org | kind | what was agreed | contact", "partner note: Org | what they said",
+  "partner brief: Org" before you talk to them, "partner ended: Org".
+Past work: "track record" to see what I know, "confirm track record" so stories and pitches can use it,
+  "blog: hackathon" for a look back at one activity.
 Opportunities: "opportunity: https://..." → I read the page and suggest what fits; later
   "result: name | won / shortlisted / not selected" (a win gets a celebration post for approval).
 Growth: I propose standing approvals ("Can I email 100 CSR teams a day for 30 days?") and run them end to end.
@@ -53,15 +58,15 @@ STATUS below. If the status doesn't contain the answer, say plainly that you don
 let you answer. Be brief (under 80 words). Never invent numbers. Reply in the language of the question
 (English, Hindi or Hinglish)."""
 
-RESEARCH_PROMPT = """You help a student-led STEM-education nonprofit in Delhi, India. Answer the research request
+RESEARCH_PROMPT = """You help {org}, {about}. Answer the research request
 from general knowledge in under 200 words, as short bullets. Say where facts may be out of date and name the kind
 of source to check (e.g. the official website). Never invent statistics, names of people or deadlines.
 Reply in the language of the request (English, Hindi or Hinglish)."""
 
 ROUTE_PROMPT = """Which department should handle this instruction? Reply with one word only:
-social, outreach, opportunities, strategy, programme or other."""
+social, outreach, partnerships, opportunities, strategy, programme or other."""
 
-DEPARTMENTS = {"social", "outreach", "opportunities", "strategy", "programme", "other"}
+DEPARTMENTS = {"social", "outreach", "partnerships", "opportunities", "strategy", "programme", "other"}
 
 
 def _ask(router: Router | None, capability: str, sensitivity: Sensitivity, system: str, user: str,
@@ -94,8 +99,9 @@ def converse(router: Router | None, org_name: str, who: str, status: str, text: 
                 f"STATUS:\n{status}\n\nMESSAGE: {text}", 300, history=history)
 
 
-def research(router: Router | None, request: str) -> str:
-    out = _ask(router, "reason", Sensitivity.INTERNAL, RESEARCH_PROMPT, request, 500)
+def research(router: Router | None, request: str, brand: Settings = settings) -> str:
+    out = _ask(router, "reason", Sensitivity.INTERNAL,
+               RESEARCH_PROMPT.format(org=brand.org_name, about=brand.about), request, 500)
     if out is None:
         return "No AI route is free right now, so I've saved this to research later."
     return out + "\n\n(General knowledge, not a live web search: check the official source before acting.)"

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from app.channels.email import EmailError, ImapReader, InboundEmail, OutboundEmail, SmtpSender
+from app.config import Settings, settings
 from app.core.events import Event, EventLog
 from app.core.facts import Sensitivity
 from app.gate.outbound import Gate, OutboundAction
@@ -37,7 +38,7 @@ WANTS_CALL = re.compile(r"\b(call|meet|meeting|zoom|google meet|teams link|catch
 REPLY_KINDS = ("declined", "not_now", "question", "wants_call", "interested")
 REPLY_LABEL = {"declined": "declined", "not_now": "said not now", "question": "has a question",
                "wants_call": "wants a call", "interested": "interested"}
-SORT_PROMPT = ("Sort this reply to an outreach email from a student-led STEM nonprofit. Reply with one word: "
+SORT_PROMPT = ("Sort this reply to an outreach email from a nonprofit. Reply with one word: "
                "declined (a no), not_now (maybe later), question (asks something before deciding), wants_call "
                "(asks for or agrees to a call or meeting), interested (positive, no call yet).")
 PLACEHOLDERS = {"first_name", "org", "why_line"}
@@ -60,8 +61,8 @@ class Stage(str, enum.Enum):
 
 # Which department a lead belongs to when no growth mandate says otherwise.
 AUDIENCE_DEPARTMENT = {"csr": "sponsorship", "company": "sponsorship", "foundation": "grants", "grant": "grants",
-                       "school": "partnerships", "ngo": "partnerships", "institute": "partnerships",
-                       "media": "pr", "journalist": "pr"}
+                       "brand": "partnerships", "school": "partnerships", "ngo": "partnerships",
+                       "institute": "partnerships", "media": "pr", "journalist": "pr"}
 
 
 class CampaignStatus(str, enum.Enum):
@@ -101,6 +102,7 @@ class Campaign:
     name: str
     goal: str
     audience: str                     # lead kind this campaign is for
+    department: str = ""              # whose pitch it is (partnerships writes its own kind); "" = general outreach
     subject: str = ""
     body: str = ""
     follow_up_1: str = ""
@@ -117,13 +119,12 @@ class Campaign:
                 f"Follow-up 2 (day 11):\n{self.follow_up_2}")
 
 
-CAMPAIGN_INSTRUCTIONS = """You write outreach emails for {org_name}, a student-led nonprofit bringing hands-on STEM
-(design, engineering, racing-car projects, Arduino kits) to grades 6-10 in NGO and government schools in Delhi NCR.
+CAMPAIGN_INSTRUCTIONS = """You write outreach emails for {org_name}, {about}.
 Campaign: {name}. Goal: {goal}. Audience: {audience}.
-Write ONE short, specific, human email (under 130 words) and two short follow-ups (under 60 words each).
+{style}Write ONE short, specific, human email (under 130 words) and two short follow-ups (under 60 words each).
 Use these placeholders exactly where they fit: {{first_name}}, {{org}}, {{why_line}} (one sentence on why this
 organisation, filled in per lead). No other placeholders. No made-up numbers or claims beyond the context.
-Plain text, no links unless given in the context, sign off as "Team Anantam".
+Plain text, no links unless given in the context, sign off as "{signoff}".
 Format exactly:
 SUBJECT: <subject>
 BODY:
@@ -175,13 +176,15 @@ class Outreach:
                  events: EventLog, router: Router | None, smtp: SmtpSender, imap: ImapReader,
                  notify_card: Callable[[ApprovalRequest, list[str]], None],
                  notify_handoff: Callable[[Handoff, list[str]], None],
-                 tell_founders: Callable[[str], None], org_name: str = "Anantam") -> None:
+                 tell_founders: Callable[[str], None], org_name: str = "Anantam",
+                 brand: Settings = settings) -> None:
         self.gate, self.desk, self.handoffs, self.lane, self.events = gate, desk, handoffs, lane, events
         self.router, self.smtp, self.imap = router, smtp, imap
         self.notify_card, self.notify_handoff, self.tell_founders = notify_card, notify_handoff, tell_founders
-        self.org_name = org_name
+        self.org_name, self.brand = org_name, brand
         self.leads: dict[str, Lead] = {}
         self.campaigns: dict[str, Campaign] = {}
+        self.pitch_styles: dict[str, str] = {}     # department -> its own campaign instructions
         self.errors: list[str] = []
         self.review_batches = False            # D4: the founder reviews each day's emails as one batch
         self.cleared: set[str] = set()          # review keys the founder approved in a batch
@@ -222,17 +225,24 @@ class Outreach:
             lead.campaign_id, lead.stage = c.id, Stage.QUEUED
 
     # -- campaigns ------------------------------------------------------------
-    def propose_campaign(self, name: str, goal: str, audience: str, context: str, daily_cap: int = 10) -> Campaign:
-        c = Campaign(name, goal, audience.lower(), daily_cap=daily_cap)
+    def propose_campaign(self, name: str, goal: str, audience: str, context: str, daily_cap: int = 10,
+                         department: str = "") -> Campaign:
+        audience = audience.lower()
+        c = Campaign(name, goal, audience, department or AUDIENCE_DEPARTMENT.get(audience, ""), daily_cap=daily_cap)
         self.campaigns[c.id] = c
-        job = self.lane.submit("outreach.campaign",
-                               CAMPAIGN_INSTRUCTIONS.format(org_name=self.org_name, name=name, goal=goal,
-                                                            audience=audience),
-                               f"CAMPAIGN_ID: {c.id}\n{context}", Sensitivity.INTERNAL)
+        job = self.lane.submit("outreach.campaign", self.instructions_for(c), f"CAMPAIGN_ID: {c.id}\n{context}",
+                               Sensitivity.INTERNAL)
         c.request_id = None
         self.events.publish(Event(type="campaign.writing", source="outreach", payload={"campaign": c.id,
                                                                                       "job": job.id}))
         return c
+
+    def instructions_for(self, c: Campaign) -> str:
+        """What Claude is asked to write: the department's own pitch, or the general outreach email."""
+        ask = self.pitch_styles.get(c.department, "")
+        return CAMPAIGN_INSTRUCTIONS.format(org_name=self.org_name, about=self.brand.about, name=c.name, goal=c.goal,
+                                            audience=c.audience, signoff=self.brand.signoff,
+                                            style=f"{ask.strip()}\n" if ask else "")
 
     def on_campaign_written(self, job: LaneJob) -> None:
         m = re.search(r"CAMPAIGN_ID: (\w+)", job.context)
@@ -451,7 +461,7 @@ class Outreach:
             return False
         res = self.router.call("classify", Sensitivity.CONFIDENTIAL, {"messages": [
             {"role": "system", "content": "Is this email from a person or organisation interested in working with, "
-                                          "supporting, inviting or featuring a student-led STEM nonprofit? "
+                                          f"supporting, inviting or featuring a {self.brand.short}? "
                                           "Reply with one word: inquiry, newsletter, spam or other."},
             {"role": "user", "content": f"Subject: {m.subject}\n\n{m.body[:1500]}"}], "max_tokens": 5},
             priority=Priority.BATCH)
@@ -482,12 +492,12 @@ class Outreach:
 
     def draft_reply(self, lead: Lead, m: InboundEmail) -> str:
         fallback = (f"Hi {lead.contact_name.split()[0] if lead.contact_name else 'there'},\n\nThank you for "
-                    "getting back to us. [Answer their question here.]\n\nWarm regards,\nTeam Anantam")
+                    "getting back to us. [Answer their question here.]\n\nWarm regards,\n" + self.brand.signoff)
         if self.router is None:
             return fallback
         res = self.router.call("draft", Sensitivity.CONFIDENTIAL, {"messages": [
             {"role": "system", "content": f"Draft a short, warm reply for {self.org_name} "
-                                          "(student-led STEM nonprofit). Answer only what you can from the "
+                                          f"({self.brand.short}). Answer only what you can from the "
                                           "thread; put [brackets] where a person must add facts. No promises "
                                           "of dates, money or numbers. Under 120 words."},
             {"role": "user", "content": f"Our email:\n{lead.touches[0].get('note', '') if lead.touches else ''}\n\n"

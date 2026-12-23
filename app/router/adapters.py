@@ -339,6 +339,14 @@ LOCAL_WHISPER_ENV = "WHISPER_URL"
 WHISPER_DEFAULT_MODEL = "Systran/faster-whisper-small.en"
 
 
+def whisper_port_clash(env: dict[str, str]) -> bool:
+    """WHISPER_URL points at Arthur's own server (both used port 8000 before 23 Dec 2026), so Whisper can't answer."""
+    from urllib.parse import urlparse
+    u = urlparse(env.get(LOCAL_WHISPER_ENV) or "")
+    own = str(env.get("AOS_PORT") or "8000")
+    return u.hostname in ("127.0.0.1", "localhost", "::1") and str(u.port or 80) == own
+
+
 def local_whisper(*, client: httpx.Client | None = None,
                   env: dict[str, str] | None = None) -> Callable[[Route, Any], Any]:
     env = dict(os.environ) if env is None else env
@@ -384,7 +392,7 @@ def with_availability(routes: list[Route], env: dict[str, str]) -> list[Route]:
     for r in routes:
         if r.provider == "whisper_local":
             url = env.get(LOCAL_WHISPER_ENV) or ""
-            r.available = bool(url) and is_private_url(url)
+            r.available = bool(url) and is_private_url(url) and not whisper_port_clash(env)
             continue
         if r.provider in LOCAL_SPEECH:
             url = env.get(LOCAL_SPEECH[r.provider]) or ""
