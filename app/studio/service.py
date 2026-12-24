@@ -25,13 +25,16 @@ from PIL import Image, ImageOps
 from app.media.cover import BrandKit, make_announcement, make_cover
 from app.studio.library import Library, now_iso
 from app.studio.picker import choose, cleared_by
-from app.studio.pipeline import LAYOUTS, SIZES, Pipeline, PipelineError
+from app.studio.pipeline import SIZES, Pipeline, PipelineError
 
 KINDS = {"single": "one picture", "dump": "photo dump", "reel": "reel"}
 CHANNELS = ("instagram", "linkedin", "x")
 LIMITS = {"headline": 70, "second": 110, "detail": 70, "slug": 60, "caption": 2200}
 MAX_BOARDS = 10                       # Instagram's own limit for one post
 MAX_PHOTOS = 24
+MAX_VERSIONS = 8                      # finished pictures kept per draft, the one showing included
+DRAWN = ("ground", "layout", "format", "seed", "headline", "second", "detail", "slug", "photos", "slides")
+MADE = ("boards", "video", "made_with", "designer", "faces", "blurred", "why", "measure", "problems")
 FREE_TO_EDIT = {"brief", "photos", "slides", "ground", "layout", "format", "channel", "post_at", "event", *LIMITS}
 BY_PERSON = "you"
 CLAUDE_STEP = "Claude is designing it (this takes a while)"
@@ -107,12 +110,14 @@ class Studio:
                  allowed: Callable[[str, set[int]], tuple[bool, dict]] | None = None,
                  rules: Callable[[str], str] = lambda _c: "", retired: list[str] | None = None,
                  kit: BrandKit | None = None, on_change: Callable[[], None] = lambda: None,
-                 on_words_wanted: Callable[[dict, str, str], None] | None = None) -> None:
+                 on_words_wanted: Callable[[dict, str, str], None] | None = None,
+                 on_drawn: Callable[[dict], None] = lambda _d: None) -> None:
         self.lib, self.pipeline = lib, pipeline
         self.name, self.about, self.hashtags = name, about, hashtags
         self.ask, self.consents, self.allowed, self.rules = ask, consents, allowed, rules
         self.retired = [*(retired or []), *pipeline.retired_names()]
         self.kit, self.on_change, self.on_words_wanted = kit or BrandKit(), on_change, on_words_wanted
+        self.on_drawn = on_drawn
         self.boards = lib.inner / "boards"
         self.errors: list[str] = []
         self._queue: deque[tuple[str, str]] = deque()
@@ -121,14 +126,16 @@ class Studio:
         for d in self.drafts():                              # the server stopped half way through: start those again
             if d["status"] == "making":
                 self.enqueue(d["id"], "words" if not d["caption"] else "boards")
+            for layout in (d["options"] or {}).get("wait", []):
+                self.enqueue(d["id"], f"try {d['options']['id']} {layout}")
 
     # -- storage ----------
     def draft(self, did: str) -> dict | None:
         r = self.lib.one("SELECT body FROM drafts WHERE id=?", (did,))
-        return json.loads(r["body"]) if r else None
+        return _read(r["body"]) if r else None
 
     def drafts(self, limit: int = 200) -> list[dict]:
-        return [json.loads(r["body"]) for r in self.lib.rows(
+        return [_read(r["body"]) for r in self.lib.rows(
             "SELECT body FROM drafts ORDER BY created DESC, rowid DESC LIMIT ?", (limit,))]
 
     def _save(self, d: dict) -> None:
@@ -179,7 +186,10 @@ class Studio:
 
     # -- making and changing ----------
     def create(self, by: str, *, brief: str = "", kind: str = "single", channel: str = "instagram", event: str = "",
-               photos: list[str] | None = None, count: int = 0, designer: str = "house", **words) -> dict:
+               photos: list[str] | None = None, count: int = 0, designer: str = "house", post_request: str = "",
+               claims: dict | None = None, written_by: str = "", **words) -> dict:
+        """post_request, claims and written_by: words already written and checked by the social department, for a post
+        someone asked for in chat. It is sent for approval by itself once it is drawn."""
         brief = self.right_name(re.sub(r"\s+", " ", brief or "").strip())[:600]
         ev = self.lib.event(event)
         if event and ev is None:
@@ -212,11 +222,13 @@ class Studio:
                                                                                != "Photos" else ""),
              "caption": "", "written": {}, "written_by": "", "status": "making", "step": "writing the words",
              "problem": "", "boards": [], "video": "", "checks": [], "faces": [], "blurred": 0, "media": [],
-             "request": "",
+             "request": "", "versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
+             "post_request": post_request, "claims": claims or {},
              "post_at": "", "rev": 1}
         for k in LIMITS:
             if str(words.get(k) or "").strip():
-                d[k], d["written"][k] = self.clean(k, words[k]), BY_PERSON
+                d[k], d["written"][k] = self.clean(k, words[k]), written_by or BY_PERSON
+        d["written_by"] = written_by
         d["slug"] = self.clean("slug", d["slug"])
         self._save(d)
         self.enqueue(d["id"], "words")
@@ -243,8 +255,7 @@ class Studio:
             d = self.draft(did)
             if d is None:
                 raise StudioError("That draft is gone.")
-            before = json.dumps([d[k] for k in ("photos", "slides", "ground", "layout", "format", "headline", "second",
-                                                "detail", "slug")])
+            before, before_but_layout, words = look(d), look(d, but="layout"), [d[k] for k in LIMITS]
             for k in LIMITS:
                 if k in changes:
                     new = self.clean(k, changes[k])
@@ -263,7 +274,7 @@ class Studio:
             if "ground" in changes:
                 d["ground"] = "red" if changes["ground"] == "red" else "dark"
             if "layout" in changes:
-                d["layout"] = changes["layout"] if changes["layout"] in LAYOUTS else ""
+                d["layout"] = changes["layout"] if changes["layout"] in self.pipeline.layouts() else ""
             if "format" in changes and d["kind"] != "reel":
                 d["format"] = changes["format"] if changes["format"] in ("post", "square") else "post"
             if "channel" in changes:
@@ -274,9 +285,11 @@ class Studio:
                 d["post_at"] = _when(changes["post_at"])
             if not d["headline"] and d["status"] != "making":
                 raise StudioError("The picture needs a headline.")
-            after = json.dumps([d[k] for k in ("photos", "slides", "ground", "layout", "format", "headline", "second",
-                                               "detail", "slug")])
-            redraw = after != before
+            redraw = look(d) != before
+            if look(d, but="layout") != before_but_layout:
+                self._drop_options(d)                         # they show the old words or photos
+            if words != [d[k] for k in LIMITS]:
+                d["claims"] = {}                              # the facts that were checked were for the old words
             d["rev"] += 1
             if redraw:
                 d.update(status="making", step="drawing", designer="house", problem="")
@@ -296,6 +309,7 @@ class Studio:
                 raise StudioError("That draft is gone.")
             d.update(seed=d["seed"] + 7, layout="", status="making", step="drawing", designer="house", problem="",
                      tried=[*d.get("tried", []), d["made_with"]][-4:], rev=d["rev"] + 1)
+            self._drop_options(d)
             self._save(d)
         self.enqueue(did, "boards")
         return d
@@ -315,6 +329,116 @@ class Studio:
         self.enqueue(did, "boards")
         return d
 
+    # -- every design, and every version ----------
+    def try_designs(self, did: str) -> dict:
+        """Draw this post's first picture in every ready-made design, to choose by eye. Free, a few seconds each."""
+        if not self.pipeline.installed:
+            raise StudioError("This needs the design pipeline, which isn't installed on this computer.")
+        layouts = self.pipeline.layouts()
+        with self.lib.lock:
+            d = self.draft(did)
+            if d is None:
+                raise StudioError("That draft is gone.")
+            if d["status"] != "ready":
+                raise StudioError("Wait until it is drawn, then try the other designs.")
+            self._drop_options(d)
+            d["options"] = {"id": secrets.token_hex(4), "total": len(layouts), "wait": layouts, "items": []}
+            self._save(d)
+        for layout in layouts:
+            self.enqueue(did, f"try {d['options']['id']} {layout}")
+        self.on_change()
+        return d
+
+    def _try(self, did: str, token: str, layout: str) -> None:
+        d = self.draft(did)
+        if d is None or (d["options"] or {}).get("id") != token:
+            return                                            # the words or photos changed since: these are no use now
+        made = None
+        out = self.boards / did / f"o-{token}" / layout
+        try:
+            photos, ids, _, _ = self._pictures(d)
+            if d["kind"] == "dump":                           # only the cover is tried, with the photos the cover has
+                inside = {p for s in d["slides"] for p in s["photos"]}
+                front = [i for i, p in enumerate(ids) if p not in inside] or list(range(len(ids)))
+                photos, ids = [photos[i] for i in front], [ids[i] for i in front]
+            spec = self._spec(dict(d, layout=layout, slides=[]), photos, ids)
+            got = self.pipeline.house(dict(spec, name=f"{did}-{token}-{layout}"), out)
+            if got["layout"] == layout:                       # with too few photos the pack draws another design
+                jpg = self.boards / did / f"o-{token}" / f"{layout}.jpg"
+                with Image.open(got["files"][0]) as img:
+                    img.convert("RGB").save(jpg, "JPEG", quality=88)
+                made = {"layout": layout, "board": jpg.relative_to(self.boards).as_posix(), "measure": got["measure"],
+                        "problems": [str(r["says"])[:200] for r in got["rules"] if r["hard"]]}
+        except (PipelineError, StudioError, OSError, ValueError, LookupError) as exc:
+            self.errors = [*self.errors, f"{now_iso()} {layout}: {exc}"][-20:]
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+        with self.lib.lock:
+            d = self.draft(did)
+            if d is None or (d["options"] or {}).get("id") != token:
+                shutil.rmtree(self.boards / did / f"o-{token}", ignore_errors=True)
+                return
+            o = d["options"]
+            o["wait"] = [x for x in o["wait"] if x != layout]
+            o["items"] += [made] if made else []
+            self._save(d)
+        self.on_change()
+
+    def _drop_options(self, d: dict) -> None:
+        if d.get("options"):
+            shutil.rmtree(self.boards / d["id"] / f"o-{d['options']['id']}", ignore_errors=True)
+            d["options"] = None
+
+    def restore(self, did: str, rev: int) -> dict:
+        """Go back to an earlier version: its words, photos and picture, exactly as they were."""
+        with self.lib.lock:
+            d = self.draft(did)
+            if d is None:
+                raise StudioError("That draft is gone.")
+            if d["status"] == "making":
+                raise StudioError("Wait until it is drawn, then go back.")
+            old = next((v for v in d["versions"] if v["rev"] == rev), None)
+            if old is None or not all((self.boards / b).is_file() for b in old["boards"]):
+                raise StudioError("That version isn't kept any more.")
+            for k in ("headline", "second", "detail", "slug"):
+                if d[k] != old[k]:
+                    d["written"][k], d["claims"] = BY_PERSON, {}
+            before = look(d, but="layout")
+            d.update({k: old[k] for k in (*DRAWN, *MADE)}, status="ready", step="", problem="", rev=d["rev"] + 1)
+            if look(d, but="layout") != before:
+                self._drop_options(d)                         # they show the other words or photos
+            d["versions"] = [v for v in d["versions"] if v is not old] + [old]
+            d["checks"] = self._word_checks(d) + old["checks"]
+            self._save(d)
+        self.on_change()
+        return d
+
+    def drop_old(self, bad: Callable[[dict], bool]) -> None:
+        """Earlier versions that show something which may not be shown any more go, whatever became of the draft. The
+        finished picture a draft shows now is not touched here: whoever calls this redraws or reports that one."""
+        for d in self.drafts(100000):
+            if not any(bad(v) for v in d["versions"]):
+                continue
+            with self.lib.lock:
+                d = self.draft(d["id"])
+                if d is None:
+                    continue
+                now = d["versions"][-1:] if d["status"] == "ready" else []
+                gone = [v for v in d["versions"] if bad(v) and v not in now]
+                if any(v["boards"] == d["boards"] for v in gone):          # being replaced, and still on the screen
+                    d.update(boards=[], video="")
+                self._delete_versions(d, gone)
+                self._save(d)
+        self.on_change()
+
+    def _delete_versions(self, d: dict, gone: list[dict]) -> None:
+        kept = [v for v in d["versions"] if v not in gone]
+        safe = {(self.boards / b).parent for v in kept for b in v["boards"]} | {
+            (self.boards / b).parent for b in d["boards"]}
+        for folder in {(self.boards / b).parent for v in gone for b in v["boards"]} - safe:
+            shutil.rmtree(folder, ignore_errors=True)
+        d["versions"] = kept
+
     def delete(self, did: str) -> None:
         self.lib.run("DELETE FROM drafts WHERE id=?", (did,))
         shutil.rmtree(self.boards / did, ignore_errors=True)
@@ -329,7 +453,8 @@ class Studio:
     def drain(self) -> int:
         n = 0
         while self._queue and not self._stop.is_set():
-            did, what = self._queue.popleft()
+            did, what = next((j for j in self._queue if not j[1].startswith("try ")), self._queue[0])
+            self._queue.remove((did, what))                   # a post somebody waits for goes before tried designs
             self._do(did, what)
             n += 1
         return n
@@ -358,6 +483,9 @@ class Studio:
         d = self.draft(did)
         if d is None:
             return
+        if what.startswith("try "):
+            self._try(did, *what.split()[1:])
+            return
         try:
             if what == "words":
                 self._words(d)
@@ -370,6 +498,9 @@ class Studio:
         except (PipelineError, StudioError, OSError, ValueError, RuntimeError) as exc:
             self.errors = [*self.errors, f"{now_iso()} {exc}"][-20:]
             self.patch(did, status="failed", step="", problem=str(exc)[:300])
+        now = self.draft(did)
+        if now is not None and now["post_request"] and now["status"] in ("ready", "failed"):
+            self.on_drawn(now)                                # asked for in chat: it goes to approval by itself
 
     # -- words ----------
     def prompt(self, d: dict) -> tuple[str, str]:
@@ -413,6 +544,8 @@ class Studio:
                     d[k] = self.clean(k, words.get(k, ""))
                     changed |= k != "caption"
             d["written_by"] = by
+            if changed:
+                self._drop_options(d)
             self._save(d)
         return changed
 
@@ -445,8 +578,8 @@ class Studio:
             raise StudioError(f"{p['name']} has no face-safe copy.")
         return safe, None, True
 
-    def _boards(self, d: dict) -> None:
-        self.patch(d["id"], step=CLAUDE_STEP if d["designer"] == "claude" else "drawing")
+    def _pictures(self, d: dict) -> tuple[list[dict], list[str], set[str], int]:
+        """(the photos as the pipeline wants them, their ids, the consents they rely on, how many are blurred)"""
         consents = self.consents()
         photos, faces, blurred, keep = [], set(), 0, []
         for pid in d["photos"]:
@@ -461,6 +594,12 @@ class Studio:
                 w, h = img.size
             photos.append({"src": f, "w": w, "h": h, "pos": _focus(p), "what": p["category"]})
             keep.append(pid)
+        return photos, keep, faces, blurred
+
+    def _boards(self, d: dict) -> None:
+        self.patch(d["id"], step=CLAUDE_STEP if d["designer"] == "claude" else "drawing")
+        photos, keep, faces, blurred = self._pictures(d)
+        got: dict = {}
         out = self.boards / d["id"] / f"r{d['rev']}"
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
@@ -477,6 +616,9 @@ class Studio:
             checks += [{"level": "fix" if r["hard"] else "look", "about": "design", "says": str(r["says"])[:300],
                         "rule": r["rule"]} for r in got["rules"]
                        if not str(r["says"]).startswith("CANNOT JUDGE")]     # the pack talking to its own developer
+            if d["layout"] and layout != d["layout"]:
+                checks.append({"level": "look", "about": "design", "says": f"The {d['layout']} design needs more "
+                               f"photos than this post has, so {layout} was used."})
         else:
             files, layout = self._plain(d, photos, out), "plain"
             checks.append({"level": "look", "about": "design", "says": "Drawn as a plain cover: the design pipeline "
@@ -504,18 +646,26 @@ class Studio:
             if now is None or now["rev"] != d["rev"]:              # changed while drawing: the newer one is queued
                 shutil.rmtree(out, ignore_errors=True)
                 return
-            for old in (self.boards / d["id"]).iterdir():
-                if old != out and not now["request"]:
-                    shutil.rmtree(old, ignore_errors=True)
             now.update(status="ready", step="", problem="", boards=boards, video=video, made_with=layout, photos=keep,
-                       faces=sorted(faces), blurred=blurred)
+                       faces=sorted(faces), blurred=blurred, why=got.get("why") or {}, measure=got.get("measure") or {},
+                       problems=[c["says"] for c in checks if c["level"] == "fix"])
             now["checks"] = self._word_checks(now) + checks
+            now["versions"] = [*now["versions"], {
+                "rev": now["rev"], "at": now_iso(), "checks": checks, **{k: now[k] for k in (*DRAWN, *MADE)}}]
+            self._delete_versions(now, now["versions"][:-MAX_VERSIONS])
+            tried = f"o-{(now['options'] or {}).get('id')}"
+            used = {out, self.boards / d["id"] / tried} | {
+                (self.boards / b).parent for v in now["versions"] for b in v["boards"]}
+            for old in (self.boards / d["id"]).iterdir():     # half-drawn, or from before a permission changed
+                if old not in used and not now["request"]:
+                    shutil.rmtree(old, ignore_errors=True)
             self._save(now)
         self.on_change()
 
     def _spec(self, d: dict, photos: list[dict], ids: list[str]) -> dict:
         at = {pid: i for i, pid in enumerate(ids)}
-        recent = [x["made_with"] for x in self.drafts(6) if x["id"] != d["id"] and x["made_with"] in LAYOUTS][:2]
+        known = self.pipeline.layouts()
+        recent = [x["made_with"] for x in self.drafts(6) if x["id"] != d["id"] and x["made_with"] in known][:2]
         slides = [{"photos": [at[p] for p in s["photos"] if p in at], "words": s["words"], "second": ""}
                   for s in d["slides"]]
         return {"name": f"{d['id']}-{d['rev']}", "format": d["format"], "ground": d["ground"], "seed": d["seed"],
@@ -569,19 +719,38 @@ class Studio:
         shutil.rmtree(self.boards / d["id"], ignore_errors=True)
         photos = [p for p in d["photos"] if p != pid]
         self.patch(d["id"], photos=photos, slides=arrange(photos) if d["kind"] == "dump" else [], boards=[], video="",
-                   media=[], request="", rev=d["rev"] + 1, designer="house", status="making", step="drawing")
+                   versions=[], options=None, media=[], request="", rev=d["rev"] + 1, designer="house",
+                   status="making", step="drawing")
         self.enqueue(d["id"], "boards")
 
     def redraw(self, did: str) -> None:
-        d = self.draft(did)
-        if d is not None:
-            self.patch(did, status="making", step="drawing", rev=d["rev"] + 1, request="", media=[])
-            self.enqueue(did, "boards")
+        """What may be shown has changed: draw it again, and keep nothing drawn under the old rules."""
+        with self.lib.lock:
+            d = self.draft(did)
+            if d is None:
+                return
+            self._drop_options(d)
+            self._delete_versions(d, d["versions"])
+            d.update(status="making", step="drawing", rev=d["rev"] + 1, request="", media=[])
+            self._save(d)
+        self.enqueue(did, "boards")
+        self.on_change()
 
     def status(self) -> dict:
         return {"installed": self.pipeline.installed, "version": self.pipeline.version(),
                 "designer": self.pipeline.designer_problem() or "ready", "queued": len(self._queue),
-                "layouts": list(LAYOUTS), "errors": self.errors[-3:]}
+                "layouts": self.pipeline.layouts(), "errors": self.errors[-3:]}
+
+
+def _read(body: str) -> dict:
+    """A draft from the library. Those made before versions and reviews existed get the empty fields."""
+    return {"versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
+            "post_request": "", "claims": {}, **json.loads(body)}
+
+
+def look(d: dict, but: str = "") -> str:
+    """Everything that shows on the picture. Two drafts with the same look need no new drawing."""
+    return json.dumps([d[k] for k in DRAWN if k not in ("seed", but)])
 
 
 def _focus(p: dict) -> str:

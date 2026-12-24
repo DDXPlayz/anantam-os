@@ -171,6 +171,8 @@ def attach_work(org, context) -> None:
         if p is None:
             return failed("the post request is gone", again=True)
         refs = {"post": rid}
+        if p.get("open") and p.get("draft"):
+            return Step(S.WITH_AI, "being drawn in the Social Studio", refs, {"reply": reply} if reply else {})
         if p.get("open"):
             job = org.lane.jobs.get(p.get("job", ""))
             note = lane_note(job) if job is not None and job.status is not JobStatus.DONE else "being written"

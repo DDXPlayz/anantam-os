@@ -4,6 +4,8 @@ Same sign-in cookie and X-CSRF token as the rest of the command center. Who may 
   posts.view      see drafts and finished pictures
   posts.draft     the photo library (it shows children's faces and names), adding photos, making drafts
   people.manage   record or withdraw permission to show faces, name people, delete photos for good
+  posts.approve_routine   review a draft, so the pipeline learns from it
+  decisions.founder       standing rules: keep or drop a whole design, "always" in a review
 
   POST   /api/v1/studio/batches                 {"event" | "event_name", "day"}: start a drop
   PUT    /api/v1/studio/upload?batch=&name=&modified=   one file, as the raw body (a photo, a video or a zip)
@@ -16,7 +18,11 @@ Same sign-in cookie and X-CSRF token as the rest of the command center. Who may 
   POST   /api/v1/studio/faces                   {"event" | "photo", "allow", "scopes", "confirm": true}
   GET    /api/v1/studio/people                  POST /people/switch, /people/name, /people/forget
   GET    /api/v1/studio/drafts                  POST /drafts; /drafts/{id} (edit);
-                                                /drafts/{id}/{another|design|submit|back|delete}
+                                                /drafts/{id}/{another|design|options|submit|back|delete}
+  POST   /api/v1/studio/drafts/{id}/versions/{rev}   go back to an earlier version
+  POST   /api/v1/studio/drafts/{id}/review      {"verdict", "score", "words", "about", "always"}: it learns
+  GET    /api/v1/studio/designs                 every design, where it stands, what has been learned
+  POST   /api/v1/studio/designs                 {"ids", "keep", "words"}; /designs/settle {"about", "keep", "words"}
   GET    /api/v1/studio/boards/{path}           a finished picture or reel
 """
 from __future__ import annotations
@@ -32,7 +38,6 @@ from fastapi.responses import FileResponse, Response
 
 from app.api.command_center import _require_operator, _require_perm
 from app.studio.intake import MAX_PHOTO, MAX_VIDEO, MAX_ZIP, NotAPhoto, kind_of
-from app.studio.pipeline import LAYOUTS
 from app.studio.service import StudioError
 from app.studio.vision import CATEGORIES
 
@@ -100,8 +105,14 @@ def build_studio_router(state) -> APIRouter:
         r = s.request_of(d)
         keep = ("id", "at", "by", "kind", "channel", "format", "brief", "event", "photos", "slides", "ground", "layout",
                 "made_with", "designer", "headline", "second", "detail", "slug", "caption", "written_by", "written",
-                "status", "step", "problem", "boards", "video", "checks", "blurred", "post_at", "left_out", "rev")
+                "status", "step", "problem", "boards", "video", "checks", "blurred", "post_at", "left_out", "rev",
+                "why", "measure", "reviews")
         out = {k: d[k] for k in keep}
+        out["from_chat"] = bool(d["post_request"])
+        out["versions"] = [{k: v[k] for k in ("rev", "at", "boards", "made_with", "ground", "headline", "measure",
+                                              "problems")} for v in d["versions"]]
+        o = d["options"]
+        out["options"] = {"total": o["total"], "left": len(o["wait"]), "items": o["items"]} if o else None
         out.update(s.stage(d))
         if r is not None:                                       # a caption rewritten after "Change" is on the request
             from app.departments.publisher import caption_of
@@ -118,7 +129,9 @@ def build_studio_router(state) -> APIRouter:
         def read() -> dict:
             photos = can(who, "posts.draft")
             org = state.org
-            return {"can": {"draft": photos, "manage": can(who, "people.manage")},
+            return {"can": {"draft": photos, "manage": can(who, "people.manage"),
+                            "teach": can(who, "decisions.founder"),
+                            "review": can(who, "posts.approve_routine") or can(who, "decisions.founder")},
                     "progress": s.intake.progress() if photos else None, "space": s.lib.space() if photos else None,
                     "folder": str(s.lib.root) if can(who, "people.manage") else "",
                     "inboxes": [str(p) for p in s.intake.inboxes] if can(who, "people.manage") else [],
@@ -128,7 +141,9 @@ def build_studio_router(state) -> APIRouter:
                                  "buffer": bool(org.publisher.buffer and org.publisher.buffer.configured)},
                     "claude_writes": org.social.lane is not None, "name": org.settings.org_name,
                     "handle": org.settings.instagram_handle or "", "categories": list(CATEGORIES),
-                    "layouts": list(LAYOUTS)}
+                    "public": s.public, "paused": org.publisher.paused(),
+                    "browser": s.pipeline.browser(),
+                    "events_cleared": sum(1 for e in s.lib.events() if s.cleared(e)) if photos else 0}
         return await aside(read)
 
     # -- dropping photos in ----------
@@ -302,8 +317,9 @@ def build_studio_router(state) -> APIRouter:
                 boxes.append([int(x * p["width"]), int(y * p["height"]), int(w * p["width"]), int(h * p["height"])])
             s.intake.make_safe(pid, boxes, (p["width"], p["height"]))
             s.lib.update(pid, boxes=boxes, faces=len(boxes), touched=1)
+            s.studio.drop_old(lambda v: pid in v["photos"])   # they were drawn before this face was hidden
             for d in s.studio.using(photo=pid):
-                if s.stage(d)["can_edit"] and d["status"] != "making":
+                if s.stage(d)["can_edit"]:                    # one being drawn right now may have the old copy: again
                     s.studio.redraw(d["id"])
             return {"faces": len(boxes), "boxes": boxes}
         out = await aside(run)
@@ -467,6 +483,69 @@ def build_studio_router(state) -> APIRouter:
             return draft_view(s.studio.edit(did, b), who)
         return await on_org(run)
 
+    @router.post("/drafts/{did}/versions/{rev}")
+    async def go_back(did: str, rev: int, request: Request) -> dict:
+        who = person(request, "posts.draft", write=True)
+        s = desk()
+
+        def run() -> dict:
+            d = s.studio.draft(did)
+            if d is None:
+                raise StudioError("That draft is gone.")
+            if not s.stage(d)["can_edit"]:
+                raise StudioError("It has been sent. Take it back first, then change it.")
+            if d["request"]:
+                s.take_back(who, did)
+            return draft_view(s.studio.restore(did, rev), who)
+        return await on_org(run)
+
+    @router.post("/drafts/{did}/review")
+    async def review(did: str, request: Request) -> dict:
+        who = person(request, "posts.view", write=True)
+        b, s = await body(request), desk()
+        always = b.get("always") is True
+        if not (can(who, "decisions.founder") or (not always and can(who, "posts.approve_routine"))):
+            raise HTTPException(status_code=403, detail="Only the founder can set a rule for every post." if always else
+                                "Only someone who approves posts can review them here.")
+        score = b.get("score")
+        if score is not None and (isinstance(score, bool) or not isinstance(score, int)):
+            raise HTTPException(status_code=400, detail="The score is a whole number from 0 to 10.")
+        learned = await aside(lambda: s.review(who, did, verdict=str(b.get("verdict") or ""), score=score,
+                                               always=always, words=str(b.get("words") or ""),
+                                               about=str(b.get("about") or "")))
+        moved()
+        return dict(await on_org(lambda: draft_view(s.studio.draft(did), who)), learned=learned)
+
+    # -- designs, and what has been learned ----------
+    @router.get("/designs")
+    async def designs(request: Request) -> dict:
+        person(request, "posts.view")
+        return await aside(desk().designs)
+
+    @router.post("/designs")
+    async def judge(request: Request) -> dict:
+        who = person(request, "decisions.founder", write=True)
+        b, s = await body(request), desk()
+        ids = b.get("ids")
+        if not isinstance(ids, list) or not 0 < len(ids) <= 60 or not all(isinstance(i, str) for i in ids) \
+                or not isinstance(b.get("keep"), bool):
+            raise HTTPException(status_code=400, detail="Pick the designs, and whether to keep or drop them.")
+        n = await aside(lambda: s.judge(list(dict.fromkeys(ids)), b["keep"], str(b.get("words") or "")))
+        state.org.audit.record(who, "studio.designs", ",".join(ids)[:200], "kept" if b["keep"] else "dropped", "")
+        moved()
+        return {"changed": n}
+
+    @router.post("/designs/settle")
+    async def settle(request: Request) -> dict:
+        who = person(request, "decisions.founder", write=True)
+        b, s = await body(request), desk()
+        if not isinstance(b.get("keep"), bool):
+            raise HTTPException(status_code=400, detail="Pick which one holds.")
+        await aside(lambda: s.settle(str(b.get("about") or ""), b["keep"], str(b.get("words") or "")))
+        state.org.audit.record(who, "studio.settled", str(b.get("about"))[:80], "kept" if b["keep"] else "dropped", "")
+        moved()
+        return {"ok": True}
+
     @router.post("/drafts/{did}/{verb}")
     async def act(did: str, verb: str, request: Request) -> dict:
         who = person(request, "posts.draft", write=True)
@@ -486,6 +565,10 @@ def build_studio_router(state) -> APIRouter:
                 return {"deleted": True}
             elif verb == "design":
                 s.redesign(did)
+            elif verb == "options":
+                if not s.stage(d)["can_edit"]:
+                    raise StudioError("Take it back from approval first.")
+                s.studio.try_designs(did)
             elif verb == "another":
                 if not s.stage(d)["can_edit"]:
                     raise StudioError("Take it back from approval first.")

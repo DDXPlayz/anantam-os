@@ -26,6 +26,7 @@ from PIL import Image, ImageFilter
 from app.router.claude_lane_sdk import paid_credentials_present
 
 SIZES = {"post": (1080, 1350), "square": (1080, 1080), "reel": (1080, 1920)}
+# What every pack has. Pipeline.layouts() asks the installed one.
 LAYOUTS = ("torn", "column", "strips", "arch", "table", "notice")
 KEEP_ENV = ("PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
             "PROGRAMDATA", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR",
@@ -44,6 +45,8 @@ class Pipeline:
         self.root, self.name, self.about = Path(root), name, about
         self.python = python or sys.executable
         self.lock = threading.Lock()                # one at a time: Chrome is heavy and the pack writes its own files
+        self._standing: tuple[tuple, dict] | None = None
+        self._chrome = False
 
     # -- what is there ----------
     @property
@@ -65,13 +68,16 @@ class Pipeline:
         """Is there a browser to draw with? Asks the pack's own finder, so the answer matches what will happen."""
         if not self.installed:
             return False
+        if self._chrome:                             # once found it is taken as there; "no" is asked again
+            return True
         code = "import sys; sys.path.insert(0, 'engine/tools'); import render; print(render.find_chrome() or '')"
         try:
             r = subprocess.run([self.python, "-X", "utf8", "-c", code], cwd=self.root, env=self._env(),  # noqa: S603
                                capture_output=True, text=True, encoding="utf-8", timeout=30)
         except (OSError, subprocess.SubprocessError):
             return False
-        return bool(r.stdout.strip())
+        self._chrome = bool(r.stdout.strip())
+        return self._chrome
 
     @staticmethod
     def _env() -> dict[str, str]:
@@ -112,7 +118,7 @@ class Pipeline:
         if not got.get("ok"):
             raise PipelineError(str(got.get("error") or (r.stderr or "no answer").strip()[-300:]))
         return {"layout": got.get("layout", ""), "files": [Path(p) for p in got["files"]],
-                "rules": got.get("rules", [])}
+                "rules": got.get("rules", []), "why": got.get("why") or {}, "measure": got.get("measure") or {}}
 
     def _sweep(self, stem: str) -> None:
         """The page it drew from points at photos of children: it goes as soon as the picture exists."""
@@ -177,8 +183,9 @@ class Pipeline:
             finally:
                 shutil.rmtree(slot, ignore_errors=True)
         crit = state.get("final_critique") or {}
-        return {"files": files, "approved": bool(state.get("approved")), "score": crit.get("score_with_photos")
-                or crit.get("score"), "says": str(crit.get("one_line") or state.get("outcome") or "")[:300],
+        return {"files": files, "why": {}, "measure": {}, "approved": bool(state.get("approved")),
+                "score": crit.get("score_with_photos") or crit.get("score"),
+                "says": str(crit.get("one_line") or state.get("outcome") or "")[:300],
                 "cost_usd": state.get("cost_usd"), "rules": []}
 
     def _draw(self, page: str, w: int, h: int, prefix: str, outdir: Path) -> list[Path]:
@@ -196,20 +203,74 @@ class Pipeline:
         return [Path(shutil.move(str(made), str(outdir / made.name)))]
 
     # -- learning ----------
+    def _tool(self, name: str, *args: str) -> subprocess.CompletedProcess | None:
+        """One of the pack's own small commands, or None when this pack doesn't have it or it could not run."""
+        tool = self.root / "pipeline" / name
+        if not tool.is_file():
+            return None
+        try:
+            return subprocess.run([self.python, "-X", "utf8", str(tool), *args], cwd=self.root,  # noqa: S603
+                                  env=self._env(), capture_output=True, text=True, encoding="utf-8", timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
     def feedback(self, post: str, verdict: str, words: str, changed: str = "") -> bool:
         """The person's own verdict, in the pack's feedback log, where its next design brief reads it."""
-        tool = self.root / "pipeline" / "feedback.py"
-        if not tool.is_file():
-            return False
-        cmd = [self.python, "-X", "utf8", str(tool), "record", "--post", post, "--verdict", verdict,
-               "--words", words or verdict, "--scope", "one-time", "--confidence", "high"]
-        cmd += ["--changed", changed] if changed else []
-        try:
-            r = subprocess.run(cmd, cwd=self.root, env=self._env(), capture_output=True, text=True,  # noqa: S603
-                               encoding="utf-8", timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return r.returncode == 0
+        extra = ["--changed", changed] if changed else []
+        r = self._tool("feedback.py", "record", f"--post={post}", "--verdict", verdict, f"--words={words or verdict}",
+                       "--scope", "one-time", "--confidence", "high", *extra)
+        return r is not None and r.returncode == 0
+
+    def review(self, post: str, verdict: str, words: str, *, score: int | None = None, always: bool = False,
+               about: str = "") -> list[str]:
+        """A verdict with everything the pack can learn from. Returns what it says it learned, in its own words."""
+        args = ["record", f"--post={post}", "--verdict", verdict, f"--words={words}", "--confidence", "high",
+                "--scope", "general" if always else "one-time"]
+        args += ["--score", str(score)] if score is not None else []
+        args += [f"--about={about}"] if about else []
+        if always and not about:                     # the pack wants every standing rule checked by code or by a person
+            args += ["--not-checkable", "said in the studio in the owner's own words; a person checks it by eye"]
+        return self._said(self._tool("feedback.py", *args))
+
+    def settle(self, about: str, keep: str, words: str) -> list[str]:
+        """Two of the owner's rules disagree: which one holds."""
+        return self._said(self._tool("feedback.py", "settle", f"--about={about}", "--keep", keep, f"--words={words}"))
+
+    @staticmethod
+    def _said(r: subprocess.CompletedProcess | None) -> list[str]:
+        if r is None:
+            raise PipelineError("the installed design pipeline can't take reviews: install version 1.9 or newer")
+        if r.returncode != 0:
+            raise PipelineError("the design pipeline didn't save it: "
+                                + " ".join((r.stdout + r.stderr).split())[-300:])
+        return [m.strip() for m in re.findall(r"^\s*learned: (.+)$", r.stdout, re.M)]
+
+    def standing(self) -> dict:
+        """Where every design stands and what has been learned: {"designs": {...}, "lessons": {...}}. Both are worked
+        out by the pack from its feedback log, so this is read again whenever that log or the pack changes."""
+        stamp = tuple(f.stat().st_mtime_ns if f.is_file() else 0 for f in (
+            self.root / "VERSION", self.root / "feedback" / "FEEDBACK_LOG.md",
+            self.root / "pipeline" / "directions.py"))
+        if self._standing is not None and self._standing[0] == stamp:
+            return self._standing[1]
+        out = {"designs": _json(self._tool("directions.py", "--json")),
+               "lessons": _json(self._tool("learn.py", "--json")).get("lessons") or {}}
+        self._standing = (stamp, out)
+        return out
+
+    def layouts(self) -> list[str]:
+        """The ready-made designs this pack can draw."""
+        known = self.standing()["designs"] if self.installed else {}
+        got = [k.split(":", 1)[1] for k in known if k.startswith("layout:")]
+        return [k for k in got if re.fullmatch(r"[a-z]{2,20}", k)] or list(LAYOUTS)
+
+
+def _json(r: subprocess.CompletedProcess | None) -> dict:
+    try:
+        got = json.loads(r.stdout) if r is not None and r.returncode == 0 else {}
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
 
 
 def proxy(src: str | Path, dst: Path) -> None:

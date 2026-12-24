@@ -1,9 +1,11 @@
 """Posts the founder asks for: "make a post about our robotics workshop at Sector 15".
 
 The social department writes the whole post (caption, cover title and subtitle), makes a brand-coloured cover
-graphic, and puts it on the approval card. Claude writes it when the Claude lane is set up (the founder's rule:
-Claude writes what carries the brand); otherwise a free model writes it at once. Nothing is posted until someone
-approves it, and with no accounts connected an approved post becomes a guided job, as every post does.
+graphic, and puts it on the approval card. With the design pipeline installed, the Social Studio draws the
+picture instead, so the post can be changed there like any other. Claude writes it when the Claude lane is set
+up (the founder's rule: Claude writes what carries the brand); otherwise a free model writes it at once. Nothing
+is posted until someone approves it, and with no accounts connected an approved post becomes a guided job, as
+every post does.
 
   make a post about <topic>             also: create / write / draft a post about ..., post about ...
   make a linkedin post about <topic>    (instagram by default; linkedin and x when asked)
@@ -15,12 +17,13 @@ import re
 import secrets
 from datetime import datetime, time, timedelta, timezone
 
-from app.core.facts import Sensitivity
+from app.core.facts import ClaimLevel, Sensitivity
 from app.departments.social import NUMBER, parse_sections
 from app.departments.track_record import MARK as PAST_WORK
 from app.gate.outbound import OutboundAction
 from app.media.cover import BrandKit, make_announcement
 from app.router.policy import CallResult, Priority
+from app.studio.service import StudioError, short_headline
 from app.workflows.scheduler import Job
 
 ASK = re.compile(r"^\s*(?:(?:arthur|hey arthur)[,:]?\s+)?(?:please\s+|can you\s+|could you\s+)?"
@@ -74,7 +77,8 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
         else:
             text = (f"{clean[0].upper() + clean[1:]}! At {org.settings.org_name}, every session is about learning "
                     f"by making: sketch it, build it, test it, improve it.\n\n{org.settings.hashtags}")
-        return text[:270] if channel == "x" else text, " ".join(clean.split()[:5]).title(), org.settings.org_name
+        cover = short_headline(clean)
+        return text[:270] if channel == "x" else text, cover[0].upper() + cover[1:], org.settings.org_name
 
     def parse(result: str, topic: str, channel: str, ctx: str) -> tuple[str, str, str, dict] | None:
         """(post, cover title, subtitle, past facts it relies on), or None when it can't be used."""
@@ -92,15 +96,30 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
         return text.strip(), (cover.strip().strip('"')[:60] or fallback(topic, channel)[1]), \
             (sub.strip().strip('"')[:80] or org.settings.org_name), claims
 
-    def finish(rid: str, text: str, cover: str, subtitle: str, claims: dict, source: str) -> str:
-        p = pending.pop(rid, None)
-        if p is None:
-            return "That post request has already been handled."
+    def shorten(topic: str) -> str:
+        return topic if len(topic) <= 60 else topic[:60].rsplit(" ", 1)[0] + "…"
 
-        def close(**what) -> None:
-            p.update(open=False, **what)
-            if org.journal is not None:
-                org.journal.put_record("post_request", rid, p)
+    def close(rid: str, **what) -> None:
+        p = pending.pop(rid)
+        p.update(open=False, **what)
+        if org.journal is not None:
+            org.journal.put_record("post_request", rid, p)
+
+    def finish(rid: str, text: str, cover: str, subtitle: str, claims: dict, source: str, *,
+               plain: bool = False) -> str:
+        p = pending.get(rid)
+        if p is None or (p.get("draft") and not plain):
+            return "That post request has already been handled."
+        studio = getattr(org, "studio", None)
+        if studio is not None and studio.pipeline.installed and not plain:
+            p["words"] = [text, cover, subtitle, {k: int(v) for k, v in claims.items()}, source]
+            try:
+                p["draft"] = studio.from_chat(p.get("by") or org.founders()[0], rid, p)["id"]
+                org.save_state()
+                return (f"The {p['channel']} post about {shorten(p['topic'])} is written. The design pipeline is "
+                        "drawing it now, and it comes to you for approval in a moment. It is in the Social Studio too.")
+            except StudioError as exc:
+                org.media_errors.append(f"post drawing: {exc}")
         media = []
         out = os.path.join(str(org.media.root), "safe", f"post-{rid}.jpg") if getattr(org, "media", None) else None
         if out:
@@ -112,13 +131,36 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
         res = org.desk.submit(OutboundAction("post", p["channel"], tier=2, fact_claims=claims), text,
                               f"ai:social ({source})", media=media)
         if res.request is None:
-            close(error="the safety gate stopped it: " + "; ".join(res.decision.reasons))
+            close(rid, error="the safety gate stopped it: " + "; ".join(res.decision.reasons))
             return "The draft was stopped by the gate: " + "; ".join(res.decision.reasons)
-        close(request=res.request.id)
+        close(rid, request=res.request.id)
         org.notify_card(res.request, res.notify)
         org.save_state()
-        topic = p["topic"] if len(p["topic"]) <= 60 else p["topic"][:60].rsplit(" ", 1)[0] + "…"
-        return f"The {p['channel']} post about {topic} is ready for approval."
+        return f"The {p['channel']} post about {shorten(p['topic'])} is ready for approval."
+
+    def drawn(rid: str, *, request: str = "", error: str = "") -> None:
+        """The studio is done with it: it is on the approval desk, or it could not be drawn and gets a plain cover."""
+        p = pending.get(rid)
+        if p is None:
+            return
+        if request:
+            close(rid, request=request)
+            said = f"The {p['channel']} post about {shorten(p['topic'])} is ready for approval."
+        elif "deleted" in error:
+            close(rid, error=error)
+            org.save_state()
+            return
+        else:
+            org.media_errors.append(f"post drawing: {error}")
+            said = finish_plain(rid)
+        org.save_state()
+        org.message(p.get("by") or org.founders()[0], said)
+        org.deliver()
+
+    def finish_plain(rid: str) -> str:
+        text, cover, subtitle, claims, source = pending[rid]["words"]
+        return finish(rid, text, cover, subtitle, {k: ClaimLevel(v) for k, v in claims.items()}, source, plain=True)
+    org.post_drawn = drawn
 
     def write_now(rid: str) -> str:
         p = pending[rid]
@@ -184,7 +226,7 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
                 if job is not None and job.status.value != "done":
                     from app.workflows.lane import JobStatus
                     job.status, job.result = JobStatus.DONE, "(timed out: written by a free model instead)"
-                org.message(p["by"], write_now(rid))
+                org.message(p["by"], finish_plain(rid) if p.get("words") else write_now(rid))
                 n += 1
         if n:
             org.deliver()

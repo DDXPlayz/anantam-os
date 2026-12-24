@@ -16,14 +16,14 @@ from datetime import datetime, time, timezone
 from pathlib import Path
 
 from app.core.events import Event
-from app.core.facts import Fact, Sensitivity
+from app.core.facts import ClaimLevel, Fact, Sensitivity
 from app.gate.outbound import OutboundAction
 from app.media.cover import BrandKit
 from app.router.policy import CallResult, Priority
 from app.studio.intake import Intake
 from app.studio.library import Library
 from app.studio.picker import cleared_by, consent_key
-from app.studio.pipeline import Pipeline
+from app.studio.pipeline import Pipeline, PipelineError
 from app.studio.service import Studio, StudioError
 from app.studio.vision import Vision
 from app.wiring_consent import apply_consents
@@ -32,6 +32,8 @@ from app.workflows.scheduler import Job
 
 LANE_KIND = "social.studio"
 IN_FLIGHT = ("pending", "approved")
+VERDICTS = ("approved", "needs changes", "rejected", "comment")
+FAULTS = ("density:less", "density:more", "headline:bigger", "headline:smaller", "photo:sharper", "photo:crop")
 
 
 class StudioDesk:
@@ -51,6 +53,8 @@ class StudioDesk:
         self.people = self.intake.people
         self.pipeline = Pipeline(env.get("SOCIAL_PIPELINE_DIR") or base / "social-pipeline",
                                  name=org.settings.org_name, about=org.settings.about)
+        self.public = (env.get("PUBLIC_BASE_URL") or "").startswith("https://") and bool(
+            env.get("MEDIA_LINK_SECRET") or env.get("DASHBOARD_SECRET"))          # Instagram fetches pictures from us
         self.design_cap = _whole(env.get("CLAUDE_DESIGN_MAX_PER_DAY"), 2)
         self.studio = Studio(
             self.lib, self.pipeline, name=org.settings.org_name, about=org.settings.about,
@@ -58,7 +62,8 @@ class StudioDesk:
             allowed=org.track_record.cite, rules=org.social.prompt_for, kit=BrandKit.from_env(env),
             retired=[n.strip() for n in (env.get("ORG_RETIRED_NAMES") or "").split(",") if n.strip()],
             on_change=lambda: self.changed(),
-            on_words_wanted=lambda d, s, u: self.on_org(lambda: self.ask_claude(d, s, u)))
+            on_words_wanted=lambda d, s, u: self.on_org(lambda: self.ask_claude(d, s, u)),
+            on_drawn=lambda d: self.on_org(lambda: self.drawn(d["id"])))
         org.lane.on_result(LANE_KIND, self.on_claude)
         org.events.subscribe("approval.approved", self.on_approved)
         org.events.subscribe("approval.changes_requested", self.on_changes)
@@ -120,11 +125,15 @@ class StudioDesk:
         media = self._adopt(d)
         self.studio.patch(did, media=media)                  # first: a standing approval can answer inside submit
         ok, claims = self.studio.backed(d, d["headline"], d["second"], d["detail"], d["caption"])
+        if d["claims"]:                                      # the social department checked these words
+            ok, claims = True, {k: ClaimLevel(v) for k, v in d["claims"].items()}
+        asked = (getattr(org, "post_requests", None) or {}).get(d["post_request"]) or {}
+        by = f"ai:social ({asked['words'][-1]})" if asked.get("words") else f"studio:{person}"
         org.planner.upcoming = when                          # a standing approval keeps the time a person picked
         try:                                                 # faces showing is the founder's call, never a routine one
             res = org.desk.submit(OutboundAction("post", d["channel"], tier=3 if d["faces"] else 2,
                                                  fact_claims=claims if ok else {}, people_in_media=d["faces"]),
-                                  f"{self._header(d, when)}\n\n{d['caption']}", f"studio:{person}", media=media)
+                                  f"{self._header(d, when)}\n\n{d['caption']}", by, media=media)
         finally:
             org.planner.upcoming = None
         if res.request is None:
@@ -135,7 +144,11 @@ class StudioDesk:
         held = org.planner.schedule.get(res.request.id)
         if when is not None and (held is None or datetime.fromisoformat(held) < when):
             org.planner.schedule[res.request.id] = when.isoformat()
-        self.studio.patch(did, request=res.request.id)
+        with self.lib.lock:
+            d = self.studio.draft(did)
+            self.studio._drop_options(d)
+            d["request"] = res.request.id
+            self.studio._save(d)
         org.notify_card(res.request, res.notify)
         org.save_state()
         return "Sent for approval. Nothing is posted until someone approves it."
@@ -210,6 +223,34 @@ class StudioDesk:
         if r is not None and r.id not in self.org.publisher.published:
             self.take_back(person, did)
         self.studio.delete(did)
+        if d["post_request"]:
+            self.org.post_drawn(d["post_request"], error="it was deleted in the studio")
+
+    # -- posts asked for in chat ----------
+    def from_chat(self, person: str, rid: str, p: dict) -> dict:
+        """The social department has written it ({"topic", "channel", "words"}): draw it here, then send it."""
+        text, cover, subtitle, claims, source = p["words"]
+        by = "Claude" if source == "claude" else "a plain template (no writing model was free)" \
+            if source == "template" else "a free model"
+        return self.studio.create(person, brief=p["topic"], channel=p["channel"], headline=cover, second=subtitle,
+                                  caption=text, claims=claims, written_by=by, post_request=rid)
+
+    def drawn(self, did: str) -> None:
+        d = self.studio.draft(did)
+        if d is None or not d["post_request"] or d["status"] == "making":
+            return
+        rid, request, error = d["post_request"], "", d["problem"]
+        if not (self.org.post_requests.get(rid) or {}).get("open"):          # it waited too long and went out plain
+            self.studio.patch(did, post_request="")
+            return
+        if d["status"] == "ready" and not d["request"]:
+            try:
+                self.submit(d["by"], did)
+                request = self.studio.draft(did)["request"]
+            except StudioError as exc:
+                error = str(exc)
+        self.studio.patch(did, post_request="")
+        self.org.post_drawn(rid, request=request, error="" if request else error or "it could not be drawn")
 
     def stage(self, d: dict) -> dict:
         """Where a draft is, for the page: {"stage", "note", "by", "request", "can_edit"}."""
@@ -251,11 +292,106 @@ class StudioDesk:
         if d is not None and e.payload.get("note"):
             self._learn(d, "needs changes", str(e.payload["note"]))
 
+    @staticmethod
+    def _label(d: dict) -> str:
+        return f"{d['at'][:10]}-{d['id']} ({d['made_with']})"
+
     def _learn(self, d: dict, verdict: str, words: str) -> None:
         """Into the pipeline's own feedback log, so its next design knows. Quick, local, and never blocks a post."""
+        if not words and any(r["verdict"] == verdict and r["made_with"] == d["made_with"] for r in d["reviews"]):
+            return                                           # already said in the studio: one opinion counts once
         if self.pipeline.installed and d["made_with"] not in ("", "plain"):
-            self.pipeline.feedback(f"{d['at'][:10]}-{d['id']} ({d['made_with']})", verdict,
+            self.pipeline.feedback(self._label(d), verdict,
                                    words or f"({verdict} with the button, no words)")
+
+    # -- reviews: what the pipeline learns from ----------
+    def review(self, person: str, did: str, *, verdict: str, words: str = "", score: int | None = None,
+               always: bool = False, about: str = "") -> list[str]:
+        """What a person thinks of one draft. It never approves or rejects a post: that stays on the approval desk."""
+        d = self.studio.draft(did)
+        if d is None or not d["boards"]:
+            raise StudioError("There is no picture to review yet.")
+        words = re.sub(r"\s+", " ", words).strip()[:600]
+        if verdict not in VERDICTS or (score is not None and not 0 <= score <= 10):
+            raise StudioError("Pick what you think, and a score from 0 to 10 if you want one.")
+        if about and about not in (*FAULTS, "design"):
+            raise StudioError("Pick what it is about from the list.")
+        if always and not words:
+            raise StudioError("Say the rule in your own words, so it can be followed.")
+        if verdict == "comment" and not words and score is None:
+            raise StudioError("Say something about it first.")
+        if d["made_with"] == "plain":
+            raise StudioError("This is a plain cover, not one of the pipeline's designs.")
+        subject = about
+        if about == "design":
+            if d["made_with"] not in self.pipeline.layouts():
+                raise StudioError("Claude drew this one by hand, so there is no ready-made design to judge.")
+            subject = f"layout:{d['made_with']}"
+        learned = self._pack(lambda: self.pipeline.review(
+            self._label(d), verdict, words or f"({verdict} with the button, no words)", score=score, always=always,
+            about=subject))
+        self.studio.patch(did, reviews=[*d["reviews"], {
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "by": person, "verdict": verdict,
+            "score": score, "words": words, "always": always, "made_with": d["made_with"], "learned": learned}][-30:])
+        return learned
+
+    def judge(self, names: list[str], keep: bool, words: str = "") -> int:
+        """Keep or drop whole designs, from now on. Changing your mind replaces the old answer."""
+        known = self.pipeline.standing()["designs"]
+        if not names or any(n not in known for n in names):
+            raise StudioError("That design isn't in the pipeline.")
+        words = re.sub(r"\s+", " ", words).strip()[:600] or (
+            f"({'kept' if keep else 'dropped'} with the button, no words)")
+        now = datetime.now(timezone.utc)
+        for i, name in enumerate(names):
+            post = f"studio-{now:%Y%m%d-%H%M%S}-{i}"           # the same words twice are still two answers
+            self._pack(lambda n=name, p=post: self.pipeline.review(p, "approved" if keep else "rejected", words,
+                                                                   always=True, about=n))
+            if (self.pipeline.standing()["lessons"].get(name) or {}).get("status") == "conflict":
+                self.settle(name, keep, words)
+        return len(names)
+
+    def settle(self, about: str, keep: bool, words: str = "") -> None:
+        if about not in self.pipeline.standing()["lessons"]:
+            raise StudioError("There is nothing to settle there.")
+        self._pack(lambda: self.pipeline.settle(about, "prefer" if keep else "avoid",
+                                                words.strip()[:600] or "(settled with the button, no words)"))
+
+    @staticmethod
+    def _pack(work: Callable):
+        try:
+            return work()
+        except PipelineError as exc:
+            raise StudioError(str(exc)[:1].upper() + str(exc)[1:]) from exc
+
+    def designs(self) -> dict:
+        """Every design with where it stands and the newest picture made with it, and what has been learned."""
+        got = self.pipeline.standing() if self.pipeline.installed else {"designs": {}, "lessons": {}}
+        seen: dict[str, tuple[str, str]] = {}
+        uses: dict[str, int] = {}
+        for d in self.studio.drafts():
+            if d["boards"] and d["made_with"]:
+                seen.setdefault(d["made_with"], (d["boards"][0], d["id"]))
+                uses[d["made_with"]] = uses.get(d["made_with"], 0) + 1
+            for o in (d["options"] or {}).get("items", []):
+                seen.setdefault(o["layout"], (o["board"], d["id"]))
+        out: dict = {"layouts": [], "directions": [], "lessons": []}
+        for key, v in got["designs"].items():
+            kind, _, name = key.partition(":")
+            row = {"id": key, "name": str(v.get("name") or name), "status": str(v.get("status") or ""),
+                   "evidence": str(v.get("evidence") or "")}
+            if kind == "layout":
+                board, draft = seen.get(name, ("", ""))
+                out["layouts"].append(dict(row, board=board, draft=draft, uses=uses.get(name, 0)))
+            elif kind == "direction":
+                out["directions"].append(dict(row, number=name))
+        for about, v in got["lessons"].items():
+            said = [e for e in v.get("evidence", []) if e.get("words")]
+            out["lessons"].append({"about": about, "stance": v.get("stance"), "status": v.get("status"),
+                                   "confidence": v.get("confidence"),
+                                   "posts": len({e.get("post") for e in v.get("evidence", [])}),
+                                   "said": [{"date": e.get("date"), "words": e["words"]} for e in said[-3:]]})
+        return out
 
     # -- AI designs share the founder's plan, so they are counted ----------
     def designs_left(self) -> int:
@@ -318,6 +454,7 @@ class StudioDesk:
     def recheck(self, person: str = "policy") -> dict:
         """Pull back anything not yet posted whose permission has gone. Posted ones are reported, not hidden."""
         out = {"pulled_back": 0, "already_posted": 0}
+        self.studio.drop_old(lambda v: not self.permitted(v))
         for d in self.studio.drafts():
             if not d["faces"] or self.permitted(d):
                 continue
@@ -334,6 +471,7 @@ class StudioDesk:
     def erase(self, person: str, pid: str) -> dict:
         """A photo is deleted for good, and every unposted picture showing it with it."""
         out = {"pulled_back": 0, "already_posted": 0}
+        self.studio.drop_old(lambda v: pid in v["photos"])
         for d in self.studio.using(photo=pid):
             if self.withdraw(person, d, "a photo in it was deleted", blocked=True):
                 for m in d["media"]:
@@ -346,6 +484,9 @@ class StudioDesk:
         self.org.audit.record(person, "photo.erased", pid, "deleted", "")
         self.org.save_state()
         return out
+
+    def cleared(self, ev: dict) -> bool:
+        return consent_key(ev) in self.org.gate.consents
 
     def faces_of(self, p: dict) -> str:
         """none, hidden (blurred on every post) or allowed (a permission covers it)."""
@@ -368,6 +509,9 @@ class StudioDesk:
     def start(self) -> None:
         self.intake.start()
         self.studio.start()
+        for d in self.studio.drafts():                       # drawn, but the server stopped before it was sent
+            if d["post_request"]:
+                self.drawn(d["id"])
 
     def stop(self) -> None:
         self.intake.stop()
