@@ -94,7 +94,10 @@ keeps the database. Not rehearsed: Caddy and certificates (needs the domain), sy
 
 ## Stage 6: Instagram, Facebook, YouTube, LinkedIn, X (after the branding talk)
 
-- Instagram (professional account connected to the Facebook Page, and a Meta app with **Facebook Login**:
+- Meta apps made now use **Unified login** (docs/research/2026-12-25-instagram-unified-login.md): in the app, "Manage
+  messaging & content on Instagram" > "API setup with Unified login", add the account as a tester, accept the invite on
+  Instagram, then Generate token. Same settings: `IG_USER_ID`, `IG_ACCESS_TOKEN`, `IG_LOGIN=facebook`.
+- Instagram the older way (professional account connected to the Facebook Page, and a Meta app with **Facebook Login**:
   `instagram_basic`, `instagram_content_publish`, `pages_manage_posts`, `pages_read_engagement`): `IG_USER_ID`,
   `IG_ACCESS_TOKEN`, `IG_LOGIN=facebook`. Facebook Login is what lets reels go out with a trending sound
   attached automatically (Instagram Audio API, June 2026).
