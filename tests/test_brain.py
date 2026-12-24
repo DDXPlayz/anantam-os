@@ -49,7 +49,8 @@ class TestBrain(unittest.TestCase):
                                                                              "counts): ")[1].split("\n")[0])
         say(org, "session done, 33 students")
         say(org, "yes")
-        self.assertEqual(say(org, "how many students have we reached so far?"), "Students reached: 33")
+        self.assertEqual(say(org, "what share of our goal is that, given students so far?"),
+                         "Students reached: 33")
         status = seen[-1]["messages"][1]["content"]
         self.assertIn("Approvals waiting: 1", status)
 
@@ -57,8 +58,9 @@ class TestBrain(unittest.TestCase):
         org, _ = build(keys=False)
         org.router.routes["gemini-flash"].available = False
         r = say(org, "how is everything going for me?")
-        self.assertIn("here's the current status", r)
-        self.assertIn("Approvals waiting", r)
+        self.assertIn("Since yesterday", r)                     # the records answer this one without any AI
+        r = say(org, "why do schools say no to us?")
+        self.assertIn("no AI service is answering", r)          # honest, and no page of unrelated status
 
     def test_research_is_labelled(self):
         org, _ = build()

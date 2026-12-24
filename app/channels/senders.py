@@ -10,6 +10,7 @@ the caller falls back to Telegram or waits for the person to write first.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from dataclasses import dataclass
@@ -21,8 +22,27 @@ WA_BUTTON_TITLE_MAX = 20
 WA_GRAPH_VERSION = os.environ.get("WHATSAPP_GRAPH_VERSION", "v23.0")   # re-check when the number exists
 
 
+MESSAGE_MAX = 4096              # one text message on Telegram and on WhatsApp
+WA_CARD_MAX = 1024              # a WhatsApp message with buttons
+
+
 class SendError(Exception):
-    pass
+    """`permanent`: trying the same message again can't work (the person blocked the bot, the chat is gone)."""
+
+    def __init__(self, message: str, *, permanent: bool = False) -> None:
+        super().__init__(message)
+        self.permanent = permanent
+
+
+def split_text(text: str, limit: int = MESSAGE_MAX) -> list[str]:
+    """The whole text in pieces that fit, cut between paragraphs, lines or words. Nothing is dropped: an approval
+    card that ended halfway would be approved unread."""
+    out, rest = [], text or ""
+    while len(rest) > limit:
+        cut = next((at for sep in ("\n\n", "\n", " ") if (at := rest.rfind(sep, limit // 2, limit)) > 0), limit)
+        out.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    return [p for p in out if p] + ([rest] if rest or not out else [])
 
 
 @dataclass
@@ -39,16 +59,30 @@ class TelegramSender:
     def send(self, chat_id: str, text: str, buttons: list[Button] | None = None) -> dict:
         if not self.token:
             raise SendError("TELEGRAM_BOT_TOKEN not set")
-        body: dict = {"chat_id": chat_id, "text": text[:4096]}
+        *before, text = split_text(text)
+        for part in before:                             # the buttons go under the last part
+            self._message({"chat_id": chat_id, "text": part})
+        body: dict = {"chat_id": chat_id, "text": text}
         if buttons:
             body["reply_markup"] = {"inline_keyboard": [[{"text": b.title, "callback_data": b.id[:64]}
                                                          for b in buttons[:MAX_BUTTONS]]]}
+        return self._message(body)
+
+    def ack_button(self, callback_id: str) -> None:
+        """Tell Telegram the tap arrived; without it the button keeps spinning. Best effort."""
+        if self.token and callback_id:
+            with contextlib.suppress(httpx.HTTPError):
+                self.http.post(f"https://api.telegram.org/bot{self.token}/answerCallbackQuery",
+                               json={"callback_query_id": callback_id})
+
+    def _message(self, body: dict) -> dict:
         try:
             r = self.http.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json=body)
         except httpx.HTTPError as exc:
             raise SendError(f"telegram: {type(exc).__name__}") from exc
         if r.status_code != 200:
-            raise SendError(f"telegram: HTTP {r.status_code}")     # never echo the URL: it has the token
+            # Never echo the URL: it has the token. 400/403: the chat doesn't exist or the person blocked the bot.
+            raise SendError(f"telegram: HTTP {r.status_code}", permanent=r.status_code in (400, 403))
         return r.json()
 
     def download(self, file_id: str) -> bytes:
@@ -164,16 +198,23 @@ class WhatsAppSender:
     def send(self, to: str, text: str, buttons: list[Button] | None = None) -> dict:
         if not self.token or not self.phone_number_id:
             raise SendError("WHATSAPP_TOKEN or WHATSAPP_PHONE_NUMBER_ID not set")
+        if buttons and len(text) > WA_CARD_MAX:         # the full text first, then a short card with the buttons
+            self.send(to, text)
+            text = split_text(text, 200)[0] + "\n\n(The full text is in the message above.)"
+        elif not buttons:
+            *before, text = split_text(text)
+            for part in before:
+                self.send(to, part)
         if buttons:
             body = {"messaging_product": "whatsapp", "to": to, "type": "interactive",
-                    "interactive": {"type": "button", "body": {"text": text[:1024]},
+                    "interactive": {"type": "button", "body": {"text": text},
                                     "action": {"buttons": [
                                         {"type": "reply", "reply": {"id": b.id[:256],
                                                                     "title": b.title[:WA_BUTTON_TITLE_MAX]}}
                                         for b in buttons[:MAX_BUTTONS]]}}}
         else:
             body = {"messaging_product": "whatsapp", "to": to, "type": "text",
-                    "text": {"body": text[:4096]}}
+                    "text": {"body": text}}
         try:
             r = self.http.post(f"https://graph.facebook.com/{WA_GRAPH_VERSION}/{self.phone_number_id}/messages",
                                json=body, headers={"Authorization": f"Bearer {self.token}"})

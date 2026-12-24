@@ -17,6 +17,7 @@ class InboundMessage:
     message_id: str = ""
     received_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     heard: str | None = None           # set when a voice note was transcribed into `text`
+    edited: bool = False               # a change to a message sent before, not a new one
     group: bool = False                # sent in a group chat: the PA answers only when called by name
 
     @property

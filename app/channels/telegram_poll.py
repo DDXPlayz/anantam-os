@@ -31,12 +31,28 @@ class TelegramPoller:
         self.handle = handle                    # callable(InboundMessage) -> None
         self.http = client or httpx.Client(timeout=40)
         self.offset: int | None = None
-        self.errors = 0
+        self.errors = 0                         # failures in a row reaching Telegram; 0 again once it answers
+        self.handler_errors: list[str] = []     # messages our own code could not handle
 
-    def start(self) -> None:
-        """Polling and webhooks are exclusive in Telegram: remove any webhook first; register the menu."""
-        self.http.post(f"https://api.telegram.org/bot{self.token}/deleteWebhook", json={})
+    def start(self) -> bool:
+        """Polling and webhooks are exclusive in Telegram: remove any webhook first; register the menu.
+        False when Telegram can't be reached yet (the PC often starts before its network does): try again."""
+        try:
+            r = self.http.post(f"https://api.telegram.org/bot{self.token}/deleteWebhook", json={})
+        except httpx.HTTPError:
+            self.errors += 1
+            return False
+        if r.status_code != 200:
+            self.errors += 1
+            return False
         set_commands(self.token, self.http)
+        self.errors = 0
+        return True
+
+    @property
+    def pause_seconds(self) -> float:
+        """How long to wait before asking again: nothing when it works, up to a minute while it doesn't."""
+        return min(60.0, 5.0 * 2 ** (self.errors - 1)) if self.errors else 0.0
 
     def poll_once(self, wait_seconds: int = 25) -> int:
         body: dict = {"timeout": wait_seconds, "allowed_updates": ["message", "edited_message", "callback_query"]}
@@ -50,10 +66,18 @@ class TelegramPoller:
         if r.status_code != 200:
             self.errors += 1
             return 0
-        updates = r.json().get("result", [])
+        try:
+            updates = list(r.json().get("result") or [])
+        except (ValueError, AttributeError, TypeError):
+            self.errors += 1
+            return 0
+        self.errors = 0
         for upd in updates:
             self.offset = upd["update_id"] + 1          # acknowledge, even if handling fails
-            msg = parse_update(upd)
-            if msg is not None:
-                self.handle(msg)
+            try:
+                msg = parse_update(upd)
+                if msg is not None:
+                    self.handle(msg)
+            except Exception as exc:  # one message that breaks our code must not stop the ones after it
+                self.handler_errors.append(f"telegram message: {type(exc).__name__}: {exc}"[:300])
         return len(updates)

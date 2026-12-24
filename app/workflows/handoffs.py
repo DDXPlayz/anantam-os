@@ -80,13 +80,14 @@ class HandoffDesk:
         self.items[h.id] = h
         self.events.publish(Event(type="handoff.created", source="handoffs",
                                   payload={"id": h.id, "source": h.source}))
-        return h, self.access.holders(h.needs)
+        return h, self.access.holders(h.needs) if h.needs else [h.owner] if h.owner else []
 
     def active(self) -> list[Handoff]:
         return [h for h in self.items.values() if h.active]
 
     def for_person(self, person: str) -> list[Handoff]:
-        mine = [h for h in self.active() if self.access.can(person, h.needs) and h.owner in (None, person)]
+        mine = [h for h in self.active() if (h.owner == person if not h.needs else self.access.can(person, h.needs)
+                                                   and h.owner in (None, person))]
         return sorted(mine, key=lambda h: (h.due or date.max, h.created_at))
 
     def handle_button(self, person: str, button: str) -> str | None:
@@ -98,7 +99,7 @@ class HandoffDesk:
             return "That job no longer exists."
         if not h.active:
             return f"Already {h.status.value} ({h.done_by or h.owner})."
-        if not self.access.can(person, h.needs):
+        if h.needs and not self.access.can(person, h.needs):
             return "This one is for someone else's role. It's been left for them."
         if h.owner and h.owner != person:
             return f"{h.owner} has already taken this one."

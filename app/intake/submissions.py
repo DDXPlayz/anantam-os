@@ -9,12 +9,13 @@ import hashlib
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.core.events import Event, EventLog
 from app.core.facts import ClaimLevel, Fact, FactStore, Sensitivity
 from app.pa.reminders import Activity, ActivityStatus
 
+IST = timezone(timedelta(hours=5, minutes=30))
 COUNT_PATTERN = re.compile(
     r"(?:(about|around|approx(?:imately)?|lagbhag|~)\s*)?(\d{1,4})\s*"
     r"(kids|students|children|participants|bachche|bacche|bachhe|log)", re.I)
@@ -64,7 +65,9 @@ def _link_activity(activities: list[Activity], when: date, text: str,
 
 def receive(sub: Submission, activities: list[Activity], facts: FactStore, events: EventLog,
             *, consent_on_file: bool = False, prefer: Activity | None = None) -> IntakeResult:
-    when = sub.received_at.date()
+    when = sub.received_at.astimezone(IST).date()                  # the founder's day: after midnight UTC is behind
+    if re.search(r"\b(yesterday|last night)\b", sub.text, re.I):
+        when -= timedelta(days=1)
     def confirmed(a: Activity) -> bool:
         f = facts.current(f"activity:{a.id}", "participant_count")
         return f is not None and f.status.value == "verified"
@@ -96,6 +99,11 @@ def receive(sub: Submission, activities: list[Activity], facts: FactStore, event
         gaps.append("guardian consent forms for the photos (faces will be blurred until then)")
     gaps.append("a photo of the attendance sheet, if you have one")
 
+    rest = sub.text[m.end():] if m else ""
+    others = [c[1] for c in COUNT_PATTERN.findall(rest)] or re.findall(r"\band (?:about )?(\d{1,4}) (?:at|in|"
+    r"from)\b", rest)
+    if others:
+        gaps.insert(0, f"the total, if {' and '.join(others)} should be counted too (send one number)")
     count = next((f for f in made if f.kind == "participant_count"), None)
     ask = (f"Recorded \"{activity.description}\". "
            + (f"Confirm {count.value} students{' (you said about)' if count.approximate else ''}? "

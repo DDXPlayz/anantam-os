@@ -516,6 +516,7 @@
         }
         conv.updatedAt = nowIst();
         state.killSwitch = (p.kill_switches || []).length > 0;
+        state.health = p.status;
         applyKillSwitchUI();
         const alertText = document.getElementById('system-alert-text');
         if (alertText && state.killSwitch) alertText.textContent = `Paused: ${p.kill_switches.join(', ')}. Nothing in that area goes out; drafts and approvals keep collecting.`;
@@ -532,14 +533,14 @@
       async function refreshLive(force) {
         try {
           const r = await fetch('/api/v1/live/state', { credentials: 'same-origin', cache: 'no-store' });
-          if (r.status === 401) { state.connected = false; showToast('Signed out. Send "dashboard" to the PA for a new link.', 'error'); return; }
+          if (r.status === 401) { state.connected = false; applyKillSwitchUI(); showToast('Signed out. Send "dashboard" to the PA for a new link.', 'error'); return; }
           if (!r.ok) throw new Error('offline');
           const j = await r.json(); LIVE.csrf = j.csrf || LIVE.csrf; state.connected = true;
           hydrate(j); renderNav();
           // Don't wipe what someone is typing, an open panel, or the orb while it is talking.
           if (!force && (busyTyping() || overlayOpen() || ['SPEAKING', 'LISTENING'].includes(state.orbState))) { liveHeld = true; return; }
           liveHeld = false; renderWorkspace();
-        } catch (_) { state.connected = false; }
+        } catch (_) { state.connected = false; applyKillSwitchUI(); }
       }
       document.addEventListener('focusout', () => setTimeout(() => { if (liveHeld && !busyTyping() && !overlayOpen()) refreshLive(); }, 80));
       function liveChanged() { clearTimeout(LIVE.soon); LIVE.soon = setTimeout(refreshLive, 250); }
@@ -617,7 +618,7 @@
 
 
       function logVoiceEvent(type, msg) {
-        const t = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+        const t = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
         state.voice.pipelineLogs.unshift({ time: t, type, msg });
         if (state.voice.pipelineLogs.length > 18) state.voice.pipelineLogs.pop();
         const box = document.getElementById('voice-log-box');
@@ -1434,7 +1435,7 @@
       }
 
       function addActivity(dept, text, tag = 'INFO') {
-        const nowStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST';
+        const nowStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }) + ' IST';
         state.activityLog.unshift({ id: 'act-' + Date.now(), time: nowStr, dept, text, tag });
         if (state.activityLog.length > 25) state.activityLog.pop();
       }
@@ -1454,7 +1455,7 @@
         }
 
         const conv = state.conversations[0];
-        const nowStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST';
+        const nowStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }) + ' IST';
         conv.messages.push({ id: 'u-' + Date.now(), role: 'user', source, time: nowStr, text });
 
         setOrbState('PROCESSING', 'THINKING...');
@@ -1616,7 +1617,7 @@
                 <div class="space-y-2 flex-1">
                   ${[
                     { icon: 'cpu', label: 'Arthur Core', val: state.killSwitch ? 'Halted' : 'Active · Gate Enforced', tone: state.killSwitch ? 'text-crimson-bright' : 'text-emerald-400' },
-                    { icon: 'mic', label: 'Voice Pipeline', val: `${state.voice.ttsEngine} · ${state.voice.armed ? 'LIVE' : 'STANDBY'}`, tone: state.voice.armed ? 'text-crimson-hot' : 'text-[#96969B]' },
+                    { icon: 'mic', label: 'Voice Pipeline', val: `${(state.voice.engines || {})[state.voice.ttsEngine] ? state.voice.ttsEngine : 'browser voice'} · ${state.voice.armed ? 'LIVE' : 'STANDBY'}`, tone: state.voice.armed ? 'text-crimson-hot' : 'text-[#96969B]' },
                     { icon: 'scan-face', label: 'Face Sign-in', val: state.gaze.enrolledProfile ? `On (${state.gaze.enrolledProfile.name})` : 'Off', tone: state.gaze.enrolledProfile ? 'text-emerald-400' : 'text-amber-300' },
                     { icon: 'network', label: 'Departments', val: `${activeDepts} busy of ${state.departments.length}`, tone: 'text-white' },
                     { icon: 'shield-check', label: 'Approvals', val: `${pendingApprovals.length} Pending Review`, tone: 'text-amber-300' },
@@ -2504,10 +2505,12 @@
       }
       function applyKillSwitchUI() {
         document.getElementById('system-alert-banner').classList.toggle('hidden', !state.killSwitch);
-        document.getElementById('kill-switch-dot').className = state.killSwitch ? 'w-2 h-2 rounded-full bg-crimson-bright animate-pulse' : 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399]';
+        document.getElementById('kill-switch-dot').className = state.killSwitch ? 'w-2 h-2 rounded-full bg-crimson-bright animate-pulse' : !state.connected || ['attention', 'basic'].includes(state.health) ? 'w-2 h-2 rounded-full bg-amber-400' : 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399]';
         const lbl = document.getElementById('kill-switch-label');
-        lbl.textContent = state.killSwitch ? 'HALTED' : 'OPTIMAL';
-        lbl.className = 'font-hud text-[10px] tracking-[0.16em] ' + (state.killSwitch ? 'text-crimson-bright' : 'text-emerald-400');
+        // The same words as the phone: BASIC means no free AI answers, ATTENTION means a check failed.
+        const word = state.killSwitch ? 'HALTED' : !state.connected ? 'OFFLINE' : state.health === 'attention' ? 'ATTENTION' : state.health === 'basic' ? 'BASIC' : 'OPTIMAL';
+        lbl.textContent = word;
+        lbl.className = 'font-hud text-[10px] tracking-[0.16em] ' + (state.killSwitch ? 'text-crimson-bright' : word === 'OPTIMAL' ? 'text-emerald-400' : 'text-amber-300');
         // Only the pause switch moves the orb here; a live refresh must not reset a conversation in progress.
         if (state.killSwitch) setOrbState('ERROR');
         else if (state.orbState === 'ERROR') setOrbState('IDLE', state.voice.armed ? `STANDBY · SAY "${state.voice.wakePhrase.toUpperCase()}" OR HOLD SPACE` : 'AWAITING COMMAND');
@@ -2569,7 +2572,7 @@
 
         const updateClock = () => {
           const c = document.getElementById('live-clock');
-          if (c) c.textContent = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }).toUpperCase();
+          if (c) c.textContent = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).toUpperCase();
         };
         updateClock(); setInterval(updateClock, 1000);
         const hd = document.getElementById('hud-date');

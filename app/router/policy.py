@@ -8,6 +8,7 @@ leaves Anantam's own hardware.
 from __future__ import annotations
 
 import enum
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -16,6 +17,9 @@ from collections.abc import Callable
 
 from app.core.facts import Sensitivity
 
+INTERACTIVE_TIMEOUT = 20.0      # seconds one provider gets while a person waits
+INTERACTIVE_BUDGET = 40.0       # seconds in all, over every provider tried
+LOG_KEEP = 2000
 LOCAL_PROVIDERS = {"core_cpu", "worker"}   # Anantam's own server and the optional PC
 
 
@@ -203,13 +207,24 @@ class Router:
         if not isinstance(sensitivity, Sensitivity):
             raise RouterError("every call must declare its data class")   # fail closed
         tried = []
+        started = time.monotonic()
         for route in self.candidates(capability, sensitivity, priority, avoid_families):
             adapter = self.adapters.get(route.provider)
             if adapter is None:
                 continue
             now = self.clock()
+            if priority is Priority.INTERACTIVE and isinstance(payload, dict):
+                # A person is waiting, and everyone else's messages wait behind theirs: a slow provider gets a short
+                # turn, and the whole search for an answer an end.
+                left = INTERACTIVE_BUDGET - (time.monotonic() - started)
+                if left <= 1:
+                    tried.append("out of time")
+                    break
+                payload = {**payload, "timeout": min(INTERACTIVE_TIMEOUT, left)}
             try:
                 out = adapter(route, payload)
+                if isinstance(out, str) and not out.strip() and "messages" in payload:
+                    raise RouterError("empty answer")        # a reply with nothing in it: ask the next one
             except Exception as exc:  # provider error, rate limit, timeout
                 retry_after = getattr(exc, "retry_after", None)
                 if retry_after is not None:
@@ -220,6 +235,7 @@ class Router:
                 continue
             self.quotas.consume(route, now, estimate_tokens(payload, out))
             self.health.success(route.name)
+            del self.log[:-LOG_KEEP]
             self.log.append({"route": route.name, "model": route.model, "capability": capability,
                              "sensitivity": sensitivity.value, "at": now.isoformat()})
             return CallResult(route.name, route.model, out)

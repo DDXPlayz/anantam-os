@@ -23,6 +23,7 @@ import hmac
 import json
 import os
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs
 from datetime import datetime, timezone
@@ -72,6 +73,7 @@ class AppState:
     base_url: str | None = field(default_factory=lambda: os.environ.get("PUBLIC_BASE_URL"))
     router: object | None = None
     kill_switches: set[str] = field(default_factory=set)
+    recent: deque = field(default_factory=lambda: deque(maxlen=1000))      # messages already handled
     org: object | None = None                  # app.wiring.Org when built from the environment
     identity: object | None = None             # app.identity.service.Identity (accounts and sign-in, ADR-0012)
     face_engine: object | None = None          # tests and previews swap the face engine; None = OpenCV
@@ -116,10 +118,32 @@ class AppState:
         if self.org is not None:
             self.org.deliver()
 
+    def answer(self, msg) -> str | None:
+        """The dispatcher's reply. A fault in our own code is recorded and said plainly: silence would look like
+        the message never arrived, and an error page would make Telegram and WhatsApp send it again and again."""
+        try:
+            return self.dispatcher.handle(msg)
+        except Exception as exc:
+            if self.org is None:
+                raise
+            self.org.scheduler.errors.append(f"message: {type(exc).__name__}: {exc}"[:300])
+            if self.dispatcher.team.get(self.dispatcher.key(msg)) is None:
+                return None
+            return ("Something went wrong on my side while handling that, so treat it as not done. It's in my own "
+                    "error list ('health'). Please try once more, or say it another way.")
+
     def process(self, msg) -> None:
         """One inbound chat message: PA reply, then send everything waiting."""
+        if msg.message_id:                    # Telegram and WhatsApp send a message again when an answer was slow
+            seen = (msg.channel, msg.sender, msg.message_id, msg.edited, msg.button_reply)
+            if seen in self.recent:
+                return
+            self.recent.append(seen)
+        sender = getattr(self.org, "senders", {}).get(msg.channel) if self.org is not None else None
+        if msg.button_reply and hasattr(sender, "ack_button"):
+            sender.ack_button(msg.message_id)
         before = len(self.outbox.messages)
-        reply = self.dispatcher.handle(msg)
+        reply = self.answer(msg)
         if reply:
             m = self.outbox.send(msg.channel, msg.sender, reply)
             # The direct reply goes first, then any cards it caused ("Confirmed...", then the draft).
@@ -180,11 +204,20 @@ def create_app(state: AppState | None = None) -> FastAPI:
             poller = TelegramPoller(token, lambda m: state.run_sync(state.process, m))
 
             async def poll() -> None:
-                await asyncio.to_thread(poller.start)
+                started = False
                 while True:
-                    n = await asyncio.to_thread(poller.poll_once)
-                    if n == 0 and poller.errors:
-                        await asyncio.sleep(5)
+                    try:
+                        if not started:
+                            started = await asyncio.to_thread(poller.start)
+                        if started:
+                            await asyncio.to_thread(poller.poll_once)
+                        while poller.handler_errors:
+                            org.scheduler.errors.append(poller.handler_errors.pop(0))
+                    except Exception as exc:  # never let one bad answer make A.R.T.H.U.R. deaf until a restart
+                        poller.errors += 1
+                        org.scheduler.errors.append(f"telegram: {type(exc).__name__}: {exc}"[:300])
+                    if poller.pause_seconds:
+                        await asyncio.sleep(poller.pause_seconds)
             tasks.append(asyncio.create_task(poll()))
         studio = getattr(org, "studio", None) if org is not None else None
         if studio is not None:
