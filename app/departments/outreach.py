@@ -395,47 +395,68 @@ class Outreach:
         except EmailError as exc:
             self.errors.append(str(exc))
             return counts
+        self.errors += [str(e) for e in getattr(self.imap, "read_errors", [])]
         other: list[InboundEmail] = []
         for m in mails:
-            lead = self.by_email(m.sender)
-            if m.bounce:
-                bounced = next((lead for lead in self.leads.values() if lead.email in m.body.lower()), None)
-                if bounced is not None:
-                    bounced.stage = Stage.BAD_EMAIL
-                counts["auto"] += 1
-                continue
-            if lead is None:
-                if not m.auto:
-                    other.append(m)
-                    counts["other"] += 1
-                continue
-            if m.auto:
-                if lead.next_on:
-                    lead.next_on += timedelta(days=3)          # out of office: wait a little longer
-                counts["auto"] += 1
-                continue
-            counts["lead_replies"] += 1
-            lead.touches.append({"on": now.date().isoformat(), "kind": "reply", "note": m.body[:500],
-                                 "message_id": m.message_id})
-            if any(hook(lead, m) for hook in self.reply_hooks):     # e.g. they picked one of the call times
-                counts["handled"] = counts.get("handled", 0) + 1
-                continue
-            if OPT_OUT.search(m.body) or OPT_OUT.search(m.subject):
-                lead.stage, lead.reply_kind, lead.promising = Stage.OPTED_OUT, "declined", False
-                lead.touches[-1]["sorted"] = "declined"
-                self.gate.do_not_contact.add(lead.email)
-                counts["opted_out"] += 1
-                continue
-            kind = self.sort_reply(m)
-            lead.reply_kind, lead.touches[-1]["sorted"] = kind, kind
-            counts[kind] = counts.get(kind, 0) + 1
-            if kind == "declined":                          # a polite no: close it, no job for anyone
-                lead.stage, lead.next_on, lead.promising = Stage.LOST, None, False
-                self.events.publish(Event(type="lead.declined", source="outreach", payload={"lead": lead.id}))
-                continue
-            lead.stage = Stage.REPLIED
-            lead.promising = kind in ("wants_call", "interested")
-            self._hand_over(lead, m, kind)
+            try:
+                self._read_one(m, now, counts, other)
+            except Exception as exc:  # the mail is already marked read: one bad one must not lose the rest
+                self.errors.append(f"inbox: {type(exc).__name__}: {exc}"[:200])
+                other.append(m)
+        self._read_others(other, now, counts)
+        return counts
+
+    def lead_of(self, m: InboundEmail) -> Lead | None:
+        """The lead an email belongs to: its address, or the email of ours it answers (a colleague often replies)."""
+        lead = self.by_email(m.sender)
+        if lead is None and m.in_reply_to:
+            lead = next((ld for ld in self.leads.values()
+                         if any(t.get("message_id") == m.in_reply_to for t in ld.touches)), None)
+        return lead
+
+    def _read_one(self, m: InboundEmail, now: datetime, counts: dict[str, int], other: list[InboundEmail]) -> None:
+        lead = self.lead_of(m)
+        if m.bounce:
+            bounced = next((lead for lead in self.leads.values() if lead.email in m.body.lower()), None)
+            if bounced is not None:
+                bounced.stage = Stage.BAD_EMAIL
+            counts["auto"] += 1
+            return
+        if lead is None:
+            if not m.auto:
+                other.append(m)
+                counts["other"] += 1
+            return
+        if m.auto:
+            if lead.next_on:
+                lead.next_on += timedelta(days=3)          # out of office: wait a little longer
+            counts["auto"] += 1
+            return
+        counts["lead_replies"] += 1
+        lead.touches.append({"on": now.date().isoformat(), "kind": "reply", "note": m.body[:500],
+                             "message_id": m.message_id})
+        if any(hook(lead, m) for hook in self.reply_hooks):     # e.g. they picked one of the call times
+            counts["handled"] = counts.get("handled", 0) + 1
+            return
+        if OPT_OUT.search(m.body) or OPT_OUT.search(m.subject):
+            lead.stage, lead.reply_kind, lead.promising = Stage.OPTED_OUT, "declined", False
+            lead.touches[-1]["sorted"] = "declined"
+            self.gate.do_not_contact.add(lead.email)
+            counts["opted_out"] += 1
+            return
+        kind = self.sort_reply(m)
+        lead.reply_kind, lead.touches[-1]["sorted"] = kind, kind
+        counts[kind] = counts.get(kind, 0) + 1
+        if kind == "declined":                          # a polite no: close it, no job for anyone
+            lead.stage, lead.next_on, lead.promising = Stage.LOST, None, False
+            self.events.publish(Event(type="lead.declined", source="outreach", payload={"lead": lead.id}))
+            return
+        lead.stage = Stage.REPLIED
+        lead.promising = kind in ("wants_call", "interested")
+        self._hand_over(lead, m, kind)
+
+    def _read_others(self, other: list[InboundEmail], now: datetime, counts: dict[str, int]) -> None:
+        """People who aren't leads: a new inquiry becomes one, the rest is told to the founder."""
         rest = []
         for m in other:
             if self.is_inquiry(m):
@@ -453,7 +474,6 @@ class Outreach:
         if rest:
             lines = [f"- {m.sender_name or m.sender}: {m.subject[:70]}" for m in rest[:8]]
             self.tell_founders("New emails in the outreach inbox (not from leads):\n" + "\n".join(lines))
-        return counts
 
     def is_inquiry(self, m: InboundEmail) -> bool:
         """Someone writing to us first about working together, supporting us, or featuring us."""

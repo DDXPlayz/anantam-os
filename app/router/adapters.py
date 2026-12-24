@@ -103,6 +103,11 @@ def model_id(route: Route, env: dict[str, str]) -> str:
 REASONING_ROOM = 1024
 
 
+def _limit(payload: dict[str, Any]) -> dict[str, float]:
+    """The shorter time limit the router sets while a person is waiting; otherwise the client's own."""
+    return {"timeout": float(payload["timeout"])} if payload.get("timeout") else {}
+
+
 def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
                       env: dict[str, str] | None = None, timeout: float = 60.0
                       ) -> Callable[[Route, Any], str]:
@@ -137,8 +142,8 @@ def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
             if "max_tokens" in body:
                 body["max_tokens"] += REASONING_ROOM
         try:
-            r = http.post(f"{base}/chat/completions", json=body,
-                          headers={"Authorization": f"Bearer {key}"})
+            r = http.post(f"{base}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"},
+                          **_limit(payload))
         except httpx.HTTPError as exc:
             raise ProviderError(f"{provider.name}: {type(exc).__name__}") from exc
         observe(provider.name, r)
@@ -296,7 +301,7 @@ def local_ollama(provider: str, *, client: httpx.Client | None = None,
         if "max_tokens" in payload:
             body["max_tokens"] = payload["max_tokens"]
         try:
-            r = http.post(f"{url}/chat/completions", json=body)
+            r = http.post(f"{url}/chat/completions", json=body, **_limit(payload))
         except httpx.HTTPError as exc:
             raise ProviderError(f"{provider}: {type(exc).__name__}") from exc
         if r.status_code != 200:

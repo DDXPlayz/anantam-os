@@ -44,7 +44,12 @@ On my own: after 10 routine posts in a row approved without changes I ask to han
   Healthy mandates renew themselves after a heads-up ("Don't renew" stops it).
 Trends: "trends" → formats and reel sounds working this week, plus awareness days coming up.
 Quick look: "status". My own health: "health" (I also tell you myself when something breaks).
-Reminders for yourself: "remind me to call Priya tomorrow at 5pm", "reminders".
+Reminders for yourself: "remind me to call Priya tomorrow at 5pm", "remind me in 20 minutes to ...", "every Monday
+  at 9 remind me to ...", "reminders", "cancel reminder 1", "move reminder 1 to 6pm".
+Your list: "add buy markers to my list", "my list", "done 1".
+Everyday questions: "what do I have today", "how many kids have we reached", "any replies", "who is on the team".
+Corrections: "actually it was 45 students", "make it shorter", "post it on Friday at 6pm" (the newest draft),
+  "say that again". Jobs for the team: "ask Asha to print the posters by Friday".
 Consent: "consent: last session | social" once every student's guardian form is signed (faces stay blurred
   until then); "consent withdrawn: last session" to undo; "delete photos: last session" if a parent or
   school asks (originals with faces are deleted automatically after 90 days anyway).
@@ -93,8 +98,12 @@ def answer(router: Router | None, org_name: str, status: str, question: str, who
     system = VOICE.format(org=org_name, address=who or "the founder") + "\n\n" + ANSWER_PROMPT.format(org=org_name)
     out = _ask(router, "converse", Sensitivity.INTERNAL, system, f"STATUS:\n{status}\n\nQUESTION: {question}",
                history=history)
-    return out or ("I can't think it through right now (no AI route is free), but here's the current status:\n"
-                   + status[:1200])
+    if out:
+        return out
+    found = status.split("Today: ", 1)[0].strip()             # what the records say about these words, if anything
+    return ((found + "\n\n" if found else "") + "I can't think that one through: no AI service is answering right now. "
+            "From my own records I can tell you 'status', 'what do I have today', 'list my leads', 'reminders' or "
+            "'what do we know about ...'.")
 
 
 def converse(router: Router | None, org_name: str, who: str, status: str, text: str,

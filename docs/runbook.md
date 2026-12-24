@@ -162,6 +162,15 @@ keeps no second copy.
 - `python -m tools.voice_check` checks the voice and listening servers on the PC against each other.
 - No Telegram linked? Messages wait under Operations on the screen, or say `notices`.
 
+## Everyday talk (ADR-0021)
+
+- Reminders: "remind me in 20 minutes to ...", "every Monday at 9 remind me to ...", `reminders`, `cancel reminder 1`,
+  "move reminder 1 to 6pm". Your own list: "add ... to my list", `my list`, `done 1`.
+- Put right: "actually it was 45 kids", "make it shorter", "post it on Friday at 6pm" (the newest draft).
+- Ask: "what do I have today", "how many kids have we reached", "who is on the team", "any replies".
+- Pass on: "ask Asha to print the posters by Friday". You hear back when it is done.
+- `health` also lists what is not connected yet.
+
 ## Every day it just runs
 
 Morning brief 08:17 · outreach 10:37 · reminders 18:43 · inbox every 20 min · photos every 2 min · reels every

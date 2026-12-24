@@ -205,15 +205,17 @@ class Org:
         """Persist the records whose state changes. Facts, audit and events persist as they happen."""
         if self.journal is None:
             return
-        for a in self.dispatcher.activities:
-            self.journal.put_record("activity", a.id, a)
-        for r in self.desk.requests.values():
-            self.journal.put_record("approval", r.id, r)
-        for j in self.lane.jobs.values():
-            self.journal.put_record("lane", j.id, j)
-        self.journal.put_record("notices", "all", {"items": self.notices.items})
-        for saver in self.savers:
-            saver(self.journal)
+        with self.journal.together():
+            for a in self.dispatcher.activities:
+                self.journal.put_record("activity", a.id, a)
+            for r in self.desk.requests.values():
+                self.journal.put_record("approval", r.id, r)
+            for j in self.lane.jobs.values():
+                self.journal.put_record("lane", j.id, j)
+            self.journal.put_record("notices", "all", {"items": self.notices.items})
+            for saver in self.savers:
+                saver(self.journal)
+            save_conversation(self)
 
     def chat_ids(self, person: str) -> list[tuple[str, str]]:
         """(channel, id) pairs for a person, Telegram first (cheaper and no 24-hour window)."""
@@ -238,31 +240,56 @@ class Org:
         self.save_state()
         sent = 0
         waiting, self.outbox.messages = self.outbox.messages, []
+        down: set[str] = set()                          # can't be reached now: don't wait for each message
         for m in waiting:
             sender = self.senders.get(m.channel)
-            if sender is None:
+            if sender is None or m.channel in down:
                 self.outbox.messages.append(m)          # keep it; no sender yet
                 continue
             try:
-                videos = [p for p in m.media if str(p).endswith(".mp4")]
-                docs = [p for p in m.media if str(p).endswith(DOCUMENT_TYPES)]
-                photos = [p for p in m.media if p not in videos and p not in docs]
-                if photos and hasattr(sender, "send_album"):
-                    sender.send_album(m.to, photos)
-                for v in videos:
-                    if hasattr(sender, "send_video"):
-                        sender.send_video(m.to, v)
-                for d in docs:
-                    if hasattr(sender, "send_document"):
-                        sender.send_document(m.to, d)
+                self._send_files(sender, m)
                 sender.send(m.to, m.text, m.buttons or None)
                 sent += 1
             except SendError as exc:
                 self.delivery_errors.append(str(exc))
+                if exc.permanent:
+                    self._undeliverable(m)              # shown on the screens instead of tried for ever
+                    continue
                 self.outbox.messages.append(m)
+                if exc.__cause__ is not None:           # no connection at all, rather than a refused message
+                    down.add(m.channel)
                 self._nudge_whatsapp(m.channel, m.to, sender)
+            except Exception as exc:  # a fault with one message must never lose the ones after it
+                self.delivery_errors.append(f"{m.channel}: {type(exc).__name__}: {exc}"[:200])
+                self._undeliverable(m)
         self._save_outbox()
         return sent
+
+    def _send_files(self, sender, m) -> None:
+        """Photos, videos and files before the text. Sent ones are taken off the message, so a retry doesn't send
+        them twice; one that is no longer on the disk is said so in the text."""
+        gone = [p for p in m.media if not os.path.exists(str(p))]
+        if gone:
+            m.media = [p for p in m.media if p not in gone]
+            m.text += f"\n\n({len(gone)} file(s) that belonged here are no longer on the computer.)"
+        videos = [p for p in m.media if str(p).endswith(".mp4")]
+        docs = [p for p in m.media if str(p).endswith(DOCUMENT_TYPES)]
+        photos = [p for p in m.media if p not in videos and p not in docs]
+        if photos and hasattr(sender, "send_album"):
+            sender.send_album(m.to, photos)
+        m.media = [p for p in m.media if p not in photos]
+        for kind, files in (("send_video", videos), ("send_document", docs)):
+            for f in files:
+                if hasattr(sender, kind):
+                    getattr(sender, kind)(m.to, f)
+                m.media.remove(f)
+
+    def _undeliverable(self, m) -> None:
+        person = self.dispatcher.team.get(f"{m.channel}:{m.to}")
+        if person:
+            self.notices.add(person, m.text, m.buttons)
+            if self.journal is not None:
+                self.journal.put_record("notices", "all", {"items": self.notices.items})
 
     def _save_outbox(self) -> None:
         """What could not be sent yet survives a restart (a sent message must not come back, so: after sending)."""
@@ -288,6 +315,45 @@ class Org:
             self._nudged = nudged
         except SendError as exc:
             self.delivery_errors.append(str(exc))
+
+
+def save_conversation(org: Org) -> None:
+    """The questions A.R.T.H.U.R. is waiting on ("Confirm 40 students?"), so a "yes" after a restart still counts."""
+    d, desk, jobs = org.dispatcher, org.desk, org.handoffs
+    org.journal.put_record("conversation", "open", {
+        "asked": {p: [tag, at] for p, (tag, at) in d.last_question.items()},
+        "readback": {k: [p.act.value, p.text] for k, p in d.pending.items()},
+        "intake": {k: [r.activity.id, [f.id for f in r.facts]] for k, r in d.pending_intake.items()},
+        "upcoming": {k: activity_record(a) for k, a in d.pending_upcoming.items()},
+        "reminded": dict(d.awaiting_reminder),
+        "session": {k: [a, at] for k, (a, at) in d.recent_session.items()},
+        "notes": dict(desk.awaiting_note),
+        "reasons": dict(jobs.awaiting_reason) if jobs is not None else {}})
+
+
+def activity_record(a: Activity) -> dict:
+    return {"description": a.description, "on": a.on, "status": a.status.value, "reminders_sent": a.reminders_sent,
+            "muted": a.muted, "history": list(a.history), "id": a.id}
+
+
+def restore_conversation(org: Org) -> None:
+    from app.intake.submissions import IntakeResult
+    from app.pa.dispatcher import PendingReadback
+    from app.pa.speech_acts import Act
+    d = org.dispatcher
+    by_id = {a.id: a for a in d.activities}
+    for c in org.journal.records("conversation") if org.journal is not None else []:
+        d.last_question.update({p: (tag, at) for p, (tag, at) in c.get("asked", {}).items()})
+        d.pending.update({k: PendingReadback(Act(act), text) for k, (act, text) in c.get("readback", {}).items()})
+        for k, (aid, facts) in c.get("intake", {}).items():
+            known = {f.id: f for f in org.facts.all()}
+            if aid in by_id:
+                d.pending_intake[k] = IntakeResult(by_id[aid], [known[f] for f in facts if f in known], "", [])
+        d.pending_upcoming.update({k: activity_from(a) for k, a in c.get("upcoming", {}).items()})
+        d.awaiting_reminder.update(c.get("reminded", {}))
+        d.recent_session.update({k: (a, at) for k, (a, at) in c.get("session", {}).items()})
+        org.desk.awaiting_note.update({p: r for p, r in c.get("notes", {}).items() if r in org.desk.requests})
+        org.handoffs.awaiting_reason.update({p: h for p, h in c.get("reasons", {}).items() if h in org.handoffs.items})
 
 
 def restore_basics(org: Org) -> None:
@@ -385,6 +451,10 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
         return None
     dispatcher.handlers.append(lane_status)
     from app.wiring_away import attach_away
+    from app.wiring_everyday import attach_everyday
+    attach_everyday(org)               # after every department's own words, before a model is asked
+    restore_conversation(org)
+    events.on_error = lambda e, exc: org.scheduler.errors.append(f"after {e.type}: {type(exc).__name__}: {exc}"[:300])
     attach_away(org)                   # last: it holds what reaches an away founder, after everything is wired
     if journal is not None:
         saved = journal.records("scheduler")

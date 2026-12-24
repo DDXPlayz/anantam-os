@@ -79,7 +79,7 @@ def _post(m: re.Match, text: str) -> Intent:
 
 
 def _email(m: re.Match, text: str) -> Intent | None:
-    to, why = _topic(m.group("to")), _topic(m.group("why") or "")
+    to, why, said = _topic(m.group("to")), _topic(m.group("why") or ""), m.groupdict()
     group = re.fullmatch(
         r"(?:the |our |some |all |local |delhi |a few )*(?:csr|education|stem)?\s*(?:teams?|heads?|"
         r"compan(?:y|ies)|corporates|foundations|trusts|funders|donors|schools|colleges|institutes|"
@@ -93,8 +93,8 @@ def _email(m: re.Match, text: str) -> Intent | None:
         goal = why or f"start conversations with {to}"
         return Intent("outreach.campaign", f"Email to {to}: {goal}", {"audience": kind, "goal": goal, "who": to})
     if not why:
-        why = _topic(m.group("kind") or "") or "a short, friendly message"
-    kind = _topic(m.group("kind") or "")
+        why = _topic(said.get("kind") or "") or "a short, friendly message"
+    kind = _topic(said.get("kind") or "")
     purpose = f"{kind}: {why}" if kind and kind.lower() not in why.lower() else why
     return Intent("outreach.email", f"Email to {to}: {purpose}", {"to": to, "purpose": purpose})
 
@@ -184,6 +184,19 @@ RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
             r"(?: to)?)\s+(?P<why>.+))?$",
             _email,
         ),
+        (
+            r"^(?:e-?mail|mail|write to|reply to)\s+(?P<to>.+?)\s+(?:about|asking(?: them)?(?: for| to)?|regarding|"
+            r"thanking(?: them)?(?: for)?|to (?:ask|say|thank|invite|request)(?: them)?(?: for| to)?|saying(?: that)?|"
+            r"inviting(?: them)?(?: to)?)\s+(?P<why>.+)$",
+            _email,
+        ),
+        (
+            r"^(?:write|draft|send|prepare)\s+(?:me\s+)?(?:an?\s+|the\s+)?reply\s+to\s+(?P<to>.+?)"
+            r"(?:\s+(?:about|saying(?: that)?|asking(?: for| to)?|thanking(?: them)?(?: for)?)\s+(?P<why>.+))?$",
+            lambda m, t: _email(m, t) if m.group("why") else Intent(
+                "outreach.email", f"Reply to {_topic(m.group('to'))}",
+                {"to": _topic(m.group("to")), "purpose": "a reply to their last message"}),
+        ),
         # -- press and stories -------------------------------------------------------------------------
         (
             r"^(?:write|draft|create|make|prepare)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:blog(?: post| story)?|"
@@ -192,7 +205,8 @@ RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
             _say("pr.story", about="{about}"),
         ),
         (
-            rf"^(?:{FIND}|improve|increase)\b.*\b(?:press|media|news|newspaper)\s*(?:coverage|attention|features?|mentions?)?"
+            rf"^(?:{FIND}|improve|increase)\b.*\b(?:press|media|news|newspaper)\s*(?:coverage|attention|features?|"
+            r"mentions?)?"
             r"\b(?!.*\b(?:e?mail|social)\b).*$|^(?:get|generate|plan)\b.*\bpublicity\b.*$",
             _say("pr.angles", topic="{text}"),
         ),
@@ -201,7 +215,8 @@ RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
             r"^(?!research .*\bschemes?)(?:find|look for|search(?: for)?|get|any|are there(?: any)?|what|which|"
             r"show(?: me)?|"
             r"scout(?: for)?|research)\b.*\b"
-            r"(?:grants?|competitions?|awards?|fellowships?|schemes?|conferences?|opportunit(?:y|ies)|hackathons?)\b.*$",
+            r"(?:grants?|competitions?|awards?|fellowships?|schemes?|conferences?|opportunit(?:y|ies)|"
+            r"hackathons?)\b.*$",
             _say("opportunities.find", focus="{text}"),
         ),
         (
@@ -214,7 +229,8 @@ RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
             _say("partnerships.find", audience="school", focus="{text}"),
         ),
         (
-            rf"^{FIND}\b.*\b(?:partners?|partnerships?|collaborat\w+|schools?|ngos?|colleges?|institutes?|universities|brands?)"
+            rf"^{FIND}\b.*\b(?:partners?|partnerships?|collaborat\w+|schools?|ngos?|colleges?|institutes?|"
+            r"universities|brands?)"
             r"\b.*$",
             _start("partnerships", "school"),
         ),
@@ -243,12 +259,14 @@ RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
         ),
         # -- strategy, and goals that need several departments -----------------------------------------
         (
-            r"^(?:run|create|start|launch|plan|make|prepare|draft)\s+(?:an?\s+|our\s+|the\s+)?(?:[\w-]+\s+){0,3}campaign\s+"
+            r"^(?:run|create|start|launch|plan|make|prepare|draft)\s+(?:an?\s+|our\s+|"
+            r"the\s+)?(?:[\w-]+\s+){0,3}campaign\s+"
             r"(?:for|about|on|around|to)\s+(?P<topic>.{3,})$",
             _say("goal", goal="{text}"),
         ),
         (
-            r"^(?:increase|grow|improve|boost|raise|expand|build|strengthen|widen)\b.*\b(?:visibility|awareness|presence|reach|"
+            r"^(?:increase|grow|improve|boost|raise|expand|build|strengthen|widen)\b.*\b(?:visibility|awareness|"
+            r"presence|reach|"
             r"following|followers|audience|recognition|reputation|publicity|brand|profile)\b.*$|"
             r"^(?:get|make)\s+(?:us|anantam|our work|people)\b.*\b(?:noticed|known|seen|famous|know about)\b.*$",
             _say("goal", goal="{text}"),
@@ -259,6 +277,27 @@ RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
             r"(?:strategy|growth plan|action plan|outreach plan|marketing plan)\b.*$",
             _say("strategist.plan", goal="{text}"),
         ),
+    ]
+]
+
+
+# Hinglish, for the requests made most. The verb comes last: "hackathon ke baare mein ek post banao".
+_DO = (r"(?:bana(?:o|na|do|dijiye|iye)?|likh(?:o|na|do)?|taiyaa?r kar(?:o|do)?|dh(?:oo?|u)ndh?(?:o|na|do)?|"
+       r"khoj(?:o|na|do)?|chahiye)")
+_DO = rf"{_DO}(?:\s+(?:do|de|dena|dijiye|hai|hain|na))?"
+HINDI_RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
+    (re.compile(p, re.I), make)
+    for p, make in [
+        (rf"^(?P<topic>.+?)\s+(?:ke (?:baa?re|bare) (?:mein|me|mai)|par|pe|ka|ki|ke liye)\s+(?:ek\s+)?"
+         rf"(?P<channel>instagram|insta|ig|linkedin|twitter|x)?\s*(?:pe |par )?post\s+{_DO}$", _post),
+        (rf"^(?:naye?\s+|kuch\s+|koi\s+)?(?:sponsors?|sponsorship|funding|donors?|csr companies)\s+{_DO}$",
+         _start("sponsorship", "csr")),
+        (rf"^(?:naye?\s+|kuch\s+|koi\s+)?(?:grants?|competitions?|awards?|schemes?|hackathons?|opportunit(?:y|ies))\s+"
+         rf"{_DO}$", _say("opportunities.find", focus="{text}")),
+        (rf"^(?:naye?\s+|kuch\s+|koi\s+)?(?:schools?|partners?|ngos?|colleges?)\s+{_DO}$",
+         _start("partnerships", "school")),
+        (rf"^(?:weekly\s+|numbers ki\s+|instagram ki\s+)?report\s+{_DO}$", _say("analyst.report")),
+        (rf"^(?:agle hafte (?:ke|ka|ki)\s+)?(?:posts?|content)(?: ka)?\s+plan\s+{_DO}$", _say("social.plan")),
     ]
 ]
 
@@ -276,7 +315,7 @@ def recognise(text: str) -> Intent | None:
         return None
     if not text.strip().endswith("?") and any(re.search(p, low) for p in PROPOSAL):
         return None  # "we should find sponsors" is a proposal; a question isn't
-    for pattern, make in RULES:
+    for pattern, make in RULES + HINDI_RULES:
         m = pattern.match(said)
         if m:
             found = make(m, said)
