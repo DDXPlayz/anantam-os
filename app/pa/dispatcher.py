@@ -66,6 +66,7 @@ class Dispatcher:
     replied_unknown: dict[str, str] = field(default_factory=dict)       # chat key -> date of last polite reply
     last_question: dict[str, tuple[str, datetime]] = field(default_factory=dict)   # person -> (tag, asked at)
     recent_session: dict[str, tuple[str, datetime]] = field(default_factory=dict)  # chat key -> confirmed activity
+    last_reply: dict[str, str] = field(default_factory=dict)       # person -> what I said last
     media_acks: dict[str, str] = field(default_factory=dict)       # chat key -> activity already acknowledged
     on_unknown: Callable | None = None     # (chat key, msg) -> reply | None: invite codes from new members
 
@@ -83,6 +84,9 @@ class Dispatcher:
 
     def handle(self, msg: InboundMessage) -> str | None:
         reply = self._handle(msg)
+        person = self.team.get(self.key(msg))
+        if reply and person and len(reply) > 12:            # "Okay." isn't worth saying again
+            self.last_reply[person] = reply
         if msg.heard and reply:
             return f'Heard: "{msg.heard[:300]}"' + "\n\n" + reply
         return reply
@@ -113,6 +117,10 @@ class Dispatcher:
             self.replied_unknown[k] = day
             return "Thanks for your message. Someone from the team will get back to you."
 
+        if msg.edited:
+            # The first version has been acted on already; taking the new one as a new message would do it twice.
+            return ("I saw you edited a message, but I'd already read the first version. Send the change as a new "
+                    "message, for example \"actually it was 45 students\" or \"make it shorter\".")
         for pre in self.preprocessors:
             early = pre(person, msg)
             if early is not None:
@@ -156,6 +164,7 @@ class Dispatcher:
         # 1. Answer to a read-back?
         if k in self.pending and (YES.match(text) or NO.match(text)) and self.expecting(person, "readback"):
             pr = self.pending.pop(k)
+            self.last_question.pop(person, None)
             if NO.match(text):
                 return "Okay, not recorded. Tell me what to change."
             kind = "decision" if pr.act is Act.DECISION else "commitment"
@@ -179,6 +188,7 @@ class Dispatcher:
         # 1c. Answer to "I'll note an upcoming session ...".
         if k in self.pending_upcoming and (YES.match(text) or NO.match(text)) and self.expecting(person, "upcoming"):
             a = self.pending_upcoming.pop(k)
+            self.last_question.pop(person, None)
             if NO.match(text):
                 return "Okay, not noted."
             self.activities.append(a)
@@ -335,6 +345,7 @@ class Dispatcher:
         else:
             return None                         # something else: handle as a normal message
         self.pending_intake.pop(k)
+        self.last_question.pop(person, None)
         self.recent_session[k] = (r.activity.id, datetime.now(timezone.utc))
         self.events.publish(Event(type="activity.confirmed", source="pa", subjects=(subject,),
                                   payload={"by": person}))

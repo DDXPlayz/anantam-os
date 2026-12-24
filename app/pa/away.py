@@ -36,7 +36,8 @@ DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b")
 REASONS = ("money", "legal or registration", "children", "press", "a lead wants a call soon", "system failure")
 
 AWAY = re.compile(r"^(?:arthur,?\s*)?(?:i'?m|i am|im|i'll be|ill be|i will be)\s+(?:away|travell?ing|on (?:a )?trip|"
-                  r"on leave|off|out)\b(?P<rest>.*)$|^away mode(?: on)?\b(?P<rest2>.*)$|^going away\b(?P<rest3>.*)$",
+                  r"on leave|off|out)\b(?P<rest>.*)$|^away mode(?: on)?\b(?P<rest2>.*)$|^going away\b(?P<rest3>.*)$|"
+                  r"^away\s+(?P<rest4>(?:until|till|til|for)\b.*)$",
                   re.I)
 BACK = re.compile(r"^(?:arthur,?\s*)?(?:i'?m back|i am back|im back|back now|i'?m home|away mode off|"
                   r"end away mode|stop away mode)\b", re.I)
@@ -96,7 +97,7 @@ def parse_away(text: str, today: date) -> tuple[bool, date | None, str | None]:
     m = AWAY.match(text.strip())
     if not m:
         return False, None, None
-    rest = (m.group("rest") or m.group("rest2") or m.group("rest3") or "").strip(" .!,")
+    rest = (m.group("rest") or m.group("rest2") or m.group("rest3") or m.group("rest4") or "").strip(" .!,")
     until = UNTIL.search(rest)
     if until:
         back_on = parse_new_date(until.group("when").lower().strip(), today)

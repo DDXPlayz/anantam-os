@@ -45,7 +45,8 @@ class TestFlow(unittest.TestCase):
         later = datetime.now(timezone.utc) + timedelta(days=2)
         self.assertEqual(self.org.send_personal_reminders(later), 1)
         to, text, buttons = self.tg.sent[-1]
-        self.assertEqual((to, text), ("100", "Reminder: call Priya"))
+        self.assertEqual(to, "100")
+        self.assertTrue(text.startswith("Reminder: call Priya (it was due "))      # two days late, and said so
         self.assertIn("hour", self.say(button=buttons[0]))               # snoozed from now
         now = datetime.now(timezone.utc)
         self.assertEqual(self.org.send_personal_reminders(now + timedelta(minutes=30)), 0)

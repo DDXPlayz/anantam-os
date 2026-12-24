@@ -962,6 +962,8 @@ def attach_work(org, context) -> None:
             return "Building happens in a development session, never on the server."
         return ""
 
+    org.setup_gap = setup_gap
+
     def department_status(person: str) -> list[dict]:
         out = []
         for dept, purpose in DEPARTMENTS.items():

@@ -25,7 +25,8 @@ READ_BACK = {"mandate", "autonomy", "pipeline", "campaign"}
 CONFIRM = re.compile(r"confirm(?:ed)?")
 
 START = re.compile(r"(?:(?:what(?:'s| is| are)?|whats|show me|start|let'?s do)\s+)?(?:my |the )?(?:reviews?|approvals)"
-                   r"(?: please)?|what(?:'s| is|s) waiting(?: for me)?")
+                   r"(?: please)?|what(?:'s| is|s) waiting(?: for me)?|"
+                   r"(?:approved?|accept|reject)(?: (?:it|this|that|them|all|everything|all of them))?(?: please)?")
 APPROVE = re.compile(r"(?:yes[, ]+)?approved?(?: it| this| that)?")
 REJECT = re.compile(r"reject(?:ed)?(?: it| this| that)?")
 SKIP = re.compile(r"skip(?: it| this| that)?(?: one)?|next(?: one)?|later")
@@ -132,7 +133,7 @@ class Talk:
         before = {id(m) for m in state.outbox.messages}
         org, person = getattr(state, "org", None), state.dispatcher.team.get(chat, "")
         old = {n.id for n in org.notices.items} if org is not None else set()
-        reply = state.dispatcher.handle(msg)
+        reply = state.answer(msg)
         mine = [m for m in state.outbox.messages
                 if id(m) not in before and (m.channel, m.to) == (channel, sender)]
         state.outbox.messages = [m for m in state.outbox.messages if m not in mine]

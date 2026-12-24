@@ -45,7 +45,8 @@ def words(text: str) -> set[str]:
     out = set()
     for w in re.findall(r"[a-z0-9\u0900-\u097f]{2,}", text.lower()):
         if w not in STOP:
-            out.add(w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w)
+            w = w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w
+            out.add(re.sub(r"(?<=[a-z]{4})(?:ing|ed)$", "", w))       # "posting" finds "post daily"
     return out
 
 
@@ -206,7 +207,9 @@ def attach_recall(org) -> None:
                 new, _ = pending.pop(person)
                 remember(org, person, new)
                 return f"I'll remember both. New: {new}"
-        m = re.match(r"^\s*(?:please\s+)?remember(?:\s+that|\s*:)\s*(?P<what>.{4,400})$", text, re.I | re.S)
+        m = re.match(r"^\s*(?:please\s+)?remember(?:\s+that|\s*:|\s+(?!when\b|to\b|about\b|if\b|how\b|the time\b|"
+        r"last\b))\s*"
+                     r"(?P<what>.{4,400})(?<!\?)$", text, re.I | re.S)
         if m:
             if not org.access.can(person, "decisions.founder"):
                 return "Only the founder can set what every department follows."
