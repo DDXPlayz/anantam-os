@@ -14,7 +14,8 @@ Chat:
 from __future__ import annotations
 
 import re
-from datetime import datetime, time, timedelta, timezone
+from collections.abc import Callable
+from datetime import date, datetime, time, timedelta, timezone
 
 from app.channels.senders import Button
 from app.core.events import Event
@@ -34,6 +35,11 @@ from app.workflows.work import Capability, Goal, Step, WorkBoard, WorkItem, Work
 
 IST = timezone(timedelta(hours=5, minutes=30))
 S = WorkStatus
+# A session named by when it was, not by what it was about.
+SESSION_SAID = re.compile(r"(?:(?:the|our|my|your)\s+)?(?P<when>last|latest|most recent|recent|yesterday(?:'?s)?|"
+                          r"today(?:'?s)?|this (?:morning|afternoon|evening)(?:'?s)?)"
+                          r"(?:\s+(?:sessions?|workshops?|class(?:es)?|events?|activity|visit|day|photos?|pictures?))?",
+                          re.I)
 
 # The departments people see, and what each is for. "support" ones do their work inside the others.
 DEPARTMENTS = {
@@ -155,6 +161,66 @@ def attach_work(org, context) -> None:
         return context()
 
     # -- social -----------------------------------------------------------------------------------
+    def going_out(r) -> Step:
+        """An approved post, until it is out."""
+        out = org.publisher.published.get(r.id)
+        if out == "manual":
+            return with_handoff(f"post:{r.id}", "Posted by hand") or Step(S.NEEDS_PERSON, "to be posted by hand")
+        if out:
+            return done(f"Posted on {r.action.channel}", post=str(out))
+        at = org.planner.schedule.get(r.id)
+        if at:
+            return Step(S.SCHEDULED, f"goes out {datetime.fromisoformat(at).astimezone(IST):%a %d %b %H:%M}")
+        return Step(S.SCHEDULED, "posting is paused: say 'resume'" if org.publisher.paused() else "about to be posted")
+
+    def session_said(topic: str) -> Callable[[date], bool] | None:
+        """ "the last session", "yesterday's workshop": which days that can be. None when a real topic was given."""
+        m = SESSION_SAID.fullmatch(topic.strip())
+        if m is None:
+            return None
+        today, said = board.clock().astimezone(IST).date(), m.group("when").lower()
+        if said.startswith("yesterday"):
+            return lambda d: d == today - timedelta(days=1)
+        if said.startswith(("today", "this")):
+            return lambda d: d == today
+        return lambda d: d <= today
+
+    def photos_start(w: WorkItem, inputs: dict) -> Step:
+        """A reel or a photo dump from the photo library. It waits in the studio to be looked at before it is sent."""
+        from app.studio.service import StudioError
+        studio, topic = getattr(org, "studio", None), w.params.get("topic") or "the last session"
+        if studio is None:
+            return failed("the photo library isn't set up on this computer")
+        kind = "reel" if w.params.get("kind") == "reel" else "dump"
+        when, event = session_said(topic), ""
+        if when is not None:
+            held = [e for e in studio.lib.events()
+                    if e["photos"] and e["day"] and when(date.fromisoformat(e["day"][:10]))]
+            if not held:
+                return failed(f"there are no photos from {topic} in the photo library. Add them in the Social Studio, "
+                              "under Photos, then ask again")
+            event, topic = held[0]["id"], held[0]["name"]                # the newest comes first
+        try:
+            d = studio.studio.create(w.by or org.founders()[0], brief=topic, kind=kind, event=event)
+        except StudioError as exc:
+            return failed(str(exc))
+        what = "reel" if kind == "reel" else "photo dump"
+        return Step(S.WITH_AI, "being made in the Social Studio", {"draft": d["id"]},
+                    {"reply": f"I'm making a {what} from {topic}. It will be in the Social Studio, under Posts, for "
+                              "you to look at. It isn't sent for approval until you say so there."})
+
+    def photos_follow(w: WorkItem) -> Step:
+        d = org.studio.studio.draft(w.refs.get("draft", "")) if getattr(org, "studio", None) else None
+        if d is None:
+            return Step(S.CANCELLED, "deleted in the Social Studio")
+        if d["request"]:
+            return with_request(d["request"], going_out)
+        if d["status"] == "making":
+            return Step(S.WITH_AI, "being made in the Social Studio")
+        if d["status"] == "failed":
+            return failed(d["problem"] or "it could not be made")
+        return Step(S.NEEDS_PERSON, "ready in the Social Studio, under Posts: look at it, then send it for approval")
+
     def post_start(w: WorkItem, inputs: dict) -> Step:
         plan = inputs.get("plan") or {}
         topic = w.params.get("topic") or plan.get("first_post") or ""
@@ -162,6 +228,14 @@ def attach_work(org, context) -> None:
             topic = plan.get("message") or w.title  # a number the plan made up never reaches a caption
         if not topic:
             return failed("I don't know what the post is about")
+        when = session_said(topic)
+        if when is not None:
+            held = [a for a in org.dispatcher.activities
+                    if when(a.on) and a.status.value not in ("cancelled", "postponed")]
+            if not held:
+                return failed(f"I have no record of {topic}. Say what it was about, for example: make a post about "
+                              "the robotics day at Sector 15")
+            topic = max(held, key=lambda a: a.on).description
         rid, reply = org.start_post(w.by or org.founders()[0], topic, w.params.get("channel") or "instagram")
         return post_follow(w, rid, reply)
 
@@ -180,20 +254,7 @@ def attach_work(org, context) -> None:
         if not p.get("request"):
             return failed(p.get("error") or "no draft came back")
 
-        def approved(r) -> Step:
-            out = org.publisher.published.get(r.id)
-            if out == "manual":
-                return with_handoff(f"post:{r.id}", "Posted by hand") or Step(S.NEEDS_PERSON, "to be posted by hand")
-            if out:
-                return done(f"Posted on {r.action.channel}", post=str(out))
-            at = org.planner.schedule.get(r.id)
-            if at:
-                return Step(S.SCHEDULED, f"goes out {datetime.fromisoformat(at).astimezone(IST):%a %d %b %H:%M}")
-            return Step(
-                S.SCHEDULED, "posting is paused: say 'resume'" if org.publisher.paused() else "about to be posted"
-            )
-
-        step = with_request(p["request"], approved)
+        step = with_request(p["request"], going_out)
         step.refs.update(refs)
         if reply:
             step.result.setdefault("reply", reply)
@@ -698,6 +759,15 @@ def attach_work(org, context) -> None:
             post_start,
             post_follow,
             {"topic": "what the post is about", "channel": "optional: instagram, linkedin or x"},
+        ),
+        Capability(
+            "social.photos",
+            "social",
+            "make a reel or a photo dump from photos in the library",
+            posts,
+            photos_start,
+            photos_follow,
+            {"kind": "reel or dump", "topic": "the event or what it is about"},
         ),
         Capability("social.plan", "social", "plan next week's posts", posts, plan_start, plan_follow),
         Capability(

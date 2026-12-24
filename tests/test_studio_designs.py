@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from app.channels.model import InboundMessage
+from app.pa.intents import recognise
 from app.studio.pipeline import LAYOUTS, Pipeline, PipelineError
 from tests.test_studio import Base, fake_pack
 
@@ -381,6 +383,61 @@ class TestPackCommands(unittest.TestCase):
             (root / "pipeline" / "feedback.py").unlink()
             with self.assertRaises(PipelineError):
                 p.review("x", "approved", "y")
+
+
+
+class TestAskedInChat(Base):
+    """ "Make a reel from yesterday's session", "write me a caption for the last session"."""
+
+    def say(self, text):
+        return self.org.dispatcher.handle(InboundMessage("telegram", "100", text=text)) or ""
+
+    def work(self):
+        self.org.deliver()
+        return max(self.org.work.items.values(), key=lambda w: int(w.id[1:]))
+
+    def test_the_words_people_use(self):
+        for text, want in {
+            "make a reel from yesterday's session": ("social.photos", "reel", "yesterday's session"),
+            "make a reel": ("social.photos", "reel", "the last session"),
+            "create a photo dump of the robotics day": ("social.photos", "dump", "the robotics day"),
+            "please make an instagram carousel from the last workshop": ("social.photos", "dump", "the last workshop"),
+        }.items():
+            i = recognise(text)
+            self.assertEqual((i.action, i.params["kind"], i.params["topic"]), want, text)
+        i = recognise("write me a caption for the last session")
+        self.assertEqual((i.action, i.params["topic"]), ("social.post", "the last session"))
+        self.assertNotEqual(getattr(recognise("write a new caption for this post"), "action", ""), "social.post")
+
+    def test_a_photo_dump_from_the_last_session(self):
+        self.drop(5, "Older day", day="2026:11:02")
+        self.drop(5, "Robotics Day", start=10)
+        self.assertIn("Robotics Day", self.say("make a photo dump from the last session"))
+        [d] = self.get("/drafts")["drafts"]
+        self.assertEqual((d["kind"], self.s.lib.event(d["event"])["name"]), ("dump", "Robotics Day"))
+        self.s.studio.drain()
+        w = self.work()
+        self.assertEqual(w.status.value, "needs_person")
+        self.assertFalse(self.org.desk.pending())                       # nothing is sent until someone has looked
+        self.post(f"/drafts/{d['id']}/submit")
+        self.assertEqual(self.work().status.value, "needs_approval")
+
+    def test_no_photos_from_that_day_says_so(self):
+        self.drop(5, day="2025:11:02")
+        self.say("make a reel from yesterday's session")
+        w = self.work()
+        self.assertEqual(w.status.value, "failed")
+        self.assertIn("no photos from yesterday's session", w.note)
+        self.assertEqual(self.get("/drafts")["drafts"], [])
+
+    def test_a_caption_for_the_last_session_is_about_that_session(self):
+        self.say("write me a caption for the last session")
+        self.assertIn("no record of the last session", self.work().note)
+        self.say("session done with 30 kids at Moonlight school")
+        self.say("yes")
+        self.say("write me a caption for the last session")
+        [r] = self.org.post_requests.values()
+        self.assertIn("Moonlight", r["topic"])
 
 
 if __name__ == "__main__":

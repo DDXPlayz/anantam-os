@@ -35,7 +35,7 @@ schedules them.
       │            (app/workflows/work.py, app/wiring_work.py, ADR-0019)
       │
  Studio            app/studio/: the photo library (drop, sort, score, label), choosing photos, drafts and the bridge
-      │            to the private design pipeline; wired in app/wiring_studio.py, API app/api/studio.py (ADR-0018)
+      │            to the private design pipeline; wired in app/wiring_studio.py, API app/api/studio.py (ADR-0018, ADR-0020)
       │
  Workflows         app/workflows/: approvals desk, hand-offs, graduated autonomy, watchdog, Claude lane
       │            and its in-server worker (ADR-0016), scheduler

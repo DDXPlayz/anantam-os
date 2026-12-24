@@ -78,6 +78,13 @@ def _post(m: re.Match, text: str) -> Intent:
     )
 
 
+def _from_photos(m: re.Match, text: str) -> Intent:
+    kind = "reel" if m.group("kind").lower().startswith("reel") else "dump"
+    topic = _topic(m.group("topic") or "") or "the last session"
+    return Intent("social.photos", f"{'Reel' if kind == 'reel' else 'Photo dump'}: {topic}",
+                  {"kind": kind, "topic": topic})
+
+
 def _email(m: re.Match, text: str) -> Intent | None:
     to, why, said = _topic(m.group("to")), _topic(m.group("why") or ""), m.groupdict()
     group = re.fullmatch(
@@ -164,6 +171,18 @@ RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
             r"(?P<channel>instagram|insta|ig|linkedin|twitter|x|social(?: media)?)?\s*post\s+(?:something\s+)?"
             r"(?:about|on|for|announcing|celebrating|saying|thanking)\s+(?P<topic>.{3,})$",
             _post,
+        ),
+        (
+            rf"^{MAKE}\s+(?:me\s+|us\s+)?(?:an?\s+|one\s+|the\s+)?(?:new\s+|quick\s+|short\s+)?"
+            r"(?P<channel>instagram|insta|ig|linkedin|twitter|x)?\s*captions?\s+(?:for|about|on)\s+"
+            r"(?!(?:this|that|the|my|our) (?:\w+ )?(?:posts?|drafts?|reels?|cards?|one)\b)(?P<topic>.{3,})$",
+            _post,
+        ),
+        (
+            rf"^{MAKE}\s+(?:me\s+|us\s+)?(?:an?\s+|one\s+|the\s+)?(?:new\s+|quick\s+|short\s+)?"
+            r"(?:instagram\s+|insta\s+|ig\s+)?(?P<kind>reels?|(?:photo\s+)?(?:dump|carousel))"
+            r"(?:\s+(?:from|about|of|for|on|with|using)\s+(?P<topic>.{3,}))?$",
+            _from_photos,
         ),
         # -- content -----------------------------------------------------------------------------------
         (
