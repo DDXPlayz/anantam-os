@@ -13,4 +13,3 @@ Tests: `tests/test_reliability.py`, `tests/test_everyday.py`.
 - No undo. No calls or messages to people outside the team. No live lookups.
 - An email can go out twice if the computer dies between sending and saving.
 - One worker handles messages in order; a slow AI answer holds others up for up to 40 seconds.
-- An opt-out that comes from a colleague's address blocks the lead, but not the colleague's own address.

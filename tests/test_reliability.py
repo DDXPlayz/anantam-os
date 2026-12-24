@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+from collections import Counter
 from datetime import datetime, timezone
 from unittest import mock
 
@@ -241,6 +242,18 @@ class ReadingEmail(unittest.TestCase):
         self.assertIn("login failed", pool.read_errors[0])
         with self.assertRaises(EmailError):
             MailboxPool([], [Reader("b", None)], lambda *a: 1).fetch_unseen()
+
+
+class OptOut(Org):
+    def test_colleague_opting_out_blocks_both_addresses(self):
+        o = self.org.outreach
+        lead = o.add_lead("Acme", "csr@acme.example.org", "csr", "funds STEM", "test")
+        lead = lead if hasattr(lead, "touches") else o.by_email("csr@acme.example.org")
+        lead.touches.append({"on": "2026-12-01", "kind": "email", "message_id": "<ours@x>"})
+        m = parse_email(b"From: Ravi <Ravi@acme.example.org>\nSubject: Re: hi\nMessage-ID: <2@x>\n"
+                        b"In-Reply-To: <ours@x>\nContent-Type: text/plain\n\nNo thanks, please remove me.")
+        o._read_one(m, datetime.now(timezone.utc), Counter(), [])
+        self.assertLessEqual({"csr@acme.example.org", "ravi@acme.example.org"}, self.org.gate.do_not_contact)
 
 
 class WaitingForAI(unittest.TestCase):
