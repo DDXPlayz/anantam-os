@@ -52,6 +52,10 @@ Everyday questions: "what do I have today", "how many kids have we reached", "an
 Corrections: "actually it was 45 students", "make it shorter", "post it on Friday at 6pm" (the newest draft),
   "say that again", "undo" (your last step), "what can you undo".
 Jobs for the team: "ask Asha to print the posters by Friday".
+Pages: a photo with "read this", or a PDF, and I read it here on your computer. Then "notes from this page",
+  "keep this page as Rent letter", "pages", "find rent in my pages", "forget page 2".
+Look things up: "weather in Noida on Friday", "will it rain tomorrow", "air quality", "headlines",
+  "news about robotics", "500 dollars in rupees", "look up photosynthesis" (Wikipedia).
 Consent: "consent: last session | social" once every student's guardian form is signed (faces stay blurred
   until then); "consent withdrawn: last session" to undo; "delete photos: last session" if a parent or
   school asks (originals with faces are deleted automatically after 90 days anyway).

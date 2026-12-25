@@ -18,6 +18,7 @@ from app.workflows.approvals import action_label
 
 TEXT_PER_MINUTE = 30
 VOICE_PER_MINUTE = 10
+PAGES_PER_MINUTE = 10
 MAX_AUDIO = 5 * 1024 * 1024
 REVIEW_IDLE = timedelta(minutes=15)
 # Too big to approve after a short summary: an email batch is read on screen; standing and policy-level

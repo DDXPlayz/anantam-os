@@ -27,6 +27,7 @@ class Settings:
     domain: str | None = os.environ.get("ANANTAM_DOMAIN")  # undecided
     instagram_handle: str | None = os.environ.get("INSTAGRAM_HANDLE") or None  # undecided
     timezone: str = "Asia/Kolkata"
+    city: str = _env("HOME_CITY", "New Delhi")            # "what's the weather" without a place means here
     # Q6, answered yes by the founder on 1 Dec 2026 (ADR-0002): confidential data (emails, meeting
     # audio; never children's data) may go to Groq and Cloudflare. Set the env var to 0 to withdraw.
     allow_confidential_on_groq: bool = os.environ.get("ALLOW_CONFIDENTIAL_GROQ", "1") == "1"

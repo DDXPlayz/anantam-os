@@ -1058,7 +1058,8 @@
 
       // What Arthur says aloud: the first sentences, not a whole brief.
       function speechText(text) {
-        const flat = String(text || '').replace(/\s+/g, ' ').trim();
+        // A page's own words stay on the screen: only what comes before them is spoken (a browser voice may be online).
+        const flat = String(text || '').split('--- what it says ---')[0].replace(/\s+/g, ' ').trim();
         if (flat.length <= 260) return flat;
         const parts = flat.match(/[^.!?]+[.!?]+/g) || [flat];
         let out = '';
@@ -1486,6 +1487,33 @@
         });
       }
 
+      // PAGE button: a photo, scan or PDF, read on Arthur's own computer (ADR-0024).
+      const pageInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,.heic,.heif,.pdf,application/pdf' });
+      document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-page-pick]')) pageInput.click(); });
+      pageInput.addEventListener('change', () => { const f = pageInput.files[0]; pageInput.value = ''; if (f) sendPage(f); });
+      async function postPage(file) {
+        const r = await fetch('/dashboard/talk/page?name=' + encodeURIComponent(file.name.slice(0, 200)), { method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/octet-stream', 'X-CSRF': LIVE.csrf }, body: file });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || 'That page did not go through.');
+        return (j.messages || []).join('\n\n') || 'Done.';
+      }
+      function sendPage(file) {
+        if (state.killSwitch || !state.connected) { showToast('Blocked: kill switch active or offline.', 'error'); return; }
+        cancelArthurSpeech();
+        const conv = state.conversations[0];
+        conv.messages.push({ id: 'u-' + Date.now(), role: 'user', source: 'text', time: nowIst(), text: 'Read this page: ' + file.name });
+        state.activeView = 'conversations'; renderNav();          // the whole page fits there, not in the feed
+        setOrbState('PROCESSING', 'READING THE PAGE...'); saveConversation(); renderWorkspace();
+        postPage(file).then(reply => {
+          conv.messages.push({ id: 'a-' + Date.now(), role: 'arthur', source: 'system', time: nowIst(), text: reply });
+          saveConversation(); renderWorkspace(); speakArthur(reply);
+        }).catch(err => {
+          conv.messages.push({ id: 'a-' + Date.now(), role: 'arthur', source: 'system', time: nowIst(), text: err.message });
+          setOrbState('ERROR', 'THE PAGE WAS NOT READ'); saveConversation(); renderWorkspace();
+        });
+      }
+
       // An approval card inside the conversation or under the command bar: the same real decision as the Approvals page.
       function approvalCardHtml(id) {
         const a = state.approvals.find(x => x.id === id);
@@ -1599,6 +1627,7 @@
               <div id="live-heard-ribbon" class="font-tech text-xs text-crimson-hot min-h-[16px]">${state.voice.lastHeardRaw ? 'HEARD: "' + escapeHtml(state.voice.lastHeardRaw) + '"' : ''}</div>
               <form id="cmd-form" class="w-full flex items-center gap-2 pt-2">
                 <input id="cmd-input" type="text" placeholder='Type a command or say "Arthur"...' class="flex-1 bg-black/70 border border-crimson/35 focus:border-crimson-bright rounded-xl px-4 py-2.5 text-sm font-tech text-white outline-none" />
+                <button type="button" data-page-pick title="Read a photo, scan or PDF" aria-label="Read a photo, scan or PDF" class="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-hud text-[10px] tracking-widest">PAGE</button>
                 <button type="submit" class="px-5 py-2.5 rounded-xl bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-widest">SEND</button>
               </form>
             </div>
@@ -1660,7 +1689,8 @@
 
                 <form id="cmd-form" class="w-full mt-2 flex items-center gap-2">
                   <input id="cmd-input" type="text" placeholder='Type a command or say "Arthur"...' class="flex-1 bg-black/65 border border-crimson/30 focus:border-crimson-bright rounded-lg px-3.5 py-2 text-xs sm:text-sm font-tech text-white placeholder-[#626266] outline-none" />
-                  <button type="submit" class="px-4 py-2 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-[0.2em] transition-colors">SEND</button>
+                  <button type="button" data-page-pick title="Read a photo, scan or PDF" aria-label="Read a photo, scan or PDF" class="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-hud text-[10px] tracking-widest">PAGE</button>
+                <button type="submit" class="px-4 py-2 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-[0.2em] transition-colors">SEND</button>
                 </form>
 
                 <div class="w-full mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
@@ -1791,7 +1821,8 @@
             </div>
             <form id="conv-form" class="p-4 border-t border-crimson/20 flex gap-2 bg-black/40">
               <input id="conv-input" type="text" placeholder="Message Arthur..." class="flex-1 bg-black/70 border border-white/15 focus:border-crimson-bright rounded-lg px-4 py-2 text-sm font-tech text-white outline-none" />
-              <button type="submit" class="px-5 py-2 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-widest">SEND</button>
+              <button type="button" data-page-pick title="Read a photo, scan or PDF" aria-label="Read a photo, scan or PDF" class="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-hud text-[10px] tracking-widest">PAGE</button>
+                <button type="submit" class="px-5 py-2 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-widest">SEND</button>
             </form>
           </div>
         `;

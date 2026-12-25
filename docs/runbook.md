@@ -138,6 +138,13 @@ Public addresses are refused by the code.
 - Put the private history file under `data/track-record/` (git ignores it) and set `TRACK_RECORD_PATH`. In chat say
   `track record`, remove anything wrong with `drop from track record: 3b`, then `confirm track record`.
 
+## Reading pages and looking things up (ADR-0024)
+
+1. Run Install-Arthur again (or `pip install -r requirements.txt`): the page reader is a new package, about 100 MB.
+2. In Telegram or WhatsApp, send a photo with "read this", or a PDF. On the screens, use the **PAGE** button.
+3. "What's the weather" means `HOME_CITY` in `.env`. `LIVE_LOOKUPS=0` switches weather, news and the rest off.
+4. For handwriting and Hindi, set up the local vision model (`WORKER_URL`, `MODEL_PC_VISION`).
+
 ## The Social Studio and the photo drive (ADR-0018, ADR-0020)
 
 1. `pip install -r requirements.txt` again: iPhone photos (HEIC) need one more package.
