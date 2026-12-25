@@ -16,3 +16,9 @@
   (https://www.aakashweb.com/articles/google-news-rss-feed-url/). No official documentation, so it could change.
 - Wikipedia: the action API (`https://en.wikipedia.org/w/api.php`), one call for search and summary.
 - Live scores, share prices, traffic: no free source with clear permission was found.
+
+## What the live services really answered (25 Dec, from the cloud machine)
+- All five answered in the shapes the code expects.
+- Open-Meteo's place index knows Indian cities by today's names only ("Bangalore" is a suburb of Karachi, "Gurgaon" a
+  hamlet), and lists airports and near-matches ("Leh" gives Le Havre first). `RENAMED` and `Lookups.place` handle this.
+- Wikipedia limits anonymous requests by network address: it refused several with code 429 on the shared cloud address.
