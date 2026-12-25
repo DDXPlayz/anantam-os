@@ -84,7 +84,8 @@ Wiring: `app/wiring.py` builds the org, and the `app/wiring_*.py` files attach e
 - **A request in plain words:**
   - "Find grants we can apply for" is recognised by a rule and becomes a numbered item for one department.
   - Its state is read from the AI job, approval card or hand-off behind it, and shown on every screen.
-  - "Increase our visibility" becomes a goal: six items, each building on the ones before, saved across restarts.
+  - "Increase our visibility" becomes a goal: a plan, the steps that suit it (ADR-0025) and a count at the end,
+    each building on the ones before, saved across restarts.
 - **Self-care:** the watchdog checks the Claude lane, delivery, jobs, posting and bounce rate. It tells the
   founder once, and pauses outreach itself if bounces get dangerous.
 

@@ -164,8 +164,10 @@ keeps no second copy.
 
 - Ask in your own words: "find us sponsors", "write an email to Asha at Acme about the kits", "critique our pitch". Arthur
   answers with a number. `work` lists what is under way; `W12`, `retry W12` and `cancel W12` do what they say.
-- "Increase our visibility over the next month" starts a goal. `goals`, `G1`, `stop G1`. If a step fails the rest wait:
-  `retry W3` or `skip W3`.
+- "Increase our visibility over the next month" starts a goal; `goal: ...` starts one in any words. The steps are chosen
+  for it (ADR-0025): from your words at once, then by the strategist's plan. `goals`, `G1`, `stop G1`,
+  `add grants to G1`, `skip W3`. Say "no press" in the goal and there is none. If a step fails the rest wait: `retry W3`
+  or `skip W3`. A plan no AI has written after 6 hours is passed over, and the steps go on.
 - `remember: ...` is followed by every department. `what do you remember` lists it, `forget 2` takes one back.
 - `python -m tools.voice_check` checks the voice and listening servers on the PC against each other.
 - No Telegram linked? Messages wait under Operations on the screen, or say `notices`.

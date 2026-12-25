@@ -36,7 +36,7 @@ worked, but only from their own timers and typed commands, and nobody could see 
 ## Consequences
 
 - The rules know English phrasing. Hindi and Hinglish requests depend on the free model.
-- A goal always has the same six steps. Choosing the steps per goal can come later, once real goals show what is missing.
+- A goal always has the same six steps. (Changed by ADR-0025: the steps are chosen per goal.)
 - A crash in the second between an email leaving and the state being saved could send that one email again. The same was
   already true of campaign emails.
 - `app/wiring_work.py` is long. Each capability is a start and a follow function, side by side.
