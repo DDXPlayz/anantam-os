@@ -116,7 +116,7 @@ def attach_media(org, env: dict[str, str]) -> None:
         sender = org.senders.get(msg.channel)
         readable = name.lower().endswith((".txt", ".vtt", ".srt", ".docx")) or not name
         if not readable:
-            return ("I can read meeting transcripts (.txt, .vtt, .srt, .docx), photos and voice notes. "
+            return ("I can read PDFs, photographed pages, transcripts (.txt, .vtt, .srt, .docx) and voice notes. "
                     "For other files, tell me what they're for.")
         try:
             data = sender.download(msg.media_ids[i]) if sender and hasattr(sender, "download") else None

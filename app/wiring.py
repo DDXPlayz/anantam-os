@@ -433,6 +433,10 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     org.scheduler.add(Job("reminders", time(18, 43), org.send_reminders))
     from app.wiring_growth import attach_growth
     attach_growth(org, env)
+    from app.wiring_lookups import attach_lookups
+    from app.wiring_pages import attach_pages
+    attach_pages(org)                  # before the departments: "find ... in my pages" and "news about ..." are no work
+    attach_lookups(org, env)
     from app.wiring_pr import attach_pr
     attach_pr(org)
     from app.wiring_studio import attach_studio

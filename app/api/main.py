@@ -37,7 +37,8 @@ from app.channels.model import Outbox
 from app.config import settings
 from app.dashboard import views
 from app.dashboard.auth import COOKIE, SESSION_TTL, DashboardAuth, csrf_token
-from app.dashboard.talk import MAX_AUDIO, TEXT_PER_MINUTE, VOICE_PER_MINUTE, Talk
+from app.media.pages import MAX_BYTES as MAX_PAGE_FILE
+from app.dashboard.talk import MAX_AUDIO, PAGES_PER_MINUTE, TEXT_PER_MINUTE, VOICE_PER_MINUTE, Talk
 from app.pa.dispatcher import Dispatcher
 from app.voice.stt import hear as hear_recording
 
@@ -409,12 +410,13 @@ def create_app(state: AppState | None = None) -> FastAPI:
             raise HTTPException(status_code=429, detail="Too many messages at once. Give me a minute.")
         return person
 
-    async def read_limited(request: Request, limit: int) -> bytes:
+    async def read_limited(request: Request, limit: int,
+                           too_long: str = "That is too long. Keep it under a minute.") -> bytes:
         data = bytearray()
         async for chunk in request.stream():
             data += chunk
             if len(data) > limit:
-                raise HTTPException(status_code=413, detail="That is too long. Keep it under a minute.")
+                raise HTTPException(status_code=413, detail=too_long)
         return bytes(data)
 
     @app.post("/dashboard/talk")
@@ -447,6 +449,22 @@ def create_app(state: AppState | None = None) -> FastAPI:
         if not said:
             return {"messages": [problem], "buttons": [], "panel": None, "review": person in talk.reviews}
         return {**await state.run(talk.handle, state, person, said[:2000]), "heard": said[:2000]}
+
+    @app.post("/dashboard/talk/page")
+    async def talk_page(request: Request, name: str = Query("", max_length=200)) -> dict:
+        """A photographed page, a scan or a PDF, as the raw body: read on this computer, never kept unless asked."""
+        person = talker(request, "page", PAGES_PER_MINUTE)
+        org = state.org
+        if org is None or not hasattr(org, "page_taken"):
+            raise HTTPException(status_code=503, detail="Reading pages isn't available here.")
+        data = await read_limited(request, MAX_PAGE_FILE,
+                                  "That file is over 20 MB. Send a smaller photo or fewer pages.")
+        if not data:
+            raise HTTPException(status_code=400, detail="The file was empty.")
+        # Reading takes seconds: on its own thread, so nobody else's message waits for it.
+        page = await asyncio.to_thread(org.page_reader, data, name, state.router)
+        reply = await state.run(org.page_taken, person, page, name)
+        return {"messages": [reply], "buttons": [], "panel": None, "review": person in talk.reviews}
 
     @app.get("/dashboard/media/{asset_id}")
     def dashboard_media(asset_id: str, request: Request) -> FileResponse:

@@ -191,6 +191,7 @@
             <i data-lucide="mic" class="w-5 h-5 text-crimson-hot"></i>
           </button>
           <input id="sheet-cmd-input" type="text" placeholder='Ask Arthur anything...' class="flex-1 h-11 bg-black/70 border border-white/15 focus:border-crimson-bright rounded-xl px-3.5 text-sm font-tech text-white placeholder-[#6E7488] outline-none" />
+          <button type="button" data-page-pick title="Read a photo, scan or PDF" aria-label="Read a photo, scan or PDF" class="h-11 px-3 rounded-xl bg-white/10 text-white font-hud text-[10px] tracking-widest shrink-0">PAGE</button>
           <button type="submit" class="h-11 px-4 rounded-xl bg-crimson hover:bg-crimson-bright text-white font-hud text-[10px] tracking-widest shrink-0">SEND</button>
         </form>
       </div>
@@ -732,7 +733,8 @@
 
       // What Arthur says aloud: the first sentences, not a whole brief.
       function speechText(text) {
-        const flat = String(text || '').replace(/\s+/g, ' ').trim();
+        // A page's own words stay on the screen: only what comes before them is spoken (a browser voice may be online).
+        const flat = String(text || '').split('--- what it says ---')[0].replace(/\s+/g, ' ').trim();
         if (flat.length <= 260) return flat;
         const parts = flat.match(/[^.!?]+[.!?]+/g) || [flat];
         let out = '';
@@ -854,6 +856,30 @@
         liveTalk({ text }).then(j => afterReply(j, before)).catch(err => {
           state.messages.push({ role: 'arthur', time: nowIst(), text: err.message });
           setOrb('ERROR', 'COULD NOT REACH THE SERVER'); saveConversation(); updateSheetReply(); renderView();
+          setTimeout(() => { if (state.orbState === 'ERROR' && !state.killSwitch) setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); }, 2500);
+        });
+      }
+      // PAGE button: a photo, scan or PDF, read on Arthur's own computer (ADR-0024).
+      const pageInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,.heic,.heif,.pdf,application/pdf' });
+      document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-page-pick]')) pageInput.click(); });
+      pageInput.addEventListener('change', () => { const f = pageInput.files[0]; pageInput.value = ''; if (f) sendPage(f); });
+      async function postPage(file) {
+        const r = await fetch('/dashboard/talk/page?name=' + encodeURIComponent(file.name.slice(0, 200)), { method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/octet-stream', 'X-CSRF': LIVE.csrf }, body: file });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || 'That page did not go through.');
+        return (j.messages || []).join('\n\n') || 'Done.';
+      }
+      function sendPage(file) {
+        if (state.killSwitch) { showToast('Blocked: Kill switch is active.'); return; }
+        if (!state.connected) { showToast('Offline: could not reach Arthur.'); return; }
+        cancelSpeech();
+        state.messages.push({ role: 'user', time: nowIst(), text: 'Read this page: ' + file.name, source: 'text' });
+        setOrb('PROCESSING', 'READING THE PAGE...'); saveConversation(); updateSheetReply();
+        if (state.tab === 'chat') renderView();
+        const show = text => { state.messages.push({ role: 'arthur', time: nowIst(), text }); saveConversation(); updateSheetReply(); renderView(); };
+        postPage(file).then(reply => { show(reply); speakArthur(reply); }).catch(err => {
+          show(err.message); setOrb('ERROR', 'THE PAGE WAS NOT READ');
           setTimeout(() => { if (state.orbState === 'ERROR' && !state.killSwitch) setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); }, 2500);
         });
       }
@@ -1200,7 +1226,8 @@
               <!-- Quick Inline Command Bar -->
               <form id="mob-home-cmd" class="w-full mt-4 flex items-center gap-2">
                 <input id="mob-home-input" type="text" placeholder='Ask Arthur or say "Arthur"...' class="flex-1 h-11 bg-black/70 border border-crimson/35 focus:border-crimson-bright rounded-xl px-3.5 text-sm font-tech text-white placeholder-[#6D7386] outline-none" />
-                <button type="submit" class="h-11 px-4 rounded-xl bg-crimson active:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">SEND</button>
+                <button type="button" data-page-pick title="Read a photo, scan or PDF" aria-label="Read a photo, scan or PDF" class="h-11 px-3 rounded-xl bg-white/10 text-white font-hud text-[10px] tracking-widest shrink-0">PAGE</button>
+          <button type="submit" class="h-11 px-4 rounded-xl bg-crimson active:bg-crimson-bright text-white font-hud text-[10px] tracking-widest">SEND</button>
               </form>
 
               <!-- Tactile Quick Prompts -->
@@ -1386,7 +1413,8 @@
             </div>
             <form id="mob-chat-form" class="pt-2 flex gap-2">
               <input id="mob-chat-input" type="text" placeholder="Message Arthur..." class="flex-1 h-11 bg-black/75 border border-white/15 focus:border-crimson-bright rounded-xl px-3.5 text-sm font-tech text-white outline-none" />
-              <button type="submit" class="h-11 px-4 rounded-xl bg-crimson text-white font-hud text-[10px] tracking-widest">SEND</button>
+              <button type="button" data-page-pick title="Read a photo, scan or PDF" aria-label="Read a photo, scan or PDF" class="h-11 px-3 rounded-xl bg-white/10 text-white font-hud text-[10px] tracking-widest shrink-0">PAGE</button>
+          <button type="submit" class="h-11 px-4 rounded-xl bg-crimson text-white font-hud text-[10px] tracking-widest">SEND</button>
             </form>
           </div>
         `;
