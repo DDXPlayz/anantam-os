@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from app.departments.goal_steps import parse_steps
+
 PLAN_AUDIENCES = ("csr", "foundation", "school", "institute", "ngo", "brand", "media")
 
 PLAN = """You are the strategist of {org}, {about}. Turn the founder's goal into a short plan that the social, PR,
@@ -70,10 +72,19 @@ def bullets(text: str, most: int = 3) -> list[str]:
 
 def parse_plan(text: str) -> dict | None:
     s = sections(
-        text, ("AUDIENCE", "MESSAGE", "WHY", "THEMES", "FIRST POST", "PRESS ANGLE", "WRITE TO", "ASK", "MEASURE")
+        text,
+        ("AUDIENCE", "MESSAGE", "WHY", "THEMES", "FIRST POST", "PRESS ANGLE", "WRITE TO", "ASK", "MEASURE", "STEPS"),
     )
+    s = {k: "" if re.fullmatch(r"\W*(?:none|n/?a)?\W*", v, re.I) else v for k, v in s.items()}
+    steps = parse_steps(s.get("STEPS", ""))
     kind = next((a for a in PLAN_AUDIENCES if re.search(rf"\b{a}s?\b", s.get("WRITE TO", "").lower())), "")
-    if not all(s.get(k) for k in ("AUDIENCE", "MESSAGE", "FIRST POST", "PRESS ANGLE", "ASK")) or not kind:
+    need = {"AUDIENCE", "MESSAGE"}
+    if not steps:
+        need |= {"FIRST POST", "PRESS ANGLE", "ASK"}
+    else:  # only what the chosen steps will use
+        need |= {k for step, k in (("post", "FIRST POST"), ("press", "PRESS ANGLE"), ("email", "ASK")) if step in steps}
+    contacts = not steps or "partners" in steps or "email" in steps
+    if not all(s.get(k) for k in need) or (contacts and not kind):
         return None
     one = {
         k: " ".join(s.get(k, "").split())[:400]
@@ -89,6 +100,7 @@ def parse_plan(text: str) -> dict | None:
         "write_to": kind,
         "ask": one["ASK"],
         "measure": bullets(s.get("MEASURE", "")),
+        "steps": steps,
     }
 
 
@@ -98,11 +110,12 @@ def plan_text(p: dict) -> str:
         lines.append(f"Why now: {p['why']}")
     if p.get("themes"):
         lines.append("Themes: " + "; ".join(p["themes"]))
-    lines += [
-        f"First post: {p['first_post']}",
-        f"For the press: {p['press_angle']}",
-        f"Write to: {p['write_to']} ({p['ask']})",
-    ]
+    if p.get("first_post"):
+        lines.append(f"First post: {p['first_post']}")
+    if p.get("press_angle"):
+        lines.append(f"For the press: {p['press_angle']}")
+    if p.get("write_to"):
+        lines.append(f"Write to: {p['write_to']}" + (f" ({p['ask']})" if p.get("ask") else ""))
     if p.get("measure"):
         lines.append("We count: " + "; ".join(p["measure"]))
     return "\n".join(lines)

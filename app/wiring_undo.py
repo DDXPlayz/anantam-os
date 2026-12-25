@@ -220,7 +220,9 @@ def attach_undo(org) -> None:
         board = org.work
         if data.get("start"):
             sid = data["start"]
-            stopped = board.stop_goal(sid, person) if sid.startswith("G") else board.cancel(sid, person)
+            # a step of a goal is skipped, so the rest of the goal goes on without it
+            stopped = (board.stop_goal(sid, person) if sid.startswith("G") else
+                       board.items[sid].open and board.cancel(sid, person, skip=bool(board.items[sid].goal)))
             if not stopped:
                 raise CantUndo(f"{sid} has already finished. Nothing goes out without your approval.")
             left = [r for w in board.items.values() if sid in (w.id, w.goal)

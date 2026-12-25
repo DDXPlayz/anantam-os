@@ -17,8 +17,9 @@ group I only answer when you start with my name). These shortcuts also work:
 Ask for work: "make a post about ...", "find grants we can apply for", "write an email to Asha at Acme about ...",
   "find us sponsors", "press coverage for ...", "critique our pitch", "make a strategy to ...", "how are our posts
   doing". Each starts as a numbered item: "work" lists them, "W12" shows one, "retry W12", "cancel W12".
-Goals: "increase our visibility over the next month" → the departments work on it together, one step after another.
-  "goals", "G3", "stop G3". Drafts still come to you before anything goes out.
+Goals: "increase our visibility over the next month" → the steps are chosen for the goal, and departments build
+  on each other's work. "goal: ..." starts one in any words. "goals", "G3", "add grants to G3", "skip W4", "stop G3".
+  Drafts still come to you before anything goes out.
 Memory: "remember: never use exclamation marks" → every department follows it. "what do you remember", "forget 2",
   "what do we know about Acme".
 Reports: "session done, about 30 kids" (with photos or a voice note) → I record it, ask you to confirm, then
