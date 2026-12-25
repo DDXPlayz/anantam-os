@@ -121,8 +121,8 @@ class TestTwoSessionsOneDay(unittest.TestCase):
         d.handle(InboundMessage("telegram", "100", text="yes"))
         self.assertEqual(len(d.activities), 2)
         drafts = [req.draft for req in org.desk.pending()]
-        self.assertTrue(any(t.startswith("24 students") for t in drafts))
-        self.assertTrue(any(t.startswith("30 students") for t in drafts))
+        self.assertTrue(any("24 students" in t for t in drafts))
+        self.assertTrue(any("30 students" in t for t in drafts))
 
 
 if __name__ == "__main__":

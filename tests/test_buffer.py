@@ -69,7 +69,7 @@ class TestCrossPosting(unittest.TestCase):
         self.assertEqual(org.social.extra_channels, ["linkedin", "x"])
         by_channel = {r.action.channel: r for r in org.desk.pending()}
         self.assertEqual(set(by_channel), {"instagram", "linkedin", "x"})
-        self.assertIn("we'd love to connect", by_channel["linkedin"].draft)
+        self.assertIn(f"{org.settings.org_name} is {org.settings.about}.", by_channel["linkedin"].draft)
         self.assertLessEqual(len(by_channel["x"].draft), 270)
         self.assertIn("26 students", by_channel["x"].draft)
 

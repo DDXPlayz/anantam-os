@@ -81,8 +81,10 @@ class TestNotes(unittest.TestCase):
     def test_without_ai_nothing_is_lost(self):
         org, tg, _ = build(None)
         r = say(org, 100, "notes:\n- fix the grid\n- email two CSR teams\n- check the science fair")
-        self.assertIn("without AI summary", r)
-        self.assertEqual(len(org.open_backlog("other")), 3)
+        self.assertIn("Sorted by rules", r)
+        self.assertEqual({(b.department, b.text) for b in org.open_backlog()},
+                         {("social", "Fix the grid"), ("outreach", "Email two CSR teams"),
+                          ("opportunities", "Check the science fair")})
 
     def test_notes_by_voice(self):
         org, tg, _ = build(SUMMARY)

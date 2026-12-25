@@ -111,13 +111,15 @@ class Studio:
                  rules: Callable[[str], str] = lambda _c: "", retired: list[str] | None = None,
                  kit: BrandKit | None = None, on_change: Callable[[], None] = lambda: None,
                  on_words_wanted: Callable[[dict, str, str], None] | None = None,
-                 on_drawn: Callable[[dict], None] = lambda _d: None) -> None:
+                 on_drawn: Callable[[dict], None] = lambda _d: None,
+                 plain_caption: Callable[[str, str], str] | None = None) -> None:
         self.lib, self.pipeline = lib, pipeline
         self.name, self.about, self.hashtags = name, about, hashtags
         self.ask, self.consents, self.allowed, self.rules = ask, consents, allowed, rules
         self.retired = [*(retired or []), *pipeline.retired_names()]
         self.kit, self.on_change, self.on_words_wanted = kit or BrandKit(), on_change, on_words_wanted
         self.on_drawn = on_drawn
+        self.plain_caption = plain_caption or (lambda topic, _channel: f"{topic}.\n\n{self.hashtags}".strip())
         self.boards = lib.inner / "boards"
         self.errors: list[str] = []
         self._queue: deque[tuple[str, str]] = deque()
@@ -530,7 +532,7 @@ class Studio:
         ev = self.lib.event(d["event"])
         day = f"{date.fromisoformat(ev['day']):%d %B %Y}" if ev else ""
         return {"headline": short_headline(topic), "second": "", "detail": day,
-                "caption": f"{topic}.\n\n{self.hashtags}".strip()}
+                "caption": self.plain_caption(topic, d["channel"])}
 
     def take_words(self, did: str, words: dict, by: str) -> bool:
         """Fill in words, leaving everything a person wrote. True if anything on the picture changed."""

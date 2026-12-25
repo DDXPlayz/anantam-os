@@ -6,9 +6,8 @@ Tests: `tests/test_reliability.py`, `tests/test_everyday.py`.
 ## Still weak or not working
 
 - Never tried for real: microphone, the Windows app after these changes, Claude, free AI, email, Telegram, WhatsApp, posting.
-- Without AI, posts are template text, notes are not summarised, and "make it shorter" waits for a model.
 - "Write a caption" and "make a reel from yesterday's session" are only noted on a list (Social Studio's branch).
-- Page scanning is not built. Goals always run the same six steps. Hinglish covers common phrases only.
+- Page scanning is not built. Goals always run the same six steps. (Working without AI and longer Hinglish: done, ADR-0022.)
 - Face sign-in is a convenience: a video or mask can pass it.
 - No undo. No calls or messages to people outside the team. No live lookups.
 - An email can go out twice if the computer dies between sending and saving.

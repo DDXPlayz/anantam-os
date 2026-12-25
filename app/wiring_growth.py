@@ -382,6 +382,9 @@ def chat_command(org, person: str, msg, text: str) -> str | None:
         if not (name and audience and goal):
             return "Format: campaign: name | audience (csr, school, brand, foundation, media) | goal"
         out.propose_campaign(name, goal, audience, pitch_context(org))
+        if org.write_plain():
+            return ("No Claude is connected, so I wrote a plain version by rules. The email and both follow-ups are on "
+                    "the approval card; read it closely, because nothing is sent until you approve it.")
         org.save_state()
         return ("Claude will write it on the next lane run (your Claude Code). You'll get the full email and "
                 "follow-ups to approve before anything is sent.")

@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.core.facts import Sensitivity
+from app.pa import hinglish
 from app.pa.speech_acts import BRAINSTORM, PROPOSAL, Act, classify
 from app.router.policy import CallResult, Priority, Router
 
@@ -71,6 +72,8 @@ def _post(m: re.Match, text: str) -> Intent:
     if tail:
         channel, topic = channel or tail.group(1).lower(), topic[: tail.start()]
     channel = CHANNELS.get(channel, "instagram")
+    if re.search(r"\bthanking\s+" + re.escape(topic), text, re.I):
+        topic = f"thank you to {topic}"          # "a post thanking our volunteers" is not a post about them
     return Intent(
         "social.post",
         f"{channel.capitalize() if channel != 'x' else 'X'} post: {topic}",
@@ -300,27 +303,6 @@ RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
 ]
 
 
-# Hinglish, for the requests made most. The verb comes last: "hackathon ke baare mein ek post banao".
-_DO = (r"(?:bana(?:o|na|do|dijiye|iye)?|likh(?:o|na|do)?|taiyaa?r kar(?:o|do)?|dh(?:oo?|u)ndh?(?:o|na|do)?|"
-       r"khoj(?:o|na|do)?|chahiye)")
-_DO = rf"{_DO}(?:\s+(?:do|de|dena|dijiye|hai|hain|na))?"
-HINDI_RULES: list[tuple[re.Pattern, Callable[[re.Match, str], Intent | None]]] = [
-    (re.compile(p, re.I), make)
-    for p, make in [
-        (rf"^(?P<topic>.+?)\s+(?:ke (?:baa?re|bare) (?:mein|me|mai)|par|pe|ka|ki|ke liye)\s+(?:ek\s+)?"
-         rf"(?P<channel>instagram|insta|ig|linkedin|twitter|x)?\s*(?:pe |par )?post\s+{_DO}$", _post),
-        (rf"^(?:naye?\s+|kuch\s+|koi\s+)?(?:sponsors?|sponsorship|funding|donors?|csr companies)\s+{_DO}$",
-         _start("sponsorship", "csr")),
-        (rf"^(?:naye?\s+|kuch\s+|koi\s+)?(?:grants?|competitions?|awards?|schemes?|hackathons?|opportunit(?:y|ies))\s+"
-         rf"{_DO}$", _say("opportunities.find", focus="{text}")),
-        (rf"^(?:naye?\s+|kuch\s+|koi\s+)?(?:schools?|partners?|ngos?|colleges?)\s+{_DO}$",
-         _start("partnerships", "school")),
-        (rf"^(?:weekly\s+|numbers ki\s+|instagram ki\s+)?report\s+{_DO}$", _say("analyst.report")),
-        (rf"^(?:agle hafte (?:ke|ka|ki)\s+)?(?:posts?|content)(?: ka)?\s+plan\s+{_DO}$", _say("social.plan")),
-    ]
-]
-
-
 def recognise(text: str) -> Intent | None:
     """What the sentence asks for, by rule, or None. Never for thinking aloud, reports, decisions or "don't"."""
     raw = _topic(text)
@@ -334,7 +316,8 @@ def recognise(text: str) -> Intent | None:
         return None
     if not text.strip().endswith("?") and any(re.search(p, low) for p in PROPOSAL):
         return None  # "we should find sponsors" is a proposal; a question isn't
-    for pattern, make in RULES + HINDI_RULES:
+    said = hinglish.to_english(raw) or said
+    for pattern, make in RULES:
         m = pattern.match(said)
         if m:
             found = make(m, said)
