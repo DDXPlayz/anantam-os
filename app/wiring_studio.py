@@ -59,7 +59,8 @@ class StudioDesk:
         self.studio = Studio(
             self.lib, self.pipeline, name=org.settings.org_name, about=org.settings.about,
             hashtags=org.settings.hashtags, ask=self.ask, consents=lambda: dict(org.gate.consents),
-            allowed=org.track_record.cite, rules=org.social.prompt_for, kit=BrandKit.from_env(env),
+            allowed=org.track_record.cite, rules=org.social.prompt_for, plain_caption=org.social.topic_template,
+            kit=BrandKit.from_env(env),
             retired=[n.strip() for n in (env.get("ORG_RETIRED_NAMES") or "").split(",") if n.strip()],
             on_change=lambda: self.changed(),
             on_words_wanted=lambda d, s, u: self.on_org(lambda: self.ask_claude(d, s, u)),

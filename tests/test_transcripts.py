@@ -60,7 +60,7 @@ class TestTranscriptFlow(unittest.TestCase):
                                         "document": {"file_id": "d1", "file_name": "Meet transcript.vtt"}}})
         self.assertEqual(msg.file_names, ["Meet transcript.vtt"])
         r = org.dispatcher.handle(msg)
-        self.assertIn("Notes saved", r)                              # no AI here: kept line by line
+        self.assertIn("Sorted by rules", r)                              # no AI here: kept line by line
         self.assertEqual(len(org.open_backlog()), 2)
         self.assertEqual(org.dispatcher.activities, [])               # not mistaken for a session report
 

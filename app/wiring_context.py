@@ -94,12 +94,10 @@ def attach_context(org) -> None:
             r = summarise(org.router, notes, source=f"notes:{person}")
             for b in r.items:
                 org.backlog[b.id] = b
-            if "without AI" not in r.summary:
-                old = org.facts.current("org:meetings", "meeting_note")
-                org.facts.verify(org.facts.add(Fact(
-                    subject="org:meetings", kind="meeting_note", value=r.summary, source=f"notes:{person}",
-                    writer=person,
-                    sensitivity=Sensitivity.INTERNAL, supersedes=old.id if old else None)).id, by=person, human=True)
+            old = org.facts.current("org:meetings", "meeting_note")
+            org.facts.verify(org.facts.add(Fact(
+                subject="org:meetings", kind="meeting_note", value=r.summary, source=f"notes:{person}", writer=person,
+                sensitivity=Sensitivity.INTERNAL, supersedes=old.id if old else None)).id, by=person, human=True)
             org.events.publish(Event(type="notes.recorded", source="notes",
                                      payload={"items": len(r.items), "decisions": len(r.decisions)}))
             pending_decisions[person] = list(r.decisions)
@@ -111,7 +109,8 @@ def attach_context(org) -> None:
             for b in r.items:
                 by_dept[b.department] = by_dept.get(b.department, 0) + 1
             parts = ", ".join(f"{k} {v}" for k, v in sorted(by_dept.items())) or "none"
-            return (f"{r.summary}\n\nItems sent to departments: {parts}."
+            return (("Sorted by rules, no AI was free. " if r.by_rules else "")
+                    + f"{r.summary}\n\nItems sent to departments: {parts}."
                     + (f" {len(r.decisions)} decision(s) to confirm below." if r.decisions else ""))
         if low.startswith("backlog"):
             dept = low.split(maxsplit=1)[1].strip() if " " in low else None
