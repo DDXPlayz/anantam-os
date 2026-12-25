@@ -19,6 +19,7 @@ from app.access.permissions import AccessControl
 from app.channels.senders import Button
 from app.core.events import AuditLog, Event, EventLog
 from app.gate.outbound import Decision, Gate, OutboundAction, Result
+from app.identity.assurance import need_strong
 
 
 class ApprovalStatus(str, enum.Enum):
@@ -160,6 +161,7 @@ class ApprovalDesk:
             self.awaiting_note[person] = r.id
             return "What should change? Reply with your note."
 
+        need_strong("approving")                          # only "yes" lets something out; nothing has changed yet
         d = self.gate.check(replace(r.action, approver=person), today, ignore_switches=True)
         r.decided_by = person
         if d.allowed:

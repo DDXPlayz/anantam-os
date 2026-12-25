@@ -24,7 +24,8 @@ misread, filed as ideas, or answered with the whole status.
    from the records, corrects a head count, changes or schedules the newest draft and passes jobs to the team.
 7. **Approving in words approves nothing.** "Approve it" brings up the cards. ADR-0007 stands: only a tap on the card, or
    a yes to the item just read out, approves.
-8. **"I can't" is said plainly**: no phone calls, no messages to people outside the team, no weather, no undo.
+8. **"I can't" is said plainly**: no phone calls, no messages to people outside the team, no weather, no undo. (Undo came
+   with ADR-0023.)
 9. **"All good" is not said while things are unconnected.** `health` lists what was never set up, and the desktop shows
    the same status word as the phone.
 

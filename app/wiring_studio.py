@@ -45,7 +45,7 @@ class StudioDesk:
         self.lib = Library(env.get("PHOTO_LIBRARY_DIR") or base / "photos")
         inboxes = [Path(p.strip()) for p in (env.get("PHOTO_INBOX_DIRS") or "").split(";") if p.strip()]
         self.vision = Vision(org.router)
-        self.on_org: Callable[[Callable], object] = lambda fn: fn()      # create_app sends these to its worker thread
+        self.on_org: Callable[[Callable], object] = lambda fn: fn()      # create_app gives these the floor
         self.changed: Callable[[], None] = lambda: None                   # create_app moves the page's live pulse
         self.intake = Intake(self.lib, vision=self.vision, timezone_name=org.settings.timezone, inboxes=inboxes,
                              activities=lambda: list(org.dispatcher.activities),
@@ -191,7 +191,7 @@ class StudioDesk:
         r = self.request_of(d)
         if r is None:
             return True
-        if r.id in self.org.publisher.published:
+        if r.id in self.org.publisher.published or r.id in self.org.publisher.going:
             return False
         if r.status.value in IN_FLIGHT:
             r.status = ApprovalStatus.BLOCKED if blocked else ApprovalStatus.REJECTED

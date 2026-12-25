@@ -61,7 +61,7 @@
       const hasPw = me.account && me.account.has_password;
       const back = $('detail-sheet-panel').innerHTML;
       sheet('CONFIRM IT\'S YOU', `
-        <p class="text-xs text-[#A8B0C2]">Security changes need your passkey or password from the last 15 minutes.</p>
+        <p class="text-xs text-[#A8B0C2]">This needs your passkey or password from the last 15 minutes.</p>
         ${hasPk ? `<button id="cf-pk" type="button" class="w-full ${RED}">USE MY PASSKEY</button>` : ''}
         ${hasPw ? `<form id="cf-pw" class="flex gap-2"><input id="cf-pw-in" type="password" autocomplete="current-password" placeholder="Password" class="flex-1 min-w-0 h-11 bg-black/70 border border-white/15 rounded-xl px-3 text-sm text-white outline-none" required><button class="shrink-0 px-4 ${DIM}">CONFIRM</button></form>` : ''}
         ${!hasPk && !hasPw ? '<p class="text-xs text-amber-300">This account has no passkey or password yet. Open the setup link a manager sent you, or use a recovery code on the sign-in page.</p>' : ''}
@@ -76,6 +76,12 @@
   }
   async function withStrong(fn) {
     try { return await fn(); } catch (e) { if (e.status !== 428) throw e; await confirmIdentity(); return fn(); }
+  }
+  /** For the rest of the app: approving after a face sign-in (ADR-0023). Leaves the sheet as it found it. */
+  async function confirm() {
+    const wasClosed = $('detail-sheet-root').classList.contains('hidden');
+    if (!A.me) await loadMe();
+    try { await confirmIdentity(); } finally { if (wasClosed) closeSheet(); }
   }
   const fail = e => { if (e && e.message !== 'Cancelled.') toast(e.name === 'NotAllowedError' ? 'Cancelled on the device.' : e.message); };
 
@@ -224,5 +230,5 @@
     const un = $('mg-unlock'); if (un) un.onclick = () => act(() => AOSAuth.api('POST', `/api/v1/auth/accounts/${encodeURIComponent(id)}/unlock`, {}), 'Unlocked.');
   }
 
-  window.ArthurMobileAccount = { openAccount, renderTeam, switchPerson, closeSheet };
+  window.ArthurMobileAccount = { openAccount, renderTeam, switchPerson, closeSheet, confirm };
 })();

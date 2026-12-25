@@ -37,6 +37,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
 from app.api.command_center import _require_operator, _require_perm
+from app.identity.assurance import need_strong
 from app.studio.intake import MAX_PHOTO, MAX_VIDEO, MAX_ZIP, NotAPhoto, kind_of
 from app.studio.service import StudioError
 from app.studio.vision import CATEGORIES
@@ -393,6 +394,7 @@ def build_studio_router(state) -> APIRouter:
         if bool(where["event"]) == bool(where["photo"]):
             raise HTTPException(status_code=400, detail="Pick one event or one photo.")
         if b.get("allow") is True:
+            need_strong("showing children's faces")
             if b.get("confirm") is not True:
                 raise HTTPException(status_code=400,
                                     detail="Confirm that signed permission is held for everyone in it.")

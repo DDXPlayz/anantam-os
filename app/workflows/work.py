@@ -12,13 +12,14 @@ approval card or the hand-off job behind it. Nothing here guesses: an item is do
   needs_person    a person has a job to do by hand
   done / failed / cancelled
 
-The board runs on the organisation's thread like everything else, keeps no secrets, and never sends anything: a
+The board runs in the organisation's turn order like everything else, keeps no secrets, and never sends anything: a
 capability goes through the gate, the approval desk and the router exactly as before.
 """
 
 from __future__ import annotations
 
 import enum
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -130,7 +131,8 @@ class WorkBoard:
         self.capabilities: dict[str, Capability] = {}
         self.on_change: Callable[[WorkItem], None] = lambda item: None
         self.on_goal_done: Callable[[Goal], None] = lambda goal: None
-        self._advancing = False
+        self._advancing: set[int] = set()  # threads inside advance()
+        self._busy: set[str] = set()  # items a department is working on right now, perhaps waiting for an AI
         self._next = {"W": 1, "G": 1}
 
     # -- set-up and storage -----------------------------------------------------------------------
@@ -199,10 +201,12 @@ class WorkBoard:
 
     # -- moving work along ------------------------------------------------------------------------
     def advance(self) -> int:
-        """Start what can start and read where the rest really is. Safe to call often, and from inside itself."""
-        if self._advancing:
+        """Start what can start and read where the rest really is. Safe to call often, from inside itself, and while
+        another call waits for an AI: that one's item is left alone."""
+        me = threading.get_ident()
+        if me in self._advancing:
             return 0
-        self._advancing = True
+        self._advancing.add(me)
         moved = 0
         try:
             for _ in range(len(self.items) + 1):  # one finished item can free the next
@@ -218,10 +222,19 @@ class WorkBoard:
                     self.on_goal_done(g)
                     moved += 1
         finally:
-            self._advancing = False
+            self._advancing.discard(me)
         return moved
 
     def _advance_one(self, w: WorkItem) -> bool:
+        if w.id in self._busy or not w.open:
+            return False
+        self._busy.add(w.id)
+        try:
+            return self._step(w)
+        finally:
+            self._busy.discard(w.id)
+
+    def _step(self, w: WorkItem) -> bool:
         cap = self.capabilities.get(w.action)
         if cap is None:
             return self._apply(w, failed(f"nothing here can do '{w.action}' any more"))
@@ -261,6 +274,8 @@ class WorkBoard:
 
     def _apply(self, w: WorkItem, step: Step) -> bool:
         w.refs.update(step.refs)
+        if w.status is WorkStatus.CANCELLED:  # a person cancelled it while the department was busy with it
+            return False
         if step.status is WorkStatus.FAILED and step.again and w.attempts < MAX_ATTEMPTS:
             w.log.append([self.clock().isoformat(), "retry", step.error[:200]])
             w.status, w.note, w.refs = WorkStatus.QUEUED, f"trying again: {step.error}"[:300], {}

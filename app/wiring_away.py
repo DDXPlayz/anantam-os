@@ -19,6 +19,7 @@ from datetime import datetime, time, timedelta, timezone
 
 from app.channels.model import OutboundMessage
 from app.core.events import Event
+from app.core.floor import staying
 from app.pa.away import is_back, parse_away, urgent_reason
 from app.pa.dispatcher import IST
 
@@ -173,13 +174,16 @@ def attach_away(org, clock=lambda: datetime.now(timezone.utc)) -> None:
             tell(person, end(person, now, f"Welcome back, {org.address(person)}. Away mode has ended. "
                                          "Since the last digest:"))
 
+    org.end_away = lambda person, heading: end(person, org.away_clock(), heading)
+
     def morning(now: datetime) -> None:
         triage()
         if not away:
             return brief(now)
         mode["brief"] = True
         try:
-            brief(now)                                     # others still get their brief
+            with staying():                                # nobody else's work may see this mode
+                brief(now)                                 # others still get their brief
         finally:
             mode["brief"] = False
         for person in list(away):
@@ -203,6 +207,7 @@ def attach_away(org, clock=lambda: datetime.now(timezone.utc)) -> None:
         if is_back(text):
             if person not in away:
                 return "You weren't in away mode, so nothing was held back."
+            org.undo.did(person, "away", "away mode off", before={k: away[person][k] for k in ("since", "back_on")})
             reply = end(person, now, f"Welcome back, {org.address(person)}. Away mode is off. Since the last digest:")
             org.save_state()
             return reply
@@ -213,11 +218,14 @@ def attach_away(org, clock=lambda: datetime.now(timezone.utc)) -> None:
             return "Away mode is for founders. Tell a founder if you'll be away."
         if problem:
             return problem
+        before = dict(away[person]) if person in away else None
         away[person] = {"since": now.isoformat(), "back_on": back_on.isoformat() if back_on else None,
                         "held": away.get(person, {}).get("held", []), "urgent": away.get(person, {}).get("urgent", 0)}
         org.events.publish(Event(type="away.on", source="away",
                                  payload={"person": person, "back_on": away[person]["back_on"]}))
         org.save_state()
+        if before is None:
+            org.undo.did(person, "away", "away mode on", before=None)
         when = f"until {back_on:%a %d %b}" if back_on else "until you say \"I'm back\""
         acting = acting_for(person, now)
         cover = (f"{', '.join(n for n, _ in acting)} is acting founder and gets the approval cards."

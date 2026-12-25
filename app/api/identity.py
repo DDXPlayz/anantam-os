@@ -1,7 +1,7 @@
 """HTTP side of accounts and sign-in (ADR-0012). The sign-in page is /login; the API is /api/v1/auth/*.
 
 Every handler is a plain function (FastAPI runs it on its thread pool); changes to who-can-do-what are
-handed to the organisation's single worker thread through the identity hook built in attach_identity().
+run in the organisation's turn order (app/core/floor.py) through the identity hook built in attach_identity().
 Sign-in requests must be JSON and, when the browser sends an Origin, come from this site.
 Signed-in changes need the X-CSRF header, as the rest of the command center.
 """

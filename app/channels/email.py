@@ -22,7 +22,16 @@ OPT_OUT_LINE = "If this isn't relevant, just reply \"no thanks\" and we won't wr
 
 
 class EmailError(Exception):
-    pass
+    """It did not go out."""
+
+
+class EmailUnsure(EmailError):
+    """The connection broke while the server was taking it: it may have gone out, so it must not be sent again."""
+
+
+# The server said no to this email: it has not left.
+REFUSED = (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused, smtplib.SMTPDataError, smtplib.SMTPHeloError,
+           smtplib.SMTPNotSupportedError)
 
 
 @dataclass
@@ -83,16 +92,29 @@ class SmtpSender:
     def configured(self) -> bool:
         return bool(self.user and self.password)
 
+    def choose(self, prefer: str | None = None, department: str | None = None) -> str | None:
+        return self.user
+
     def send(self, out: OutboundEmail, prefer: str | None = None, department: str | None = None) -> str:
         if not self.configured:
             raise EmailError("outreach mailbox not configured")
-        msg = build_message(out, self.user, self.from_name)
+        try:
+            msg = build_message(out, self.user, self.from_name)
+        except ValueError as exc:                       # e.g. a line break in the subject
+            raise EmailError(f"unusable email: {exc}"[:200]) from exc
+        handed_over = taken = False
         try:
             with self.smtp_factory() as s:
                 s.login(self.user, self.password)
+                handed_over = True
                 s.send_message(msg)
-        except (smtplib.SMTPException, OSError) as exc:
+                taken = True
+        except REFUSED as exc:
             raise EmailError(f"smtp: {type(exc).__name__}") from exc     # never echo the password
+        except (smtplib.SMTPException, OSError) as exc:
+            if not taken:                               # a fault while saying goodbye changes nothing
+                kind = EmailUnsure if handed_over else EmailError
+                raise kind(f"smtp: {type(exc).__name__}") from exc
         self.last_used = self.user
         return out.message_id
 
@@ -124,11 +146,15 @@ class MailboxPool:
         first = date.fromisoformat(self.first_send[s.user]) if s.user in self.first_send else None
         return self.ramp(first, today) - used
 
-    def send(self, out: OutboundEmail, prefer: str | None = None, department: str | None = None) -> str:
+    @staticmethod
+    def _today():
+        from datetime import datetime, timedelta, timezone
+        return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+
+    def _pick(self, prefer: str | None, department: str | None) -> SmtpSender:
         """A department sends from its own mailboxes first, then shared ones; never from another
         department's mailbox, so every reply lands with the department that wrote."""
-        from datetime import datetime, timedelta, timezone
-        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        today = self._today()
         live = [s for s in self.senders if s.configured]
         if prefer:
             chosen = next((s for s in live if s.user == prefer), None)
@@ -139,12 +165,27 @@ class MailboxPool:
             chosen = max(own or shared, key=lambda s: self._room(s, today), default=None)
         if chosen is None:
             raise EmailError("no outreach mailbox has room today")
-        mid = chosen.send(out)
+        return chosen
+
+    def choose(self, prefer: str | None = None, department: str | None = None) -> str | None:
+        """The address the next email goes from, so it can be written down before it leaves."""
+        return self._pick(prefer, department).user
+
+    def send(self, out: OutboundEmail, prefer: str | None = None, department: str | None = None) -> str:
+        today, chosen = self._today(), self._pick(prefer, department)
+        try:
+            mid = chosen.send(out)
+        except EmailUnsure:
+            self._count(chosen, today)                  # it may have gone out: counted, to stay under the limit
+            raise
+        self._count(chosen, today)
+        return mid
+
+    def _count(self, chosen: SmtpSender, today) -> None:
         day, n = self.sent_today.get(chosen.user, ("", 0))
         self.sent_today[chosen.user] = (today.isoformat(), (n if day == today.isoformat() else 0) + 1)
         self.first_send.setdefault(chosen.user, today.isoformat())
         self.last_used = chosen.user
-        return mid
 
     def fetch_unseen(self, limit: int = 50) -> list[InboundEmail]:
         """Every mailbox's new mail. One mailbox that fails never loses what the others already handed over (it is

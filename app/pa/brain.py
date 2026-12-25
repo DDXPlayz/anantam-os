@@ -49,7 +49,8 @@ Reminders for yourself: "remind me to call Priya tomorrow at 5pm", "remind me in
 Your list: "add buy markers to my list", "my list", "done 1".
 Everyday questions: "what do I have today", "how many kids have we reached", "any replies", "who is on the team".
 Corrections: "actually it was 45 students", "make it shorter", "post it on Friday at 6pm" (the newest draft),
-  "say that again". Jobs for the team: "ask Asha to print the posters by Friday".
+  "say that again", "undo" (your last step), "what can you undo".
+Jobs for the team: "ask Asha to print the posters by Friday".
 Consent: "consent: last session | social" once every student's guardian form is signed (faces stay blurred
   until then); "consent withdrawn: last session" to undo; "delete photos: last session" if a parent or
   school asks (originals with faces are deleted automatically after 90 days anyway).

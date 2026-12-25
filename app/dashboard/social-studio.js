@@ -58,12 +58,13 @@
   const icons = () => { if (window.lucide) window.lucide.createIcons(); };
   const opts = (list, value) => list.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('');
 
-  async function call(path, body, method) {
+  async function call(path, body, method, again) {
     const send = body !== undefined;
     const r = await fetch(API + path, { method: method || (send ? 'POST' : 'GET'), credentials: 'same-origin', cache: 'no-store',
       headers: send ? { 'Content-Type': 'application/json', 'X-CSRF': S.opt.csrf() } : {}, body: send ? JSON.stringify(body) : undefined });
     const j = await r.json().catch(() => ({}));
     if (r.status === 401) location.href = S.opt.login;
+    if (r.status === 428 && !again && S.opt.confirm) { await S.opt.confirm(); return call(path, body, method, true); }
     if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'That did not go through.');
     return j;
   }

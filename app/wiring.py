@@ -27,6 +27,7 @@ from app.pa.brief import BriefData, compose
 from app.pa.dispatcher import IST, Dispatcher
 from app.pa.notices import Notice, Notices
 from app.pa.reminders import Activity, ActivityStatus, due_reminders, reminder_text
+from app.pa.undo import UndoBook
 from app.router.policy import Router
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus, action_label, card_buttons, card_text
 from app.workflows.lane import ClaudeLane, JobStatus, LaneJob
@@ -106,6 +107,7 @@ class Org:
     studio: object | None = None             # app.wiring_studio.StudioDesk
     notices: Notices = field(default_factory=Notices)     # for people with no chat linked
     work: object | None = None               # app.workflows.work.WorkBoard
+    undo: UndoBook = field(default_factory=UndoBook)      # what each person did last (app/wiring_undo.py)
 
     def tell_founders(self, text: str) -> None:
         for person in self.founders():
@@ -243,8 +245,8 @@ class Org:
         down: set[str] = set()                          # can't be reached now: don't wait for each message
         for m in waiting:
             sender = self.senders.get(m.channel)
-            if sender is None or m.channel in down:
-                self.outbox.messages.append(m)          # keep it; no sender yet
+            if sender is None or m.channel in down or self.outbox.held(m):
+                self.outbox.messages.append(m)          # keep it; no sender yet, or its chat's answer comes first
                 continue
             try:
                 self._send_files(sender, m)
@@ -456,6 +458,12 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     restore_conversation(org)
     events.on_error = lambda e, exc: org.scheduler.errors.append(f"after {e.type}: {type(exc).__name__}: {exc}"[:300])
     attach_away(org)                   # last: it holds what reaches an away founder, after everything is wired
+    from app.wiring_undo import attach_undo
+    attach_undo(org)
+    from app.wiring_team import attach_confirmation
+    attach_confirmation(org)           # in front of every command: some need more than a face sign-in
+    if org.outreach.settle():          # emails that left just before the computer stopped: counted, never sent twice
+        org.save_state()
     if journal is not None:
         saved = journal.records("scheduler")
         if saved:

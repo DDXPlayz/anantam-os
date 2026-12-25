@@ -16,6 +16,7 @@ from typing import Any
 from collections.abc import Callable
 
 from app.core.facts import Sensitivity
+from app.core.floor import stepping_aside
 
 INTERACTIVE_TIMEOUT = 20.0      # seconds one provider gets while a person waits
 INTERACTIVE_BUDGET = 40.0       # seconds in all, over every provider tried
@@ -214,15 +215,15 @@ class Router:
                 continue
             now = self.clock()
             if priority is Priority.INTERACTIVE and isinstance(payload, dict):
-                # A person is waiting, and everyone else's messages wait behind theirs: a slow provider gets a short
-                # turn, and the whole search for an answer an end.
+                # A person is waiting: a slow provider gets a short turn, and the whole search for an answer an end.
                 left = INTERACTIVE_BUDGET - (time.monotonic() - started)
                 if left <= 1:
                     tried.append("out of time")
                     break
                 payload = {**payload, "timeout": min(INTERACTIVE_TIMEOUT, left)}
             try:
-                out = adapter(route, payload)
+                with stepping_aside():                       # nobody else waits for this answer (ADR-0023)
+                    out = adapter(route, payload)
                 if isinstance(out, str) and not out.strip() and "messages" in payload:
                     raise RouterError("empty answer")        # a reply with nothing in it: ask the next one
             except Exception as exc:  # provider error, rate limit, timeout

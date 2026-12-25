@@ -88,7 +88,7 @@ def attach_calls(org) -> None:
         reply_to = next((t.get("message_id") for t in reversed(lead.touches) if t["kind"] == "reply"), None)
         ok = org.outreach.send_reply(lead, p["subject"], p["body"], datetime.now(IST).date(),
                                      approver=e.payload.get("by") or p["by"], kind="call_proposal",
-                                     in_reply_to=reply_to)
+                                     in_reply_to=reply_to, key=f"call:{p['request']}")
         if ok:
             lead.proposed_slots = list(p["slots"])
             if org.journal is not None:

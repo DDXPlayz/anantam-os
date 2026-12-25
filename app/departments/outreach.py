@@ -10,16 +10,19 @@ Quality rules (founder, 1 Dec 2026): no useless cold mail.
 from __future__ import annotations
 
 import enum
+import hashlib
 import re
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from app.channels.email import EmailError, ImapReader, InboundEmail, OutboundEmail, SmtpSender
+from app.channels.email import EmailError, EmailUnsure, ImapReader, InboundEmail, OutboundEmail, SmtpSender
+from app.channels.ledger import SendLedger
 from app.config import Settings, settings
 from app.core.events import Event, EventLog
 from app.core.facts import Sensitivity
+from app.core.floor import stepping_aside
 from app.gate.outbound import Gate, OutboundAction
 from app.router.policy import CallResult, Priority, Router
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest
@@ -186,6 +189,7 @@ class Outreach:
         self.campaigns: dict[str, Campaign] = {}
         self.pitch_styles: dict[str, str] = {}     # department -> its own campaign instructions
         self.errors: list[str] = []
+        self.ledger = SendLedger()              # with a database: what left, or may have (app/channels/ledger.py)
         self.review_batches = False            # D4: the founder reviews each day's emails as one batch
         self.cleared: set[str] = set()          # review keys the founder approved in a batch
         self.department_of: Callable[[Lead], str | None] = lambda lead: AUDIENCE_DEPARTMENT.get(lead.kind)
@@ -296,39 +300,93 @@ class Outreach:
     def _send(self, lead: Lead, subject: str, body: str, today: date, kind: str,
               in_reply_to: str | None = None) -> bool:
         action = OutboundAction("email", "email", tier=2, recipient=lead.email, campaign_id=lead.campaign_id)
-        d = self.gate.check(action, today)
-        if not d.allowed:
-            return False
-        first = next((t for t in lead.touches if t["kind"] == "email"), None)
-        prefer = first.get("mailbox") if first and kind == "follow_up" else None    # keep the thread together
-        try:
-            mid = self.smtp.send(OutboundEmail(lead.email, subject, body, in_reply_to=in_reply_to), prefer=prefer,
-                                 department=self.department_of(lead))
-        except EmailError as exc:
-            self.errors.append(str(exc))
-            return False
-        self.gate.record_sent(action, today)
-        lead.touches.append({"on": today.isoformat(), "kind": kind, "note": subject, "message_id": mid,
-                             "mailbox": getattr(self.smtp, "last_used", None)})
-        return True
+        return self._leave(self.review_key(lead, kind), lead, action, kind, subject, body, today, note=subject,
+                           in_reply_to=in_reply_to)
 
     def send_reply(self, lead: Lead, subject: str, body: str, today: date, approver: str, kind: str = "reply_sent",
-                   in_reply_to: str | None = None) -> bool:
-        """One email a person approved (not part of a campaign): the gate checks that person's approval."""
+                   in_reply_to: str | None = None, key: str = "") -> bool:
+        """One email a person approved (not part of a campaign): the gate checks that person's approval. The key says
+        which email this is ("call:<request>"): approved twice, it still leaves once."""
         action = OutboundAction("email", "email", tier=2, recipient=lead.email, approver=approver)
+        words = hashlib.sha256(f"{subject}\n{body}".encode()).hexdigest()[:16]
+        return self._leave(key or f"{lead.id}:{kind}:{words}", lead, action, kind, subject, body, today,
+                           note=body[:500], in_reply_to=in_reply_to)
+
+    def _leave(self, key: str, lead: Lead, action: OutboundAction, kind: str, subject: str, body: str, today: date, *,
+               note: str, in_reply_to: str | None) -> bool:
+        """The one way an email to a lead goes out: through the gate, and written down before it leaves (ADR-0023).
+        True when it is out, now or from an earlier attempt that never got to say so."""
+        before = self.ledger.get(key)
+        if before is not None:
+            if self.ledger.leaving(key):
+                return False                               # on its way at this moment
+            self._went(lead, before)
+            return True
         if not self.gate.check(action, today).allowed:
             return False
         first = next((t for t in lead.touches if t["kind"] == "email"), None)
+        prefer = first.get("mailbox") if first and kind != "email" else None        # keep the thread together
+        out = OutboundEmail(lead.email, subject, body, in_reply_to=in_reply_to)
         try:
-            mid = self.smtp.send(OutboundEmail(lead.email, subject, body, in_reply_to=in_reply_to),
-                                 prefer=first.get("mailbox") if first else None, department=self.department_of(lead))
-        except EmailError as exc:
+            box = self.smtp.choose(prefer, self.department_of(lead))
+            self.ledger.begin(key, lead=lead.id, to=lead.email, kind=kind, note=note, on=today.isoformat(),
+                              message_id=out.message_id, mailbox=box, n=lead.follow_ups)
+            with stepping_aside():                         # other people's messages go on meanwhile
+                self.smtp.send(out, prefer=box, department=self.department_of(lead))
+        except EmailUnsure as exc:
             self.errors.append(str(exc))
+            self._went(lead, self.ledger.left(key, sure=False, mailbox=box))
+            self.tell_founders(self._unsure_words([lead], "The connection broke while an email was going out"))
+            return True
+        except Exception as exc:  # refused, or it could not be put together: it has not left
+            self.ledger.refused(key)
+            self.errors.append(str(exc) if isinstance(exc, EmailError) else f"email: {type(exc).__name__}: {exc}"[:200])
             return False
-        self.gate.record_sent(action, today)
-        lead.touches.append({"on": today.isoformat(), "kind": kind, "note": body[:500], "message_id": mid,
-                             "mailbox": getattr(self.smtp, "last_used", None)})
+        self._went(lead, self.ledger.left(key, mailbox=box))
         return True
+
+    def _went(self, lead: Lead, sent: dict) -> None:
+        """What an email that left means for its lead. Counted once, however often it is asked."""
+        if any(t.get("message_id") == sent["message_id"] for t in lead.touches):
+            return
+        on = date.fromisoformat(sent["on"])
+        self.gate.record_sent(OutboundAction("email", "email", recipient=lead.email), on)
+        lead.touches.append({"on": sent["on"], "kind": sent["kind"], "note": sent["note"],
+                             "message_id": sent["message_id"], "mailbox": sent["mailbox"]})
+        self.cleared.discard(sent["key"])
+        if sent["kind"] == "email" and lead.stage is Stage.QUEUED:
+            lead.stage, lead.next_on = Stage.CONTACTED, on + timedelta(days=FOLLOW_UP_GAPS[0])
+        elif sent["kind"] == "follow_up" and lead.stage is Stage.CONTACTED and lead.follow_ups == sent["n"]:
+            lead.follow_ups += 1
+            lead.next_on = on + timedelta(days=FOLLOW_UP_GAPS[1] if lead.follow_ups == 1 else GIVE_UP_AFTER)
+
+    def settle(self) -> int:
+        """At start-up: emails that left before the lead was saved. Nothing is sent again; the ones nobody can be sure
+        of are named to the founder."""
+        doubtful, n = [], 0
+        for sent in list(self.ledger.entries.values()):
+            lead = self.leads.get(sent["lead"])
+            if sent["state"] == "sending":
+                sent = self.ledger.left(sent["key"], sure=False, mailbox=sent["mailbox"])
+                doubtful += [lead] if lead is not None else []
+            if lead is not None and not any(t.get("message_id") == sent["message_id"] for t in lead.touches):
+                self._went(lead, sent)
+                n += 1
+        if doubtful:
+            self.tell_founders(self._unsure_words(doubtful, "I was cut off while an email was going out"))
+        return n
+
+    @staticmethod
+    def _unsure_words(leads: list[Lead], what: str) -> str:
+        names = ", ".join(f"{ld.org} ({ld.email})" for ld in leads[:5])
+        return (f"{what}: {names}. I can't tell whether it arrived, so I count it as sent and won't send it "
+                "again. To be sure, look in the outreach mailbox under Sent.")
+
+    def _still_due(self, lead: Lead, kind: str, key: str) -> bool:
+        """The list was made a moment ago and other work went on since: is this email still wanted?"""
+        c = self.campaigns.get(lead.campaign_id or "")
+        return (c is not None and c.status is CampaignStatus.APPROVED and key == self.review_key(lead, kind)
+                and lead.stage is (Stage.QUEUED if kind == "email" else Stage.CONTACTED))
 
     @staticmethod
     def review_key(lead: Lead, kind: str) -> str:
@@ -337,7 +395,7 @@ class Outreach:
     def _due(self, today: date) -> list[tuple[Campaign, Lead, str, str, str]]:
         """What would go out today, within each campaign's cap: (campaign, lead, kind, subject, body)."""
         out = []
-        for c in self.campaigns.values():
+        for c in list(self.campaigns.values()):            # why_line waits for a model, and others work meanwhile
             if c.status is not CampaignStatus.APPROVED:
                 continue
             n = 0
@@ -365,7 +423,7 @@ class Outreach:
         today = now.date()
         if not self.smtp.configured:
             return 0
-        for lead in self.leads.values():                   # two follow-ups and no reply: close it
+        for lead in list(self.leads.values()):             # two follow-ups and no reply: close it
             if lead.stage is Stage.CONTACTED and lead.follow_ups >= 2 and lead.next_on and lead.next_on <= today:
                 lead.stage = Stage.LOST
                 lead.touches.append({"on": today.isoformat(), "kind": "closed", "note": "no reply"})
@@ -374,17 +432,9 @@ class Outreach:
             key = self.review_key(lead, kind)
             if self.review_batches and key not in self.cleared:
                 continue                                   # waits for the founder's batch review
-            if kind == "email":
-                if self._send(lead, subject, body, today, "email"):
-                    lead.stage, lead.next_on = Stage.CONTACTED, today + timedelta(days=FOLLOW_UP_GAPS[0])
-                    self.cleared.discard(key)
-                    sent += 1
-            elif self._send(lead, subject, body, today, "follow_up", lead.first_message_id):
-                lead.follow_ups += 1
-                gap = FOLLOW_UP_GAPS[1] if lead.follow_ups == 1 else GIVE_UP_AFTER
-                lead.next_on = today + timedelta(days=gap)
-                self.cleared.discard(key)
-                sent += 1
+            if not self._still_due(lead, kind, key):
+                continue
+            sent += self._send(lead, subject, body, today, kind, lead.first_message_id if kind == "follow_up" else None)
         return sent
 
     # -- inbox ------------------------------------------------------------------------

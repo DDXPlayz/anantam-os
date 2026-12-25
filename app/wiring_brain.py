@@ -115,6 +115,7 @@ def attach_brain(org) -> None:
             if "No AI route is free right now, so I've saved" in out:
                 item = BacklogItem("strategy", f"Research: {text[:280]}", f"chat:{person}")
                 org.backlog[item.id] = item
+                org.undo.did(person, "idea", f"noted on the to-do list: {item.text}", id=item.id)
             return out
         if act is Act.INSTRUCTION:
             started = org.route_instruction(person, text)
@@ -123,6 +124,7 @@ def attach_brain(org) -> None:
             dept = brain.department_for(org.router, text)
             item = BacklogItem(dept, text[:300], f"chat:{person}")
             org.backlog[item.id] = item
+            org.undo.did(person, "idea", f"noted on the to-do list: {item.text}", id=item.id)
             if dept == "other":
                 return ("I can't start that by itself, so I've noted it on the to-do list. Nothing is running yet. "
                         "The strategist reads the list every week.")
@@ -131,6 +133,7 @@ def attach_brain(org) -> None:
         if act is Act.BRAINSTORM and len(text) > 25:
             item = BacklogItem("strategy", f"Idea: {text[:280]}", f"chat:{person}")
             org.backlog[item.id] = item
+            org.undo.did(person, "idea", f"noted on the to-do list: {item.text}", id=item.id)
             return "Noted as an idea, nothing decided. The strategist will weigh it in the next weekly round."
         if act is Act.BRAINSTORM:
             who = org.address(person)

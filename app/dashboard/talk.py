@@ -1,16 +1,18 @@
 """Talking to the PA on the dashboard, by voice or text (handoff tasks A to C; ADR-0007).
 
 The signed-in person is the sender: their own chat identity is used, never a field from the page. Every message
-goes through the same dispatcher as Telegram, on the same worker thread. The review loop only ever acts on the
+goes through the same dispatcher as Telegram, in the same turn order. The review loop only ever acts on the
 one item it has just read out, and only on a whole command ("approved"), never on a word inside a sentence.
 """
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from app.channels.model import InboundMessage
+from app.identity.assurance import need_strong
 from app.pa.wake import split_wake
 from app.workflows.approvals import action_label
 
@@ -72,7 +74,7 @@ class Talk:
         self.hits[(person, kind)] = recent
         return ok
 
-    # Everything below runs on the organisation's worker thread.
+    # Everything below runs with the floor (app/core/floor.py).
     def handle(self, state, person: str, text: str) -> dict:
         chat = self._chat(state, person)
         _, said = split_wake(text, state.dispatcher.pa_name)
@@ -133,10 +135,13 @@ class Talk:
         before = {id(m) for m in state.outbox.messages}
         org, person = getattr(state, "org", None), state.dispatcher.team.get(chat, "")
         old = {n.id for n in org.notices.items} if org is not None else set()
-        reply = state.answer(msg)
+        with state.in_turn(channel, sender):
+            reply = state.answer(msg)
+        me = threading.get_ident()                        # what others wrote to this chat meanwhile still goes there
         mine = [m for m in state.outbox.messages
-                if id(m) not in before and (m.channel, m.to) == (channel, sender)]
-        state.outbox.messages = [m for m in state.outbox.messages if m not in mine]
+                if id(m) not in before and (m.channel, m.to) == (channel, sender) and m.by == me]
+        taken = {id(m) for m in mine}
+        state.outbox.messages = [m for m in state.outbox.messages if id(m) not in taken]
         state.deliver()                                   # everything meant for other people goes out
         replies = ([reply] if reply else []) + [m.text for m in mine]
         buttons = [[b.id, b.title] for m in mine for b in m.buttons]
@@ -204,6 +209,8 @@ class Talk:
         if rid is None:
             return None
         item = desk.requests.get(rid)
+        if APPROVE.fullmatch(cmd) or (review.confirming and CONFIRM.fullmatch(cmd)):
+            need_strong("approving")                      # before anything here moves on: the same words work after it
         confirming, review.confirming = review.confirming, False       # anything but "confirm" drops it
         if confirming and CONFIRM.fullmatch(cmd):
             replies, _ = self._dispatch(state, chat, button=f"approve:{rid}")

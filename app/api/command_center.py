@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from app.access.permissions import TEMPLATES
 from app.dashboard.auth import csrf_for, verify_session
+from app.identity.assurance import need_strong
 
 
 class ApprovalActionPayload(BaseModel):
@@ -154,11 +155,7 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
             topic += f" (part of the {body.campaign.strip()} campaign)"
         prompt = f"make a {body.platform.lower()} post about {topic}"
 
-        def _dispatch() -> Any:
-            return talk.handle(state, person, prompt)
-
-        loop = asyncio.get_running_loop()
-        res = await loop.run_in_executor(state.executor, _dispatch)
+        res = await state.run_for(person, talk.handle, state, person, prompt)
         return {"ok": True, "reply": res}
 
     @router.patch("/autonomy/lanes/{lane_id}")
@@ -190,8 +187,7 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
                 return reply
             return "Nothing to change."
 
-        loop = asyncio.get_running_loop()
-        message = await loop.run_in_executor(state.executor, _apply)
+        message = await state.run_for(person, _apply)
         payload = {"lane_id": lane_id, "standing_grant": lane_id in auto.grants, "paused": lane_id not in auto.grants,
                    "by": person, "message": message}
         return {"ok": True, **payload}
@@ -200,6 +196,7 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
     async def invite_member(body: TeamInvitePayload, request: Request) -> dict[str, Any]:
         person = _require_operator(request, state, check_csrf=True)
         _require_perm(state, person, "people.manage")
+        need_strong("giving someone access")
         if body.role_template not in TEMPLATES:
             raise HTTPException(status_code=400, detail="Unknown role template")
 

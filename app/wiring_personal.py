@@ -100,6 +100,10 @@ def attach_personal(org) -> None:
     org.send_personal_reminders = due
     org.scheduler.add(Job("personal_reminders", time(0, 0), due, every=timedelta(seconds=50)))   # each minute's tick
 
+    def did(person: str, words: str, store: str, before: dict[str, dict | None]) -> None:
+        rows = items if store == "reminder" else todos
+        org.undo.did(person, "rows", words, store=store, before=before, after={i: dict(rows[i]) for i in before})
+
     def reminders_of(person: str) -> list[dict]:
         return sorted((r for r in items.values() if r["person"] == person and not r["done"]), key=lambda r: r["at"])
 
@@ -136,6 +140,7 @@ def attach_personal(org) -> None:
         rid = secrets.token_hex(4)
         items[rid] = {"id": rid, "person": person, "what": what[:200], "at": got.at.isoformat(), "done": False,
                       "every": got.every}
+        did(person, f"reminder set: {what[:100]}", "reminder", {rid: None})
         org.save_state()
         return f"I'll remind you {words_for(got.every, got.at)}: {what[:200]}"
 
@@ -150,15 +155,20 @@ def attach_personal(org) -> None:
         if m:
             mine = reminders_of(person)
             if m.group("all"):
+                before = {r["id"]: dict(r) for r in mine}
                 for r in mine:
                     r["done"] = True
+                if mine:
+                    did(person, f"{len(mine)} reminder(s) cancelled", "reminder", before)
                 org.save_state()
                 return f"Cancelled {len(mine)} reminder(s): " + "; ".join(r["what"][:50] for r in mine[:10]) if mine \
                     else "No reminders set."
             r = pick(mine, m.group("n"), m.group("about") or m.group("before"))
             if isinstance(r, str):
                 return r
+            before = {r["id"]: dict(r)}
             r["done"] = True
+            did(person, f"reminder cancelled: {r['what'][:100]}", "reminder", before)
             org.save_state()
             return f"Cancelled: {line(r)}"
         m = MOVE.match(clean)
@@ -174,7 +184,9 @@ def attach_personal(org) -> None:
             if not re.search(r"\d\s*(am|pm|baje)|:\d\d|\bat\b|hour|min|morning|noon|evening|"
             r"night", m.group("when"), re.I):
                 got.at = datetime.combine(got.at.astimezone(IST).date(), old.time(), IST).astimezone(timezone.utc)
+            before = {r["id"]: dict(r)}
             r["at"], r["every"] = got.at.isoformat(), got.every or r.get("every", "")
+            did(person, f"reminder moved: {r['what'][:100]}", "reminder", before)
             org.save_state()
             return f"Moved: {line(r)}"
         m = REMIND.match(text) or TIMER.match(text)
@@ -202,6 +214,7 @@ def attach_personal(org) -> None:
                 tid = secrets.token_hex(4)
                 todos[tid] = {"id": tid, "person": person, "what": m.group("what").strip()[:300], "done": False,
                               "at": datetime.now(timezone.utc).isoformat()}
+                did(person, f"added to your list: {todos[tid]['what'][:100]}", "todo", {tid: None})
                 org.save_state()
                 return f"Added to your list: {todos[tid]['what']} ({len(mine) + 1} on it)."
         m = TODO_DONE.match(clean)
@@ -214,7 +227,9 @@ def attach_personal(org) -> None:
                 hit = hit if _overlap(m.group("what"), hit["what"]) else None
             if hit is None:
                 return "I don't see that on your list. Say 'to-do list'." if m.group("n") else None
+            before = {hit["id"]: dict(hit)}
             hit["done"] = True
+            did(person, f"ticked off: {hit['what'][:100]}", "todo", before)
             org.save_state()
             return f"Ticked off: {hit['what']}. " + (f"{len(mine) - 1} left." if len(mine) > 1 else "That's the lot.")
         return None
@@ -228,12 +243,15 @@ def attach_personal(org) -> None:
                 return "That reminder is gone."
             if verb == "rdone":
                 return "Done. Nice."
+            before = {rid: dict(r)}
             if verb == "rstop":
                 r["done"] = True
+                did(person, f"repeating reminder stopped: {r['what'][:100]}", "reminder", before)
                 org.save_state()
                 return f"Stopped: {r['what']}"
             r["at"] = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
             r["done"] = False
+            did(person, f"reminder put off an hour: {r['what'][:100]}", "reminder", before)
             org.save_state()
             return "Okay, I'll remind you again in an hour."
         if b:

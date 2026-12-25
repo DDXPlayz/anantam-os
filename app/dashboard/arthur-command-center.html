@@ -429,10 +429,11 @@
         return g.includes(perm) || (PERM_ALIAS[perm] || []).some(p => g.includes(p));
       }
 
-      async function livePost(url, body, method = 'POST') {
+      async function livePost(url, body, method = 'POST', again = false) {
         const r = await fetch(url, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF': LIVE.csrf }, body: JSON.stringify(body || {}) });
         const j = await r.json().catch(() => ({}));
         if (r.status === 401) { location.href = '/login?next=/api/v1/ui'; }
+        if (r.status === 428 && !again) { await askIdentity(); return livePost(url, body, method, true); }     // nothing was done yet
         if (!r.ok) throw new Error(j.detail || (r.status === 401 ? 'Signed out. Taking you to the sign-in page.' : 'That did not go through.'));
         return j;
       }
@@ -1185,7 +1186,7 @@
           const hasPw = ACCT.me && ACCT.me.account.has_password;
           panel.innerHTML = `<div class="space-y-3">
             <h2 class="font-hud text-sm tracking-widest text-white">CONFIRM IT'S YOU</h2>
-            <p class="text-xs text-[#96969B]">Security changes need your passkey or password from the last 15 minutes.</p>
+            <p class="text-xs text-[#96969B]">This needs your passkey or password from the last 15 minutes.</p>
             ${hasPk ? `<button id="cf-pk" type="button" class="w-full py-2.5 rounded-lg bg-crimson hover:bg-crimson-bright text-white font-hud text-xs tracking-[0.2em]">USE MY PASSKEY</button>` : ''}
             ${hasPw ? `<form id="cf-pw" class="flex gap-2"><input id="cf-pw-in" type="password" autocomplete="current-password" placeholder="Password" class="flex-1 rounded-lg bg-black/70 border border-white/15 px-3 py-2 text-sm text-white outline-none" required><button class="px-4 rounded-lg bg-white/10 border border-white/15 font-hud text-[10px] text-white">CONFIRM</button></form>` : ''}
             ${!hasPk && !hasPw ? `<p class="text-xs text-amber-300">This account has no passkey or password yet. Open the setup link a manager sent you, or use a recovery code on the sign-in page.</p>` : ''}
@@ -1200,6 +1201,9 @@
           if (pw) pw.onsubmit = ev => { ev.preventDefault(); AOSAuth.api('POST', '/api/v1/auth/confirm/password', { password: document.getElementById('cf-pw-in').value }).then(() => done(true)).catch(e => showToast(e.message, 'error')); };
         });
       }
+
+      /** After a face sign-in, approving and the like ask for more (HTTP 428, ADR-0023). */
+      async function askIdentity() { if (!ACCT.me) await loadMe(); return confirmIdentity(); }
 
       /** Runs a security action; if the server asks for a fresh confirmation, asks once and retries. */
       async function withStrong(fn) {
@@ -1878,7 +1882,7 @@
       // The studio itself is social-studio.js, shared with the phone app. This page lends it the posts made elsewhere.
       function renderSocialMedia(root) {
         SocialStudio.mount(root, {
-          csrf: () => LIVE.csrf, toast: showToast, others: otherPosts, wireOthers: wireOtherPosts,
+          csrf: () => LIVE.csrf, toast: showToast, confirm: askIdentity, others: otherPosts, wireOthers: wireOtherPosts,
           decide: (id, action) => livePost(`/api/v1/approvals/${encodeURIComponent(id)}/action`, { action }).then(j => { if (action === 'approve') playChime('confirm'); showToast(j.reply || 'Done.', action === 'approve' ? 'ok' : 'warn'); refreshLive(true); })
         });
       }

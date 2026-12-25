@@ -49,7 +49,6 @@ PRAISE = re.compile(r"(?:good|great|nice|excellent|amazing|awesome|perfect|brill
                     r"good (?:job|work|one)|great (?:job|work)|nice (?:job|work|one)|you'?re the best|sahi hai)"
                     r"(?: (?:job|work|arthur|man|bro|yaar))?")
 BYE = re.compile(r"(?:good ?night|bye|goodbye|see you|see ya|talk later|gn|shubh ratri)(?: arthur)?")
-UNDO = re.compile(r"(?:undo|take back|revert)(?: (?:it|that|this|the last (?:one|thing)))?")
 HELP = re.compile(r"(?:can you |please )?help(?: me)?(?: out)?|i need help|madad karo")
 JOB = re.compile(r"^(?P<verb>ask|tell|get|have)\s+(?P<who>[A-Za-z][\w'-]*(?: "
                  r"[A-Z][\w'-]*)?)\s+to\s+(?P<what>.{3,300})$|"
@@ -107,19 +106,29 @@ def attach_everyday(org) -> None:
         r = newest(person, waiting=False, kinds=("post",))
         if r is None:
             return "Which post? I have no draft of yours from the last two days."
-        org.planner.schedule[r.id] = got.at.isoformat()
+        before, org.planner.schedule[r.id] = org.planner.schedule.get(r.id), got.at.isoformat()
+        org.undo.did(person, "plan", f"{action_label(r.action).lower()} given a time", request=r.id, before=before,
+                     after=got.at.isoformat())
         org.save_state()
         at = f"{got.at.astimezone(IST):%a %d %b at %H:%M}"
         return (f"The {action_label(r.action).lower()} is set for {at}." if r.status is ApprovalStatus.APPROVED else
                 f"Set for {at}. It still needs your approval on the card before then, or it stays where it is.")
 
     def correct(k: str, person: str, n: int) -> str | None:
-        """'Actually it was 45' after a report was confirmed: fix the number, and any draft that used the old one."""
+        """'Actually it was 45' after a report was confirmed."""
         if k not in d.recent_session:
             return None
         aid, at = d.recent_session[k]
         if datetime.now(timezone.utc) - at > RECENT:
             return None
+        old = org.facts.current(f"activity:{aid}", "participant_count")
+        if old is not None and int(old.value) != n:
+            org.undo.did(person, "count", f"number of students changed from {old.value} to {n}", activity=aid,
+                         old=int(old.value), new=n)
+        return correct_count(aid, person, n)
+
+    def correct_count(aid: str, person: str, n: int) -> str | None:
+        """Fix the number, and any draft that used the old one."""
         subject = f"activity:{aid}"
         old = org.facts.current(subject, "participant_count")
         if old is None:
@@ -141,6 +150,8 @@ def attach_everyday(org) -> None:
                                                                "one is on its way." if stale else "")
                 + (f" Careful: {len(out)} post(s) with {old.value} were already approved, so check "
                 r"those." if out else ""))
+
+    org.correct_count = correct_count
 
     def job(person: str, m: re.Match) -> str | None:
         """Pass a job on to someone on the team, because this person asked for it."""
@@ -169,6 +180,7 @@ def attach_everyday(org) -> None:
             steps=["Do it, then tap Done.", "If something is in the way, tap Can't and say what."],
             needs="", source=f"asked:{person}", owner=to, due=due, status=HandoffStatus.CLAIMED))
         org.message(to, card_text(h), card_buttons(h))
+        org.undo.did(person, "job", f"job passed to {to}: {h.title}", id=h.id)
         org.save_state()
         reach = "" if org.chat_ids(to) else " They have no chat linked, so they'll see it when they sign in."
         return f"Passed on to {to}: {h.title}" + (f" (by "
@@ -186,7 +198,7 @@ def attach_everyday(org) -> None:
     org.events.subscribe("handoff.done", on_job)
     org.events.subscribe("handoff.cant", on_job)
 
-    def outside(m: re.Match) -> str | None:
+    def outside(person: str, m: re.Match) -> str | None:
         who = (m.group("who") or m.group("who2") or m.group("who3")).strip(" .")
         if who.lower().split()[0] in NOT_PEOPLE - {"me", "the", "my", "our"} or re.search(r"\b(meeting|vote|"
         r"it)\b", who, re.I):
@@ -199,6 +211,8 @@ def attach_everyday(org) -> None:
         to = member(who)
         if to and said:
             org.message(to, said)
+            org.undo.did(person, "", f"message sent to {to}: {said}", how=f"they have it. Send {to} a new message to "
+                         "correct it.")
             return f"Sent to {to}: {said}" if org.chat_ids(to) else f"{to} has no chat linked; it's on their screen."
         return (f"I can only message people on the team, and {who} isn't one of them. I can write them an email if "
         r"you give "
@@ -229,10 +243,6 @@ def attach_everyday(org) -> None:
         if BYE.fullmatch(low):
             return f"Good night, {org.address(person)}. I'll keep watch." if re.search(r"night|gn|ratri", low) else \
                 f"Until later, {org.address(person)}."
-        if UNDO.fullmatch(low):
-            return ("I can't undo on my own. Say what to put right: 'actually it was 45 students', 'cancel reminder "
-            r"1', "
-                    "'forget 2', 'cancel W3', or 'pause posting' to hold everything that hasn't gone out.")
         if HELP.fullmatch(low):
             from app.pa.brain import HELP as HELP_TEXT
             return HELP_TEXT
@@ -254,6 +264,6 @@ def attach_everyday(org) -> None:
             if reply is not None:
                 return reply
         m = OUTSIDE.match(raw)
-        return outside(m) if m else None
+        return outside(person, m) if m else None
 
     d.handlers.append(handler)

@@ -205,7 +205,7 @@ def attach_recall(org) -> None:
                 return f"Updated: {new}"
             if low in ("keep both", "both", "no", "n", "nahi"):
                 new, _ = pending.pop(person)
-                remember(org, person, new)
+                org.undo.did(person, "fact", f"remembered: {new}", id=remember(org, person, new).id)
                 return f"I'll remember both. New: {new}"
         m = re.match(r"^\s*(?:please\s+)?remember(?:\s+that|\s*:|\s+(?!when\b|to\b|about\b|if\b|how\b|the time\b|"
         r"last\b))\s*"
@@ -222,7 +222,7 @@ def attach_recall(org) -> None:
                 pending[person] = (what, near.id)
                 org.dispatcher.expect(person, "preference")
                 return f'I already remember: "{near.value}". Say "replace" to change it to "{what}", or "keep both".'
-            remember(org, person, what)
+            org.undo.did(person, "fact", f"remembered: {what}", id=remember(org, person, what).id)
             return f"I'll remember that, and every department will follow it: {what}"
         if low in ("what do you remember", "preferences", "what have i asked you to remember"):
             got = preferences(org)
@@ -242,6 +242,7 @@ def attach_recall(org) -> None:
             if not 1 <= n <= len(got):
                 return "I don't have that number. Say 'what do you remember' for the list."
             org.facts.retract(got[n - 1].id, by=person)
+            org.undo.did(person, "forgotten", f"forgotten: {got[n - 1].value}", value=str(got[n - 1].value))
             return f"Forgotten: {got[n - 1].value}"
         return None
 

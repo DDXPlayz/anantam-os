@@ -594,7 +594,8 @@ def attach_work(org, context) -> None:
                 and org.outreach.smtp.configured
                 and not gaps
                 and org.outreach.send_reply(
-                    lead, w.result["subject"], w.result["body"], board.clock().date(), r.decided_by or "", kind="letter"
+                    lead, w.result["subject"], w.result["body"], board.clock().date(), r.decided_by or "",
+                    kind="letter", key=f"letter:{r.id}",
                 )
             ):
                 return done(f"Sent to {lead.org}")
@@ -984,6 +985,7 @@ def attach_work(org, context) -> None:
             if not org.access.can(person, "decisions.founder"):
                 return "Only the founder can start something that involves every department."
             g = start_goal(intent.params.get("goal") or intent.title, person)
+            org.undo.did(person, "work", f"goal {g.id} started: {g.title}", start=g.id)
             first = board.of_goal(g.id)[0]
             return (
                 f"Started as {g.id}, with {len(board.of_goal(g.id))} steps: the strategist plans it, then "
@@ -999,6 +1001,7 @@ def attach_work(org, context) -> None:
         if same is not None:
             return f"That's already under way as {same.id}: {STATE_WORDS[same.status]}. {same.note}".strip()
         w = board.add(intent.action, intent.title, intent.params, by=person)
+        org.undo.did(person, "work", f"{w.id} started: {w.title}", start=w.id)
         quiet.add(w.id)
         try:
             board.advance()
@@ -1225,6 +1228,9 @@ def attach_work(org, context) -> None:
                 )
         return "\n".join(lines)
 
+    def kept(w: WorkItem) -> dict:
+        return {"status": w.status.value, "note": w.note, "skipped": w.skipped}
+
     ID = re.compile(r"^(?P<verb>retry|skip|cancel|stop|show|start)?\s*(?P<id>[wg]\d{1,6})$", re.I)
 
     def handler(person: str, msg, text: str) -> str | None:
@@ -1251,7 +1257,10 @@ def attach_work(org, context) -> None:
                 if g is None or not org.access.can(person, "decisions.founder"):
                     return f"There's no {wid}."
                 if verb in ("stop", "cancel"):
+                    was = {w.id: kept(w) for w in board.of_goal(wid) if w.open}
                     n = board.stop_goal(wid, person)
+                    if was:
+                        org.undo.did(person, "work", f"goal {wid} stopped: {g.title}", items=was, goal=wid)
                     org.save_state()
                     return (
                         f"{wid} stopped; {n} step(s) cancelled. Cards already on the approval desk stay there "
@@ -1270,11 +1279,15 @@ def attach_work(org, context) -> None:
                     + (f". {w.error or w.note}" if w.error or w.note else "")
                     + (f"\n\n{w.result['text']}" if w.result.get("text") else "")
                 )
+            was = {wid: kept(w)}
             ok = (
                 board.retry(wid, person)
                 if verb in ("retry", "start")
                 else board.cancel(wid, person, skip=verb == "skip")
             )
+            if ok and verb not in ("retry", "start"):
+                org.undo.did(person, "work", f"{wid} {'skipped' if verb == 'skip' else 'cancelled'}: {w.title}",
+                             items=was)
             if not ok:
                 return f"{wid} is {STATE_WORDS[w.status]}, so there's nothing to {verb}."
             quiet.add(wid)

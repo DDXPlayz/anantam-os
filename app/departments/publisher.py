@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app.core.events import Event, EventLog
+from app.core.floor import stepping_aside
 from app.gate.outbound import Gate
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest
 from app.workflows.handoffs import Handoff, HandoffDesk
@@ -92,7 +93,8 @@ class InstagramPublisher:
                 break
             if status in ("ERROR", "EXPIRED"):
                 raise InstagramError(f"instagram: reel processing {status.lower()}")
-            self.sleep(wait)
+            with stepping_aside():                     # up to five minutes: everyone else goes on
+                self.sleep(wait)
         else:
             raise InstagramError("instagram: reel still processing")
         return self._post(f"{self.user_id}/media_publish", {"creation_id": creation})["id"]
@@ -150,6 +152,7 @@ class Publisher:
         self.buffer = buffer                          # app.departments.buffer.BufferPublisher, for LinkedIn and X
         self.hold_until: Callable[[str], datetime | None] | None = None   # planned posts wait for their slot
         self.held: list[str] = []                     # approved while paused
+        self.going: set[str] = set()                  # being published right now
         self.desk, self.gate, self.handoffs, self.events, self.instagram = desk, gate, handoffs, events, instagram
         self.media_paths, self.public_url, self.notify_handoff = media_paths, public_url, notify_handoff
         self.published: dict[str, str] = {}          # approval request id -> platform post id or "manual"
@@ -190,6 +193,15 @@ class Publisher:
                 self.publish(r)
 
     def publish(self, r: ApprovalRequest) -> str:
+        if r.id in self.going:
+            return "publishing"                       # Instagram is still working on it: never a second time
+        self.going.add(r.id)
+        try:
+            return self._publish(r)
+        finally:
+            self.going.discard(r.id)
+
+    def _publish(self, r: ApprovalRequest) -> str:
         if self.paused():
             if r.id not in self.held:
                 self.held.append(r.id)               # approved, waiting for 'resume'

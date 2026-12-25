@@ -6,7 +6,8 @@ Sign-in methods and how much they are trusted:
   recovery  one of 10 one-time codes; sets a new password and signs every other session out.
   link      the PA's one-time chat link. Ordinary access only.
   face      opt-in convenience: only on a device the person already trusted with a passkey or password,
-            only after a head-turn liveness check. Ordinary access only.
+            only after a head-turn liveness check. A video or a mask can pass that, so approving, resuming, giving
+            access, showing faces and downloading people's details ask for more (app/identity/assurance.py).
 Security changes (password, passkeys, face, devices, other people's access) need a "strong" sign-in in
 the last 15 minutes: a passkey, a password or a recovery code. Face and link sessions are asked to
 confirm with a passkey or password first.

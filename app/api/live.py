@@ -158,7 +158,7 @@ def build_live_router(state, talk) -> APIRouter:
                 text = "I'm away"
         else:
             text = "I'm back"
-        reply = await state.run(talk.handle, state, person, text)       # the same rules as saying it in chat
+        reply = await state.run_for(person, talk.handle, state, person, text)   # the same rules as in chat
         return {"messages": reply.get("messages", []), "state": await fresh(person)}
 
     # -- voice and settings --------------------------------------------------------------

@@ -8,10 +8,12 @@
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, time, timedelta, timezone
 
 from app.access.permissions import TEMPLATES, AccessError
 from app.core.events import Event
+from app.identity.assurance import need_strong
 from app.pa.reminders import parse_new_date
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -125,11 +127,17 @@ def attach_team(org) -> None:
                 switch = SWITCHES.get(what)
                 if switch is None:
                     return "Say: pause posting, pause outreach or pause everything."
+                before = sorted(org.gate.kill_switches)
                 org.gate.kill_switches.add(switch)
+                if switch not in before:
+                    org.undo.did(person, "switches", f"paused {what}", before=before,
+                                 after=sorted(org.gate.kill_switches))
                 org.events.publish(Event(type="system.paused", source="team", payload={"switch": switch}))
                 org.save_state()
                 return (f"Paused {what}. Nothing in that area goes out until you say 'resume'. "
                         "Drafts and approvals keep collecting.")
+            if org.gate.kill_switches:
+                org.undo.did(person, "switches", "resumed everything", before=sorted(org.gate.kill_switches), after=[])
             org.gate.kill_switches.clear()
             org.events.publish(Event(type="system.resumed", source="team", payload={}))
             org.save_state()
@@ -138,6 +146,20 @@ def attach_team(org) -> None:
 
     restore()
     org.dispatcher.handlers.append(handler)
+
+
+# What a session that began with a face may not do by typing it (ADR-0023). Approvals are checked on the desk itself.
+CONFIRM_FIRST = re.compile(
+    r"\s*/?(?:(?:resume|unpause)\b|team (?:add|remove)\b|acting founder\b|new (?:account|role)\b|"
+    r"(?:give|take from) .*:|delete photos\b|consent\s*:)", re.I | re.S)
+
+
+def attach_confirmation(org) -> None:
+    def handler(person: str, msg, text: str) -> str | None:
+        if not msg.button_reply and CONFIRM_FIRST.match(text):
+            need_strong("a change to who can do what, or to what goes out")
+        return None
+    org.dispatcher.handlers.insert(0, handler)
 
 
 def _role_of(org, person: str) -> str:

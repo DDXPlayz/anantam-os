@@ -293,10 +293,11 @@
       function firstLine(t) { return (String(t || '').split('\n').map(x => x.trim()).find(Boolean) || '').replace(/^subject:\s*/i, ''); }
       function userCan(perm) { return state.grants.includes(perm); }
 
-      async function livePost(url, body, method = 'POST') {
+      async function livePost(url, body, method = 'POST', again = false) {
         const r = await fetch(url, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF': LIVE.csrf }, body: JSON.stringify(body || {}) });
         const j = await r.json().catch(() => ({}));
         if (r.status === 401) location.href = '/login?next=' + encodeURIComponent('/api/v1/mobile/');
+        if (r.status === 428 && !again && window.ArthurMobileAccount) { await ArthurMobileAccount.confirm(); return livePost(url, body, method, true); }     // nothing was done yet
         if (!r.ok) throw new Error(j.detail || 'That did not go through.');
         return j;
       }
@@ -1052,7 +1053,8 @@
         if (!blob.size) { setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); return; }
         setOrb('PROCESSING', 'TRANSCRIBING...');
         const before = new Set(state.approvals.filter(a => a.status === 'PENDING').map(a => a.id));
-        fetch('/dashboard/talk/voice', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': blob.type, 'X-CSRF': LIVE.csrf }, body: blob })
+        const say = () => fetch('/dashboard/talk/voice', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': blob.type, 'X-CSRF': LIVE.csrf }, body: blob });
+        say().then(r => r.status === 428 && window.ArthurMobileAccount ? ArthurMobileAccount.confirm().then(say) : r)
           .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.detail || 'That did not go through.'); return j; })
           .then(j => afterReply(j, before))
           .catch(err => { showToast(err.message); setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); });
@@ -1414,7 +1416,7 @@
       function renderSocialView(root) {
         SocialStudio.mount(root, {
           phone: true, csrf: () => LIVE.csrf, toast: showToast, login: '/login?next=' + encodeURIComponent('/api/v1/mobile/'),
-          decide: liveDecide, others: otherPosts, wireOthers: wireCommon
+          decide: liveDecide, others: otherPosts, wireOthers: wireCommon, confirm: () => ArthurMobileAccount.confirm()
         });
       }
       function otherPosts(skip) {

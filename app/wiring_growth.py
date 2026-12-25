@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta, timezone
 
 from app.channels.email import ImapReader, SmtpSender
+from app.channels.ledger import SendLedger
 from app.core.events import Event
 from app.core.facts import Fact, Sensitivity, Status
 from app.departments.opportunities import Opportunities, Opportunity, OppStatus
@@ -157,6 +158,7 @@ def attach_growth(org, env: dict[str, str]) -> None:
 
     # -- restore ---------------------------------------------------------------------
     j = org.journal
+    org.outreach.ledger = SendLedger(j)
     if j is not None:
         for d in j.records("handoff"):
             h = handoff_from(d)
@@ -353,8 +355,11 @@ def chat_command(org, person: str, msg, text: str) -> str | None:
         today = datetime.now(timezone.utc).date().isoformat()
         verb = verb.strip().lower()
         if verb == "lead note":
+            before = {"id": lead.id, "stage": lead.stage.value, "owner": lead.owner, "touches": len(lead.touches) + 1}
             lead.touches.append({"on": today, "kind": "note", "note": note.strip()[:500]})
+            org.undo.did(person, "lead", f"note on {lead.org}", **before)
             return f"Noted on {lead.org}."
+        before = {"id": lead.id, "stage": lead.stage.value, "owner": lead.owner, "touches": len(lead.touches) + 1}
         lead.stage = Stage.WON if verb == "won" else Stage.LOST
         lead.owner = lead.owner or person
         lead.touches.append({"on": today, "kind": verb, "note": note.strip()[:500]})
@@ -363,15 +368,19 @@ def chat_command(org, person: str, msg, text: str) -> str | None:
                                    value=f"{lead.org} ({lead.kind}) agreed to work with Anantam"
                                    + (f": {note.strip()}" if note.strip() else ""),
                                    source=f"lead:{lead.id}", writer=person, sensitivity=Sensitivity.INTERNAL))
-            org.facts.verify(f.id, by=person, human=True)
+            f = org.facts.verify(f.id, by=person, human=True)
+            org.undo.did(person, "lead", f"{lead.org} marked as won", fact=f.id, **before)
             org.events.publish(Event(type="lead.won", source="outreach", payload={"lead": lead.id}))
             return f"Brilliant. {lead.org} recorded as won; the strategist and future pitches can now mention it."
+        org.undo.did(person, "lead", f"{lead.org} marked as lost", **before)
         return f"{lead.org} marked as lost. They won't be contacted again by this campaign."
     if low.startswith("lead:"):
         if not access.can(person, "leads.handle"):
             return "Only people who handle leads can add them."
         org_name, email_addr, kind, why, contact = _split(text[5:], 5)
         lead, reply = out.add_lead(org_name, email_addr, kind, why, source=f"chat:{person}", contact_name=contact)
+        if lead is not None:
+            org.undo.did(person, "lead", f"lead added: {lead.org}", id=lead.id, added=True)
         if lead is not None and lead.stage is Stage.FOUND:
             reply += f" No approved campaign for '{lead.kind}' leads yet, so nothing is sent."
         return reply

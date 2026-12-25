@@ -2,7 +2,7 @@
 
 Everything here reads; nothing acts. Actions go through the same paths as the classic dashboard and chat (the
 approval desk, hand-offs and the dispatcher), so permissions, the gate and the router rules stay where they are.
-Built on the worker thread (AppState.run), so it never sees the organisation half-changed.
+Built with the floor (AppState.run), so it never sees the organisation half-changed.
 
 The page asks for this picture again whenever the pulse moves: an event was published, a message was queued or a
 dashboard action ran. That is what keeps the lists current without reloading the page.
@@ -203,7 +203,7 @@ def _lanes(org, person: str) -> list[dict] | None:
 
 
 def picture(state, person: str) -> dict:
-    """Everything the command center shows, for one person. Run on the worker thread."""
+    """Everything the command center shows, for one person. Run with the floor."""
     snap = views.snapshot(state, person)
     org = getattr(state, "org", None)
     can = (lambda p: org.access.can(person, p)) if org is not None else (
