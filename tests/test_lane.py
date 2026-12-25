@@ -113,7 +113,9 @@ class TestLaneEndToEnd(unittest.TestCase):
         plan = self.mcp_call("anantam_next_job")               # the approved campaign starts: its plan comes first
         self.assertIn("(strategy.plan)", plan)
         self.assertEqual([g.source for g in self.org.work.goals.values()], [f"approval:{approve.split(':')[1]}"])
-        self.assertEqual(self.mcp_call("anantam_next_job"), "no jobs")
+        for free in ("critic.review", "opportunity.research"):  # feedback and grants need no plan (ADR-0025)
+            self.assertIn(f"({free})", self.mcp_call("anantam_next_job"))
+        self.assertEqual(self.mcp_call("anantam_next_job"), "no jobs")         # everything else waits for it
 
     def test_wrong_token_refused(self):
         self.org.strategist.weekly(datetime.now(timezone.utc))

@@ -8,7 +8,7 @@ Chat:
   work / what are we working on      what is under way, and what each thing waits for
   W12                                one item: its result, or what is in its way
   retry W12, skip W12, cancel W12
-  goals, G3, stop G3                 something bigger that several departments share
+  goals, G3, stop G3                 something bigger that several departments share (app/wiring_goals.py)
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from app.departments.outreach import EMAIL_RE, CampaignStatus, funnel_words
 from app.departments.social import grounded, numbers_in
 from app.gate.outbound import OutboundAction
 from app.pa import intents, recall
+from app.wiring_goals import attach_goals
 from app.workflows.approvals import ApprovalStatus
 from app.workflows.handoffs import Handoff
 from app.workflows.lane import JobStatus, LaneJob, credit, lane_author
@@ -35,6 +36,7 @@ from app.workflows.work import Capability, Goal, Step, WorkBoard, WorkItem, Work
 
 IST = timezone(timedelta(hours=5, minutes=30))
 S = WorkStatus
+PLAN_WAIT = timedelta(hours=6)  # the same patience as a post waiting for Claude
 # A session named by when it was, not by what it was about.
 SESSION_SAID = re.compile(r"(?:(?:the|our|my|your)\s+)?(?P<when>last|latest|most recent|recent|yesterday(?:'?s)?|"
                           r"today(?:'?s)?|this (?:morning|afternoon|evening)(?:'?s)?)"
@@ -223,9 +225,9 @@ def attach_work(org, context) -> None:
 
     def post_start(w: WorkItem, inputs: dict) -> Step:
         plan = inputs.get("plan") or {}
-        topic = w.params.get("topic") or plan.get("first_post") or ""
-        if plan and not grounded(topic, known_numbers(ctx(), w.title)):
-            topic = plan.get("message") or w.title  # a number the plan made up never reaches a caption
+        topic = w.params.get("topic") or plan.get("first_post") or w.params.get("about") or ""
+        if plan and not grounded(topic, known_numbers(ctx(), w.title, w.params.get("about", ""))):
+            topic = plan.get("message") or w.params.get("about") or w.title  # a made-up number never gets out
         if not topic:
             return failed("I don't know what the post is about")
         when = session_said(topic)
@@ -291,17 +293,29 @@ def attach_work(org, context) -> None:
         return ai(
             org.lane.submit(
                 "strategy.plan",
-                plans.PLAN.format(org=s.org_name, about=s.about, audiences=", ".join(plans.PLAN_AUDIENCES)),
+                plans.PLAN.format(org=s.org_name, about=s.about, audiences=", ".join(plans.PLAN_AUDIENCES))
+                + org.steps_menu(w.goal),
                 f"THE FOUNDER'S GOAL: {w.params.get('goal') or w.title}\n\n{ctx()}",
                 Sensitivity.INTERNAL,
             )
         )
 
     def strategy_follow(w: WorkItem) -> Step | None:
+        job = org.lane.jobs.get(w.refs.get("lane", ""))
+        if (
+            w.goal
+            and job is not None
+            and job.status is JobStatus.QUEUED
+            and board.clock() - job.created_at > PLAN_WAIT
+        ):  # no AI took it: the steps chosen from the goal's own words go on without it
+            job.status, job.result = JobStatus.DONE, "(timed out: the goal went on without a plan)"
+            return done("No AI was there to write a plan, so the steps go on from your own words")
+
         def finished(job: LaneJob) -> Step:
             p = plans.parse_plan(job.result or "")
             if p is None:
                 return failed("the plan came back without all its parts", again=True)
+            org.reshape_goal(w.goal, p)
             note = credit(job)
             return done(p["message"], plans.plan_text(p) + (f"\n\n{note}" if note else ""), **p, by=lane_author(job))
 
@@ -348,7 +362,7 @@ def attach_work(org, context) -> None:
             org.lane.submit(
                 "pr.angles",
                 plans.ANGLES.format(org=s.org_name, about=s.about),
-                f"TOPIC (from {'the plan' if plan else 'the founder'}): {topic}\n\n{ctx()}",
+                f"TOPIC (from {'the plan' if plan.get('press_angle') else 'the founder'}): {topic}\n\n{ctx()}",
                 Sensitivity.INTERNAL,
             )
         )
@@ -466,7 +480,7 @@ def attach_work(org, context) -> None:
         kind = found.get("audience") or plan.get("write_to") or w.params.get("audience") or "csr"
         goal = plan.get("ask") or w.params.get("goal") or w.title
         extra = ""
-        if plan:
+        if plan.get("message"):
             extra += f"The plan this belongs to. Message: {plan['message']} Audience: {plan['audience']}\n"
         if found.get("leads"):
             extra += "Who it goes to first:\n" + "\n".join(
@@ -868,55 +882,17 @@ def attach_work(org, context) -> None:
         board.register(cap)
 
     # -- goals that need several departments ------------------------------------------------------
-    def start_goal(title: str, person: str, *, source: str = "chat", plan: dict | None = None) -> Goal:
-        """Strategist first; social, PR and partnerships build on the plan; outreach writes to whoever was found; the
-        analyst compares the numbers at the end. Everything made on the way is a draft or a request, never sent."""
-        g = board.add_goal(title, person, source=source, data={"numbers": numbers()})
-        first = board.add(
-            "strategist.plan",
-            f"A plan for: {title}",
-            {"goal": plan["brief"] if plan else title},
-            by=person,
-            goal=g.id,
-            step="plan",
-        )
-        post = board.add("social.post", "The first post", {}, by=person, goal=g.id, step="post", after=[first.id])
-        press = board.add(
-            "pr.angles", "Press ideas and a note", {}, by=person, goal=g.id, step="press", after=[first.id]
-        )
-        found = board.add(
-            "partnerships.find",
-            "Organisations worth contacting",
-            {},
-            by=person,
-            goal=g.id,
-            step="partners",
-            after=[first.id],
-        )
-        email = board.add(
-            "outreach.campaign", "The email to them", {}, by=person, goal=g.id, step="email", after=[first.id, found.id]
-        )
-        board.add(
-            "analyst.measure",
-            "What changed",
-            {},
-            by=person,
-            goal=g.id,
-            step="measure",
-            after=[post.id, press.id, email.id],
-        )
-        board.advance()
-        org.save_state()
-        return g
-
-    org.start_goal = start_goal
+    attach_goals(org, board, numbers)
 
     def goal_summary(g: Goal) -> str:
-        items = board.of_goal(g.id)
+        items = [w for w in board.of_goal(g.id) if not w.refs.get("left_out")]
         lines = [f"{g.id} · {g.title} ({'finished' if g.status == 'done' else g.status})"]
         for w in items:
             what = w.result.get("summary") if w.status is S.DONE else (w.error or w.note)
             lines.append(f"- {w.id} {w.department}: {w.title}: {STATE_WORDS[w.status]}" + (f". {what}" if what else ""))
+        out = [w for w in board.of_goal(g.id) if w.refs.get("left_out")]
+        if out:
+            lines.append("Left out by the strategist: " + ", ".join(f"{w.id} {w.title.lower()}" for w in out))
         return "\n".join(lines)
 
     org.goal_summary = goal_summary
@@ -935,7 +911,7 @@ def attach_work(org, context) -> None:
         if any(g.source == f"approval:{r.id}" for g in board.goals.values()):
             return
         title = re.search(r"^Campaign: (.+)$", r.draft, re.M)
-        start_goal(
+        org.start_goal(
             title.group(1) if title else r.draft.splitlines()[0][:100],
             e.payload.get("by") or org.founders()[0],
             source=f"approval:{r.id}",
@@ -983,16 +959,7 @@ def attach_work(org, context) -> None:
         if intent.action == "goal":
             if not org.access.can(person, "decisions.founder"):
                 return "Only the founder can start something that involves every department."
-            g = start_goal(intent.params.get("goal") or intent.title, person)
-            first = board.of_goal(g.id)[0]
-            return (
-                f"Started as {g.id}, with {len(board.of_goal(g.id))} steps: the strategist plans it, then "
-                f"social, PR and "
-                f"partnerships build on the plan, outreach writes to whoever they find, and the analyst compares the "
-                f"numbers. First, {first.id}: {first.error or first.note or 'under way'}. Every draft comes to "
-                f"you before "
-                f"anything goes out. Say '{g.id}' to see where it is."
-            )
+            return org.goal_started(org.start_goal(intent.params.get("goal") or intent.title, person))
         if not may_ask(person, intent.action):
             return "You don't have permission to ask for that. The founder can give it to you."
         same = board.same_open(intent.action, intent.params)
@@ -1103,7 +1070,7 @@ def attach_work(org, context) -> None:
                     "title": g.title,
                     "status": g.status,
                     "created_at": g.created_at.isoformat(),
-                    "items": [item_view(w) for w in board.of_goal(g.id)],
+                    "items": [item_view(w) for w in board.of_goal(g.id) if not w.refs.get("left_out")],
                 }
                 for g in goals
             ],
