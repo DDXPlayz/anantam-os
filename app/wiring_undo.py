@@ -79,6 +79,9 @@ def attach_undo(org) -> None:
         out, pub = org.publisher.published.get(r.id), org.publisher
         if r.id in pub.going:
             raise CantUndo("it is going out at this moment. Delete it on the platform if it must come down.")
+        if pub.may_be_up(r.id):
+            raise CantUndo("it may already be up: I was cut off while posting it. Look on the platform, and delete it "
+                           "there if it must come down.")
         if out == "manual":
             job = next((h for h in org.handoffs.items.values() if h.source == f"post:{r.id}"), None)
             if job is not None and job.status is HandoffStatus.DONE:

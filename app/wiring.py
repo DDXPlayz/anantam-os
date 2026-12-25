@@ -462,7 +462,7 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     attach_undo(org)
     from app.wiring_team import attach_confirmation
     attach_confirmation(org)           # in front of every command: some need more than a face sign-in
-    if org.outreach.settle():          # emails that left just before the computer stopped: counted, never sent twice
+    if org.outreach.settle() + org.publisher.settle():     # left just before the computer stopped: never sent twice
         org.save_state()
     if journal is not None:
         saved = journal.records("scheduler")

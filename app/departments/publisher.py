@@ -13,14 +13,17 @@ import json
 import os
 import time as _time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import httpx
 
+from app.channels.ledger import SendLedger
 from app.core.events import Event, EventLog
 from app.core.floor import stepping_aside
+from app.departments.buffer import maybe_posted
 from app.gate.outbound import Gate
-from app.workflows.approvals import ApprovalDesk, ApprovalRequest
+from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus
 from app.workflows.handoffs import Handoff, HandoffDesk
 
 LINK_TTL_SECONDS = 2 * 3600
@@ -35,7 +38,7 @@ def check_media_sig(secret: str, asset_id: str, expires: int, sig: str) -> bool:
 
 
 class InstagramError(Exception):
-    pass
+    unsure = False                       # True: it may have been posted, so it must not be sent again
 
 
 class InstagramPublisher:
@@ -97,7 +100,7 @@ class InstagramPublisher:
                 self.sleep(wait)
         else:
             raise InstagramError("instagram: reel still processing")
-        return self._post(f"{self.user_id}/media_publish", {"creation_id": creation})["id"]
+        return self._post(f"{self.user_id}/media_publish", {"creation_id": creation}, posts=True)["id"]
 
     @property
     def http(self) -> httpx.Client:
@@ -109,14 +112,14 @@ class InstagramPublisher:
     def configured(self) -> bool:
         return bool(self.user_id and self.token)
 
-    def _post(self, path: str, data: dict) -> dict:
+    def _post(self, path: str, data: dict, *, posts: bool = False) -> dict:
         try:
             r = self.http.post(f"https://{self.host}/{self.version}/{path}",
                                data={**data, "access_token": self.token})
         except httpx.HTTPError as exc:
-            raise InstagramError(f"instagram: {type(exc).__name__}") from exc
+            raise maybe_posted(InstagramError(f"instagram: {type(exc).__name__}"), posts, exc) from exc
         if r.status_code != 200:
-            raise InstagramError(f"instagram: HTTP {r.status_code}")      # never echo the token
+            raise maybe_posted(InstagramError(f"instagram: HTTP {r.status_code}"), posts, r)      # never echo the token
         return r.json()
 
     def publish(self, image_urls: list[str], caption: str) -> str:
@@ -131,7 +134,7 @@ class InstagramPublisher:
                         for u in image_urls[:10]]
             creation = self._post(f"{self.user_id}/media", {"media_type": "CAROUSEL", "children": ",".join(children),
                                                             "caption": caption})["id"]
-        return self._post(f"{self.user_id}/media_publish", {"creation_id": creation})["id"]
+        return self._post(f"{self.user_id}/media_publish", {"creation_id": creation}, posts=True)["id"]
 
 
 CARD_HEADERS = ("Photo dump:", "Planned for ", "Reel draft")
@@ -152,6 +155,8 @@ class Publisher:
         self.buffer = buffer                          # app.departments.buffer.BufferPublisher, for LinkedIn and X
         self.hold_until: Callable[[str], datetime | None] | None = None   # planned posts wait for their slot
         self.held: list[str] = []                     # approved while paused
+        self.ledger = SendLedger(kind="post_out")     # with a database: what was posted, or may have been
+        self.uncrossed: list[str] = []                # posted just before a crash: its other platforms still to do
         self.going: set[str] = set()                  # being published right now
         self.desk, self.gate, self.handoffs, self.events, self.instagram = desk, gate, handoffs, events, instagram
         self.media_paths, self.public_url, self.notify_handoff = media_paths, public_url, notify_handoff
@@ -212,7 +217,11 @@ class Publisher:
             urls = [u for u in (self.public_url(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
-                    post_id = self.buffer.publish(r.action.channel, caption, urls)
+                    post_id = self._once(r, r.action.channel,
+                                         lambda: self.buffer.publish(r.action.channel, caption, urls))
+                    if post_id is None:
+                        self._manual(r, caption, check=True)
+                        return "manual"
                     self.published[r.id] = post_id
                     self.gate.record_sent(r.action, _today())
                     self.events.publish(Event(type="post.published", source="publisher",
@@ -227,10 +236,13 @@ class Publisher:
             urls = [u for u in (self.public_url(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
-                    if is_reel:
-                        post_id = self.instagram.publish_reel(urls[0], caption, audio["audio_id"])
-                    else:
-                        post_id = self.instagram.publish(urls, caption)
+                    post_id = self._once(r, "instagram", lambda: (
+                        self.instagram.publish_reel(urls[0], caption, audio["audio_id"]) if is_reel
+                        else self.instagram.publish(urls, caption)))
+                    if post_id is None:
+                        self._manual(r, caption, check=True)
+                        self._cross(r, caption, is_reel)
+                        return "manual"
                     self.published[r.id] = post_id
                     self.gate.record_sent(r.action, _today())
                     self.events.publish(Event(type="post.published", source="publisher",
@@ -243,6 +255,86 @@ class Publisher:
         self._cross(r, caption, is_reel)
         return "manual"
 
+    # -- once, whatever happens (ADR-0023) ---------------------------------------------------------------
+    def _once(self, r: ApprovalRequest, platform: str, send: Callable[[], str]) -> str | None:
+        """Written down before it goes out. The post's id, also when an earlier attempt already posted it; None when it
+        may or may not be up, so a person has to look. A plain failure is raised, and may be tried again."""
+        key = f"{r.id}:{platform}"
+        before = self.ledger.get(key)
+        if before is not None:
+            return before.get("post")
+        self.ledger.begin(key, request=r.id, platform=platform, by=r.decided_by or "",
+                          main=platform == r.action.channel)
+        try:
+            with stepping_aside():                        # uploads take a while: everyone else goes on
+                post_id = str(send())
+        except Exception as exc:
+            no_id_back = isinstance(exc, (KeyError, ValueError, TypeError))      # an answer we couldn't read
+            if not getattr(exc, "unsure", no_id_back):
+                self.ledger.refused(key)
+                raise
+            self.errors.append(str(exc)[:200] or type(exc).__name__)
+            self.ledger.left(key, sure=False)
+            return None
+        self.ledger.left(key, post=post_id)
+        return post_id
+
+    def may_be_up(self, rid: str) -> list[str]:
+        """The platforms where nobody can be sure whether this post is up."""
+        return [d["platform"] for d in self.ledger.entries.values() if d["request"] == rid and d["state"] == "unsure"]
+
+    def settle(self) -> int:
+        """At start-up: posts that went out before that was saved. Nothing is posted again; what nobody can be sure of
+        becomes a job to look."""
+        n = 0
+        for d in list(self.ledger.entries.values()):
+            r = self.desk.requests.get(d["request"])
+            cut_off = d["state"] == "sending"
+            if cut_off:
+                d = self.ledger.left(d["key"], sure=False)
+            known = r is None or (r.id in self.published if d["main"] else d["platform"] in self.cross.get(r.id, {}))
+            if known:
+                continue
+            n += 1
+            if not d["main"]:
+                self.cross.setdefault(r.id, {})[d["platform"]] = d.get("post") or "unsure"
+                if d["state"] == "unsure":
+                    self._look(r, d["platform"])
+                elif d["platform"] == "youtube" and self.youtube is not None and not self.youtube.audited:
+                    self._make_public(r, d["post"])
+                continue
+            if r.status is ApprovalStatus.PENDING and d["by"]:         # the approval was lost with the rest
+                r.status, r.decided_by, r.action = ApprovalStatus.APPROVED, d["by"], replace(r.action, approver=d["by"])
+            if d["state"] == "unsure":
+                self._manual(r, caption_of(r.draft), check=True)
+            else:
+                self.published[r.id] = d["post"]
+                self.gate.record_sent(r.action, datetime.fromisoformat(d["at"]).date())
+            self.uncrossed.append(r.id)
+        return n
+
+    def finish(self) -> int:
+        """The other platforms of a post that a crash interrupted."""
+        todo, self.uncrossed = self.uncrossed, []
+        for rid in todo:
+            r = self.desk.requests.get(rid)
+            if r is not None and self.paused():
+                self.uncrossed.append(rid)
+            elif r is not None and r.status is ApprovalStatus.APPROVED:
+                self._cross(r, caption_of(r.draft), any(p.endswith(".mp4") for p in self.media_paths(r.media)))
+        return len(todo)
+
+    def _look(self, r: ApprovalRequest, platform: str) -> None:
+        name = {"facebook": "the Facebook Page", "youtube": "YouTube"}.get(platform, platform.capitalize())
+        h, people = self.handoffs.create(Handoff(
+            title=f"Check whether this post is on {name}",
+            why="I was cut off while posting it, so I can't tell. I won't post it there again myself.",
+            steps=[f"Open {name} and look for the post copied below.",
+                   "If it isn't there, add it by hand if you want it.",
+                   "Tap Done here."],
+            needs="social.publish_manual", source=f"check:{platform}:{r.id}", copy=[["Caption", caption_of(r.draft)]]))
+        self.notify_handoff(h, people, [])
+
     def _cross(self, r: ApprovalRequest, caption: str, is_reel: bool) -> None:
         """The same approved post on the Facebook Page, and a reel as a YouTube Short."""
         if r.action.channel != "instagram" or not r.media:
@@ -254,7 +346,10 @@ class Publisher:
             urls = [u for u in (self.public_url(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
-                    done["facebook"] = fb.publish(urls, caption, video=is_reel)
+                    post_id = self._once(r, "facebook", lambda: fb.publish(urls, caption, video=is_reel))
+                    done["facebook"] = post_id or "unsure"
+                    if post_id is None:
+                        self._look(r, "facebook")
                 except PlatformError as exc:
                     self.errors.append(str(exc))
         yt = self.youtube
@@ -262,9 +357,11 @@ class Publisher:
             path = next((p for p in self.media_paths(r.media) if p.endswith(".mp4")), None)
             try:
                 if path:
-                    vid = yt.upload(path, caption)
-                    done["youtube"] = vid
-                    if not yt.audited:
+                    vid = self._once(r, "youtube", lambda: yt.upload(path, caption))
+                    done["youtube"] = vid or "unsure"
+                    if vid is None:
+                        self._look(r, "youtube")
+                    elif not yt.audited:
                         self._make_public(r, vid)
             except (PlatformError, OSError) as exc:
                 self.errors.append(str(exc)[:200])
@@ -287,7 +384,8 @@ class Publisher:
                     + ". If none fits, open Trending and pick an upbeat one.")
         return "Tap the music icon, open Trending, and pick an upbeat song that fits (preview a few)."
 
-    def _manual(self, r: ApprovalRequest, caption: str) -> None:
+    def _manual(self, r: ApprovalRequest, caption: str, *, check: bool = False) -> None:
+        """A job for a person. `check`: it may be up already, so they look first."""
         paths = self.media_paths(r.media)
         if any(p.endswith(".mp4") for p in paths):
             title, why = "Post this reel with a trending sound", (
@@ -308,6 +406,12 @@ class Publisher:
                       + (" (select multiple photos, in the same order)." if n > 1 else "."),
                       "Copy the caption below and paste it.",
                       "Post it, then tap Done."]
+        if check:
+            where = r.action.channel.capitalize()
+            title = f"Check {where} first, then post this only if it isn't there"
+            why = f"Approved by {r.decided_by}. I was cut off while posting it, so it may already be up."
+            steps = [f"Open {where} and look for this post. If it's there, tap Done: nothing else to do.",
+                     *(f"If it isn't there: {s[0].lower()}{s[1:]}" if i == 0 else s for i, s in enumerate(steps))]
         h = Handoff(title=title, why=why, steps=steps, needs="social.publish_manual", source=f"post:{r.id}",
                     copy=[["Caption", caption]])
         h, people = self.handoffs.create(h)

@@ -12,8 +12,18 @@ import httpx
 ENDPOINT = "https://api.buffer.com"
 
 
+def maybe_posted(error: Exception, posts: bool, why) -> Exception:
+    """Mark a failure of the call that really posts: did it end in a way that leaves the post possibly up? A refusal
+    (HTTP 4xx) or never reaching the platform means no; a dropped answer or the platform's own fault means perhaps."""
+    if isinstance(why, httpx.Response):
+        error.unsure = posts and why.status_code >= 500
+    else:
+        error.unsure = posts and not isinstance(why, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+    return error
+
+
 class BufferError(Exception):
-    pass
+    unsure = False                       # True: it may have been posted, so it must not be sent again
 
 
 class BufferPublisher:
@@ -32,14 +42,14 @@ class BufferPublisher:
             self._http = httpx.Client(timeout=30)
         return self._http
 
-    def _query(self, query: str) -> dict:
+    def _query(self, query: str, *, posts: bool = False) -> dict:
         try:
             r = self.http.post(ENDPOINT, json={"query": query},
                                headers={"Authorization": f"Bearer {self.api_key}"})
         except httpx.HTTPError as exc:
-            raise BufferError(f"buffer: {type(exc).__name__}") from exc
+            raise maybe_posted(BufferError(f"buffer: {type(exc).__name__}"), posts, exc) from exc
         if r.status_code != 200:
-            raise BufferError(f"buffer: HTTP {r.status_code}")            # never echo the key
+            raise maybe_posted(BufferError(f"buffer: HTTP {r.status_code}"), posts, r)     # never echo the key
         body = r.json()
         if body.get("errors"):
             raise BufferError("buffer: " + str(body["errors"][0].get("message", "error"))[:200])
@@ -73,7 +83,7 @@ class BufferPublisher:
         query = ("mutation { createPost(input: { text: " + json.dumps(text) + ", channelId: " + json.dumps(cid)
                  + ", schedulingType: automatic, mode: addToQueue" + assets + " }) { "
                  "... on PostActionSuccess { post { id } } ... on MutationError { message } } }")
-        res = self._query(query).get("createPost") or {}
+        res = self._query(query, posts=True).get("createPost") or {}
         if "post" in res and res["post"]:
             return str(res["post"]["id"])
         raise BufferError("buffer: " + str(res.get("message", "post not created"))[:200])

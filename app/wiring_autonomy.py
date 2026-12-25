@@ -105,6 +105,8 @@ def attach_autonomy(org) -> None:
 
     # -- Stop, and chat commands -------------------------------------------------------------
     def stop(person: str, rid: str) -> str:
+        if rid in org.publisher.going:
+            return "It's going out at this moment, so I can't stop it. Remove it in the app if needed." + _count(rid)
         if rid in org.publisher.published:
             return ("It's already out. Apps can't delete posts on most platforms, so remove it in the app if "
                     "needed. I've counted it as a stop.") + _count(rid)

@@ -20,6 +20,10 @@ Four weak points were left on the founder's list:
    email, or one that failed before it was handed over, is tried again. We choose "perhaps not sent, and we say so" over
    "sent twice". It covers campaign emails, follow-ups, call proposals and letters, all through one function,
    `Outreach._leave`.
+   **Social posts follow the same rule**, per draft and platform (`Publisher._once`, `Publisher.settle`): Instagram,
+   Facebook, YouTube, and LinkedIn and X through Buffer. When nobody can tell whether a post is up, it becomes a job:
+   look first, and post by hand only if it isn't there. Before, a dropped answer became a plain "post this by hand" job,
+   which could also put it up twice.
 2. **One has the floor, the rest go on** (`app/core/floor.py`). Records are still changed by one task at a time. A task
    that waits for an AI, a mail server or Instagram's video processing steps aside, and the next one runs. One person's
    messages keep their order. News for a chat that is being answered goes out after the answer. Telegram is told a
@@ -45,8 +49,7 @@ Four weak points were left on the founder's list:
 
 ## Not covered
 
-- An Instagram, Facebook, LinkedIn or YouTube post has the same small gap that emails had: a crash between posting and
-  saving. The weekly report email to the founder has it too.
+- The weekly report email to the founder can still arrive twice after a crash.
 - Undo does not cover team and permission changes, consent, deleted photos, or a confirmed session report (its number can
   be corrected).
 - Two people editing the same draft within the same few seconds: the later one wins, as before.

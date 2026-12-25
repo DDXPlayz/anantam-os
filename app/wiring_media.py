@@ -11,6 +11,7 @@ from app.departments.buffer import BufferPublisher
 from app.departments.publisher import LINK_TTL_SECONDS, InstagramPublisher, Publisher, sign_media
 from app.media.cover import BrandKit, make_cover
 from app.media.store import MediaAsset, MediaStore
+from app.channels.ledger import SendLedger
 from app.workflows.scheduler import Job
 
 
@@ -274,7 +275,9 @@ def attach_media(org, env: dict[str, str]) -> None:
             org.publisher.held.extend(d.get("held", []))
             org.publisher.reel_audio.update(d.get("audio", {}))
             org.publisher.cross.update(d.get("cross", {}))
+            org.publisher.uncrossed.extend(d.get("uncrossed", []))
+    org.publisher.ledger = SendLedger(org.journal, "post_out")
     org.savers.append(lambda journal: journal.put_record("published", "map", {
         "map": org.publisher.published, "held": org.publisher.held, "audio": org.publisher.reel_audio,
-        "cross": org.publisher.cross}))
+        "cross": org.publisher.cross, "uncrossed": org.publisher.uncrossed}))
     org.scheduler.add(Job("media_fetch", time(0, 0), lambda now: fetch(), every=timedelta(minutes=2)))
