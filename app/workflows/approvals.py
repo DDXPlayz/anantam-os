@@ -22,6 +22,9 @@ from app.gate.outbound import Decision, Gate, OutboundAction, Result
 from app.identity.assurance import need_strong
 
 
+NO_NOTE = "Changes requested from the command center."      # "Change" tapped with nothing said
+
+
 class ApprovalStatus(str, enum.Enum):
     PENDING = "pending"
     APPROVED = "approved"            # gate passed with this approver: ready to publish
@@ -187,7 +190,7 @@ class ApprovalDesk:
     def request_changes(self, rid: str, person: str, note: str = "") -> str | None:
         reply = self.handle_button(person, f"changes:{rid}")
         if self.awaiting_note.get(person) == rid:
-            return self.handle_note(person, note.strip() or "Changes requested from the command center.")
+            return self.handle_note(person, note.strip() or NO_NOTE)
         return reply
 
     def handle_note(self, person: str, text: str) -> str | None:

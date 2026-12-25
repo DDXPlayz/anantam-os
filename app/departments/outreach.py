@@ -24,6 +24,7 @@ from app.core.events import Event, EventLog
 from app.core.facts import Sensitivity
 from app.core.floor import stepping_aside
 from app.gate.outbound import Gate, OutboundAction
+from app.plain.pitch import yours
 from app.router.policy import CallResult, Priority, Router
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest
 from app.workflows.handoffs import Handoff, HandoffDesk
@@ -277,7 +278,7 @@ class Outreach:
     # -- sending ----------------------------------------------------------------
     def why_line(self, lead: Lead) -> str:
         """One specific sentence per lead. Free model, grounded in why_fit; falls back to why_fit itself."""
-        fallback = lead.why_fit.rstrip(".") + "."
+        fallback = yours(lead.why_fit)
         if self.router is None:
             return fallback
         res = self.router.call("draft", Sensitivity.INTERNAL, {"messages": [

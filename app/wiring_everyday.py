@@ -7,12 +7,15 @@ words, "say that again" and small talk. Where A.R.T.H.U.R. can't do something, i
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from app.core.events import Event
-from app.pa import answers
+from app.departments.publisher import caption_of
+from app.pa import answers, hinglish
 from app.pa.reminders import find_date
 from app.pa.when import understand
+from app.plain import edits
 from app.workflows.approvals import ApprovalStatus, action_label
 from app.workflows.handoffs import Handoff, HandoffStatus, card_buttons, card_text
 
@@ -28,6 +31,8 @@ CHANGE = re.compile(
     r"opening|title|"
     rf"wording|first line|last line|emojis?)\b.*|(?:shorten|rewrite|redo|rephrase) {_IT}|"
     r"(?:a (?:bit|little) |much )?(?:shorter|longer|simpler|punchier|(?:more|less) \w+)(?: please)?)", re.I)
+EXACT = re.compile(r"(?:please )?(?:replace|change|swap|say|write|use|add|put|include|start|end|remove|drop|delete|no|"
+                   r"fewer|less|only|take out|get rid of|don'?t mention)\b", re.I)
 PLAN = re.compile(rf"(?:schedule|post|publish|put) {_IT}(?: out| up)? (?:for |on |at |in )?(?P<when>.+)", re.I)
 CORRECT = re.compile(
     r"(?:(?:sorry|no|oops|wait|actually|correction|i meant)[\s,:-]*)+(?:it was |there were |we had |make (?:it|"
@@ -255,6 +260,11 @@ def attach_everyday(org) -> None:
             reply = change(person, raw)
             if reply is not None:
                 return reply
+        r = newest(person, kinds=("post",))
+        if r is not None and EXACT.match(raw):
+            e = edits.edit(caption_of(r.draft), raw)
+            if e.exact and e.did and not e.left:             # it names words that are really in the draft
+                return change(person, raw)
         reply = answers.answer(org, person, text)
         if reply is not None:
             return reply
@@ -264,6 +274,15 @@ def attach_everyday(org) -> None:
             if reply is not None:
                 return reply
         m = OUTSIDE.match(raw)
-        return outside(person, m) if m else None
+        if m:
+            return outside(person, m)
+        english = hinglish.to_english(raw)                  # the same request again, in the words the rules know
+        if english is None:
+            return None
+        for h in list(d.handlers):
+            reply = h(person, replace(msg, text=english), english)
+            if reply is not None:
+                return reply
+        return None
 
     d.handlers.append(handler)

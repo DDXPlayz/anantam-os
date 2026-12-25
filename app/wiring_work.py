@@ -973,6 +973,8 @@ def attach_work(org, context) -> None:
         quiet.add(w.id)
         try:
             board.advance()
+            if org.write_plain():              # an email no Claude will come for: drafted by rules, ready now
+                board.advance()
         finally:
             quiet.discard(w.id)
         org.save_state()

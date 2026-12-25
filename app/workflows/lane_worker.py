@@ -74,6 +74,11 @@ class LaneWorker:
     def free_allowed(self, job: LaneJob) -> bool:
         return self.mode in ("auto", "free") and self.router is not None and not job.kind.startswith(NEVER_FREE)
 
+    def nobody(self, kind: str) -> bool:
+        """True when this worker runs but has no Claude to call and no free model may do it: it would wait forever."""
+        free = self.mode != "claude" and self.router is not None and not kind.startswith(NEVER_FREE)
+        return self.enabled and (self.runner is None or self.mode == "free") and not free
+
     def eligible(self, job: LaneJob) -> bool:
         if job.kind.startswith(NEVER_HERE) or self.clock() < self.retry_at.get(job.id, 0.0):
             return False

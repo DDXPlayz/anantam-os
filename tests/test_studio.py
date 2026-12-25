@@ -347,6 +347,19 @@ class TestDrafts(Base):
         self.assertEqual(self.see(d["id"])["stage"], "planned")
         self.assertNotIn(rid, self.org.publisher.published)
 
+    def test_a_note_changes_the_words_on_the_card_and_in_the_studio(self):
+        self.drop(1)
+        d = self.draft()
+        at = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        self.post(f"/drafts/{d['id']}", {"post_at": at})
+        rid = self.post(f"/drafts/{d['id']}/submit")["request"]
+        self.org.desk.request_changes(rid, "dhruva", "shorter")
+        now, new = self.see(d["id"]), next(r for r in self.org.desk.pending() if r.replaces == rid)
+        self.assertEqual(now["stage"], "waiting")
+        self.assertLess(len(now["caption"]), len(d["caption"]))
+        self.assertTrue(new.draft.endswith(now["caption"]))
+        self.assertEqual(self.org.planner.schedule[new.id], at)
+
     def test_take_back_and_delete(self):
         self.drop(1)
         d = self.draft()

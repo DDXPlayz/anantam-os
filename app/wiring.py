@@ -446,6 +446,8 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     attach_work(org, lambda: pitch_context(org))       # after every department: it starts and follows their work
     from app.workflows.lane_worker import build_worker
     org.lane_worker = build_worker(org, env)
+    from app.wiring_plain import attach_plain
+    attach_plain(org)
 
     def lane_status(person: str, msg, text: str) -> str | None:
         if text.lower().strip(" ?/.") in ("lane", "lane status", "claude lane", "claude lane status"):

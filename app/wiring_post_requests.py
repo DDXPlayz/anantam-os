@@ -67,18 +67,9 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
 
     def fallback(topic: str, channel: str) -> tuple[str, str, str]:
         clean = topic.strip().rstrip(".")
-        if channel == "linkedin":
-            text = (f"{clean[0].upper() + clean[1:]}.\n\nAt {org.settings.org_name}, students learn engineering by "
-                    "making: sketch it, build it, test it, improve it.\n\nIf your organisation supports "
-                    f"work like this, we'd love to connect.\n\n{org.settings.hashtags}")
-        elif channel == "x":
-            text = (f"{clean[0].upper() + clean[1:]}. Learning by making, with {org.settings.org_name}. "
-                    f"{org.settings.hashtags.split()[0]}")
-        else:
-            text = (f"{clean[0].upper() + clean[1:]}! At {org.settings.org_name}, every session is about learning "
-                    f"by making: sketch it, build it, test it, improve it.\n\n{org.settings.hashtags}")
         cover = short_headline(clean)
-        return text[:270] if channel == "x" else text, cover[0].upper() + cover[1:], org.settings.org_name
+        drawing = tuple(p["words"][0] for p in reversed(pending.values()) if p.get("words"))
+        return org.social.topic_template(clean, channel, drawing), cover[0].upper() + cover[1:], org.settings.org_name
 
     def parse(result: str, topic: str, channel: str, ctx: str) -> tuple[str, str, str, dict] | None:
         """(post, cover title, subtitle, past facts it relies on), or None when it can't be used."""
