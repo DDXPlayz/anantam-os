@@ -101,7 +101,7 @@ class Everyday(Org):
         self.session()
         self.assertIn("30 students, over 1 session,", self.ask("how many kids have we reached"))
         self.assertIn("dhruva (founder)", self.ask("who is on the team"))
-        self.assertIn("can't look that up", self.ask("what's the weather tomorrow"))
+        self.assertIn("can't look that up", self.ask("what's the traffic like"))
         self.assertIn("150", self.ask("what is 15% of 1000"))
         self.assertIn("No leads yet", self.ask("list my leads"))
 

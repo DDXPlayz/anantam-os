@@ -65,10 +65,10 @@ class TestTranscriptFlow(unittest.TestCase):
         self.assertEqual(org.dispatcher.activities, [])               # not mistaken for a session report
 
     def test_other_files_get_a_clear_answer(self):
-        org = self.build({"d2": b"%PDF-1.7"})
+        org = self.build({"d2": b"PK"})
         r = org.dispatcher.handle(InboundMessage("telegram", "100", media_ids=["d2"], media_kinds=["document"],
-                                                 file_names=["budget.pdf"]))
-        self.assertIn("I can read meeting transcripts", r)
+                                                 file_names=["budget.xlsx"]))
+        self.assertIn("I can read PDFs", r)
         self.assertEqual(org.dispatcher.activities, [])
 
 

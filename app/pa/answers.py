@@ -259,7 +259,8 @@ def answer(org, person: str, text: str) -> str | None:
     if NEWS.fullmatch(low):
         return _news(org, person)
     if CANT_LOOK.fullmatch(low) and re.match(r"(?:what|how|is|will|aaj|kal|tell|check)\b", low):
-        return "I can't look that up: I have no live source for it, and I'd rather not guess."
+        return ("I can't look that up: I have no live source for it, and I'd rather not guess. I can check the "
+                "weather, the air, headlines, exchange rates and Wikipedia.")
     m = SUM.fullmatch(low)
     if m:
         got = calculate(m.group("sum"))

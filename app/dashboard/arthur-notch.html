@@ -140,7 +140,7 @@ async function press(value) {
 
 async function speak(text) {
   if (!text) return;
-  const say = text.replace(/https?:\/\/\S+/g, 'the link').slice(0, 1200);
+  const say = text.split('--- what it says ---')[0].replace(/https?:\/\/\S+/g, 'the link').slice(0, 1200);
   bridge && bridge.speaking(true);
   try {
     if (N.engine !== 'browser-neural') {
