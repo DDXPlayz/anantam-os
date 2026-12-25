@@ -195,6 +195,37 @@ class Answers(unittest.TestCase):
         self.ask("weather in Salem")
         self.assertEqual(self.web.asked[-1][1]["latitude"], "11.6")
 
+    def test_places_as_the_real_index_answers_them(self):
+        """Seen live on 25 Dec: old city names led to Pakistan, Leh to Le Havre, Dwarka to Gujarat."""
+
+        def town(name, state, code="IN", people=None, kind="PPL"):
+            return {
+                "name": name, "admin1": state, "country_code": code, "country": code, "population": people,
+                "feature_code": kind, "latitude": 1, "longitude": 1,
+            }  # fmt: skip
+
+        index = {
+            "Bengaluru": [town("Bengaluru", "Karnataka", people=8495492)],
+            "Bangalore": [town("Bangalore Town", "Sindh", "PK")],
+            "leh": [town("Le Havre", "Normandy", "FR", 185972), town("Leh", "Ladakh", people=37475)],
+            "dwarka": [
+                town("Dw\u0101rka", "Gujarat", people=38873),
+                town("Dwarka", "National Capital Territory of Delhi"),
+            ],
+            "dubai": [town("Dubai", "Uttar Pradesh", people=2139), town("Dubai", "Dubai", "AE", 3790000)],
+            "hosur": [town("Hosur Airport", "Tamil Nadu", kind="AIRP"), town("Hosur", "Tamil Nadu", people=245354)],
+        }
+        look = Lookups(mock_http(lambda r: httpx.Response(200, json={"results": index[r.url.params["name"]]})))
+        for asked, want in {
+            "Bangalore": "Karnataka",
+            "leh": "Ladakh",
+            "dwarka": "National Capital Territory of Delhi",
+            "dubai": "Dubai",
+            "hosur": "Tamil Nadu",
+        }.items():
+            self.assertEqual(look.place(asked)["admin1"], want, asked)
+            self.assertNotIn("Airport", look.place(asked)["name"])
+
     def test_air_news_money_wiki(self):
         self.assertIn("212 on the US scale, very unhealthy", self.ask("aqi"))
         news = self.ask("news about robotics")

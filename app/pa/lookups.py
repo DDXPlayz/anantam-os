@@ -14,6 +14,7 @@ from __future__ import annotations
 import html
 import re
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -33,6 +34,7 @@ NEWS = "https://news.google.com/rss"
 RATES = "https://api.frankfurter.dev/v1/latest"
 WIKI = "https://en.wikipedia.org/w/api.php"
 FORECAST_DAYS = 16
+HOME_STATE = "National Capital Territory of Delhi"      # Dwarka means the one in Delhi
 
 SKY = {
     0: "clear",
@@ -64,6 +66,13 @@ SKY = {
     96: "thunderstorm with hail",
     99: "thunderstorm with hail",
 }
+# The place index knows Indian cities by today's names only: "Bangalore" is a suburb of Karachi to it.
+RENAMED = {"bangalore": "Bengaluru", "gurgaon": "Gurugram", "bombay": "Mumbai", "calcutta": "Kolkata",
+           "madras": "Chennai",
+           "mysore": "Mysuru", "mangalore": "Mangaluru", "allahabad": "Prayagraj", "cochin": "Kochi",
+           "trivandrum": "Thiruvananthapuram", "pondicherry": "Puducherry", "calicut": "Kozhikode",
+           "poona": "Pune", "benares": "Varanasi", "banaras": "Varanasi", "simla": "Shimla", "delhi": "New Delhi",
+           "delhi ncr": "New Delhi", "ncr": "New Delhi", "hubli": "Hubballi", "belgaum": "Belagavi"}
 MONEY = {
     "usd": r"us dollars?|dollars?|bucks|usd|\$",
     "inr": r"indian rupees?|rupees?|rupaye|rs\.?|inr|₹",
@@ -312,6 +321,9 @@ class Lookups:
             return had[1]
         try:
             r = self.http.get(url, params=params)
+            if r.status_code == 429:
+                raise LookupFailed(f"{service[0].upper()}{service[1:]} says too many are asking just now. "
+                                   "Try again in a minute.")
             if r.status_code != 200 or len(r.content) > MAX_BODY:
                 raise LookupFailed(
                     f"{service} didn't answer properly just now (code {r.status_code}). Try again in a few minutes."
@@ -327,21 +339,40 @@ class Lookups:
         return out
 
     def place(self, name: str) -> dict:
-        """Where a name is. A sizeable Indian town wins over a namesake abroad (Salem, Hyderabad)."""
-        got = (
-            self._get(
-                GEO, {"name": name, "count": 10, "language": "en", "format": "json"}, "the weather service", 30 * 86400
-            ).get("results")
-            or []
-        )
-        if not got:
+        """Where a name is: a sizeable Indian town first, then one near home, then any Indian town, then the world."""
+        name = RENAMED.get(name.lower(), name)
+        got = self._get(
+            GEO,
+            {"name": name, "count": 10, "language": "en", "format": "json"},
+            "the weather service",
+            30 * 86400,
+        ).get("results")
+        towns = [p for p in got or [] if str(p.get("feature_code") or "PPL").startswith("PPL")]
+        if not towns:
             raise LookupFailed(f"I can't find a place called {name.title()}. Try the nearest town.")
-        near = [p for p in got if p.get("country_code") == "IN" and (p.get("population") or 0) >= 50_000]
-        return (near or got)[0]
+        same = [p for p in towns if self._plain(p["name"]) == self._plain(name)]
+        near = [p for p in towns if p.get("country_code") == "IN"]
+        for group in (
+            [p for p in near if (p.get("population") or 0) >= 50_000],
+            [p for p in near if p in same and p.get("admin1") == HOME_STATE],
+            [p for p in same if (p.get("population") or 0) >= 500_000],  # Dubai, not the village in Uttar Pradesh
+            [p for p in near if p in same and p.get("population")],
+            same,
+        ):
+            if group:
+                return group[0]
+        return towns[0]
 
     @staticmethod
-    def _name(p: dict) -> str:
-        return p["name"] + (f", {p['country']}" if p.get("country_code") != "IN" and p.get("country") else "")
+    def _plain(name: str) -> str:
+        return "".join(c for c in unicodedata.normalize("NFKD", name.lower()) if c.isalnum())
+
+    def _name(self, p: dict) -> str:
+        """With its state or country, so a wrong namesake shows. The usual city needs neither."""
+        if p["name"] == self.city:
+            return p["name"]
+        extra = p.get("admin1") if p.get("country_code") == "IN" else p.get("country")
+        return p["name"] + (f", {extra}" if extra and extra != p["name"] else "")
 
     def weather(self, ask: Ask, today: date) -> str:
         first = ask.day or today
