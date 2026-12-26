@@ -70,6 +70,9 @@ class Dispatcher:
     media_acks: dict[str, str] = field(default_factory=dict)       # chat key -> activity already acknowledged
     did: Callable = lambda *a, **k: None   # (person, kind, words, **data): what "undo" can take back
     on_unknown: Callable | None = None     # (chat key, msg) -> reply | None: invite codes from new members
+    on_turn: Callable | None = None        # (person, said, reply, ai=, sensitive=): the conversation memory
+    maybe_report: dict[str, str] = field(default_factory=dict)     # chat key -> words that may be a report
+    turn_notes: dict[str, set] = field(default_factory=dict)       # chat key -> {"ai", "sensitive"} for this turn
 
     # A yes/no or follow-up answers only the most recent question asked, and only for 12 hours.
     def expect(self, person: str, tag: str) -> None:
@@ -84,10 +87,17 @@ class Dispatcher:
         return f"{msg.channel}:{msg.sender}"
 
     def handle(self, msg: InboundMessage) -> str | None:
+        k = self.key(msg)
+        self.turn_notes[k] = set()
         reply = self._handle(msg)
-        person = self.team.get(self.key(msg))
+        person = self.team.get(k)
         if reply and person and len(reply) > 12:            # "Okay." isn't worth saying again
             self.last_reply[person] = reply
+        notes = self.turn_notes.pop(k, set())
+        if reply and person and self.on_turn is not None:
+            said = msg.text or (f"(tapped: {msg.button_reply.split(':', 1)[0]})" if msg.button_reply else "")
+            self.on_turn(person, said, reply, ai="ai" in notes,
+                         sensitive="sensitive" in notes or msg.has_media, button=msg.button_reply or "")
         if msg.heard and reply:
             return f'Heard: "{msg.heard[:300]}"' + "\n\n" + reply
         return reply
@@ -184,6 +194,7 @@ class Dispatcher:
 
         # 1b. Answer to "Confirm N students?" after a report.
         if k in self.pending_intake and self.expecting(person, "intake", hours=72):
+            self._note(k, "sensitive")
             reply = self._confirm_intake(k, person, text)
             if reply is not None:
                 return reply
@@ -200,6 +211,14 @@ class Dispatcher:
             self._noted(person, a, None)
             return f"Noted for {a.on:%a %d %b}. I'll check in afterwards for photos and numbers."
 
+        # 1c'. Answer to "Is that a session report?": only a yes starts the intake.
+        if k in self.maybe_report and (YES.match(text) or NO.match(text)) and self.expecting(person, "maybe_report"):
+            said = self.maybe_report.pop(k)
+            self.last_question.pop(person, None)
+            if NO.match(text):
+                return "Okay, nothing recorded."
+            return self._report(k, person, said, msg, self._awaited(k))
+
         # 1d. Reply to a "did it happen?" reminder: cancelled, postponed or mute.
         today = msg.received_at.astimezone(IST).date()
         awaited = self._awaited(k)
@@ -215,8 +234,9 @@ class Dispatcher:
                                       subjects=(f"activity:{awaited.id}",), payload={"by": person}))
             return reply
 
-        # 1e. "X postponed / cancelled" said on its own: update that upcoming session, never record a report.
-        if SCHEDULE_CHANGE.search(text) and not msg.has_media:
+        # 1e. "X postponed / cancelled" said on its own: update that upcoming session, never record a report. It has to
+        # be about a session (its kind, or words of one I'm keeping track of); "cancel my gym plan" is just talk.
+        if SCHEDULE_CHANGE.search(text) and not msg.has_media and self._about_a_session(text):
             return self._schedule_change(person, text, today)
 
         # 2. Classify.
@@ -239,25 +259,19 @@ class Dispatcher:
                 self.media_acks[k] = target
                 return "Got the photos: they're added to this session." if first else None
 
+        if c.act is Act.REPORT and c.unsure and not msg.has_media:
+            # It sounds like a report, but not clearly: the intake records things, so ask first.
+            self.maybe_report[k] = text
+            self.expect(person, "maybe_report")
+            return ("Is that a report on a session that's happened? Reply yes and I'll record it (you confirm the "
+                    "numbers first), or no and we'll just talk.")
+
         if c.act is Act.REPORT:
-            r = receive(Submission(sender=person, text=text, received_at=msg.received_at,
-                                   media_refs=list(msg.media_ids)),
-                        self.activities, self.facts, self.events, prefer=awaited)
-            if msg.has_media:
-                # The files are fetched by the media job; intake records the text now.
-                self.events.publish(Event(type="media.pending", source="pa",
-                                          subjects=(f"activity:{r.activity.id}",),
-                                          payload={"channel": msg.channel, "ids": list(msg.media_ids),
-                                                   "kinds": list(msg.media_kinds)}))
-            self.awaiting_reminder.pop(k, None)
-            self.pending.pop(k, None)
-            self.pending_intake[k] = r
-            self.expect(person, "intake")
-            return r.confirmation_prompt + " Reply yes, or send the right number."
+            return self._report(k, person, text, msg, awaited)
 
         # 2b. Telling the PA about a session you've already planned: noted after a read-back.
         upcoming = self._upcoming(text, today)
-        if upcoming is not None and c.act not in (Act.QUESTION, Act.DECISION, Act.COMMITMENT):
+        if upcoming is not None and c.act not in (Act.QUESTION, Act.DECISION, Act.COMMITMENT, Act.DISCUSSION):
             self.pending_upcoming[k] = upcoming
             self.expect(person, "upcoming")
             return (f"I'll note an upcoming session on {upcoming.on:%a %d %b}: \"{upcoming.description}\". "
@@ -275,6 +289,7 @@ class Dispatcher:
         if self.responder is not None:
             smart = self.responder(person, c.act, text)
             if smart is not None:
+                self._note(k, "ai")
                 return smart
         replies = {
             Act.BRAINSTORM: "Noted as an idea, nothing decided. Want me to look into it?",
@@ -282,8 +297,39 @@ class Dispatcher:
             Act.EXPLORATION: "On it. I'll research this and send what I find.",
             Act.INSTRUCTION: "Got it. Working on it.",
             Act.PROPOSAL: "Noted as a proposal. Say \"decided\" when it's final.",
+            Act.DISCUSSION: "Tell me a little more and I'll give you my view.",
+            Act.STATEMENT: "I'm listening.",
         }
         return replies.get(c.act, "Noted.")
+
+    def _note(self, k: str, what: str) -> None:
+        self.turn_notes.setdefault(k, set()).add(what)
+
+    def _report(self, k: str, person: str, text: str, msg: InboundMessage, awaited: Activity | None) -> str:
+        """A session report: intake records it as unconfirmed and asks the founder to confirm the numbers."""
+        self._note(k, "sensitive")
+        r = receive(Submission(sender=person, text=text, received_at=msg.received_at,
+                               media_refs=list(msg.media_ids)),
+                    self.activities, self.facts, self.events, prefer=awaited)
+        if msg.has_media:
+            # The files are fetched by the media job; intake records the text now.
+            self.events.publish(Event(type="media.pending", source="pa",
+                                      subjects=(f"activity:{r.activity.id}",),
+                                      payload={"channel": msg.channel, "ids": list(msg.media_ids),
+                                               "kinds": list(msg.media_kinds)}))
+        self.awaiting_reminder.pop(k, None)
+        self.pending.pop(k, None)
+        self.pending_intake[k] = r
+        self.expect(person, "intake")
+        return r.confirmation_prompt + " Reply yes, or send the right number."
+
+    def _about_a_session(self, text: str) -> bool:
+        if ACTIVITY_WORD.search(text) or re.search(r"\b(aaj|today)\b.*\b(cancel|nahi hua)", text, re.I):
+            return True
+        said = set(re.findall(r"[a-z0-9]{4,}", text.lower())) - {"cancel", "cancelled", "postponed", "moved",
+                                                                  "shifted", "rescheduled", "today", "tomorrow"}
+        return any(said & set(re.findall(r"[a-z0-9]{4,}", a.description.lower())) for a in self.activities
+                   if a.status in (ActivityStatus.EXPECTED, ActivityStatus.POSTPONED))
 
     @staticmethod
     def _state(a: Activity) -> list:

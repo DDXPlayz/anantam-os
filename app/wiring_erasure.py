@@ -8,7 +8,8 @@ Founder only, in chat, with a read-back and a one-time code (and a passkey or re
 What goes: every fact, event and audit row that names them (overwritten in the database with a tombstone the
 database only accepts for a recorded erasure), the studio's photos tagged with them (every copy, boards and drafts
 made from them, unposted approval cards using them), their face templates and name, photo-level consent links, and
-the name wherever it was written in drafts, lane jobs, hand-offs, notices and other saved records. What stays: a
+the name wherever it was written in drafts, lane jobs, hand-offs, notices, Arthur's conversation memory (stored
+turns, rolling summaries, what "it" refers to) and other saved records. What stays: a
 record that an erasure happened, who asked, when and why (with the name taken out of the reason), and how much was
 erased. Posts already published are listed for a person to take down; they can't be unpublished from here.
 """
@@ -178,9 +179,12 @@ class Erasure:
         apply_consents(o)                                        # consent links that went with them
         holders = [o.desk.requests, o.lane.jobs, o.dispatcher.activities, o.dispatcher.pending,
                    o.dispatcher.pending_upcoming, o.dispatcher.pending_intake, o.notices.items, o.outbox.messages,
-                   getattr(o.handoffs, "items", {}), getattr(o, "chat_history", {})]   # Arthur's recent turns
+                   getattr(o.handoffs, "items", {})]
         for h in holders:
             clean(h, pat)                                        # drafts, lane job payloads, jobs for people, notices
+        conversation = getattr(o, "conversation", None)          # Arthur's memory of each chat (ADR-0029)
+        if conversation is not None:
+            conversation.redact(lambda v: clean(v, pat))         # turns, rolling summaries, what "it" refers to
         record = {"id": eid, "at": datetime.now(timezone.utc), "by": by, "what": "participant",
                   "why": pat.sub("[participant]", self.reason)[:300] or "not given",
                   "counts": {k: v for k, v in out.items() if k != "already_posted"}}

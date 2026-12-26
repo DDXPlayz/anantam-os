@@ -82,12 +82,17 @@ def attach_everyday(org) -> None:
         return hits[0] if len(hits) == 1 else None
 
     def newest(person: str, *, waiting: bool = True, kinds: tuple[str, ...] = ("post", "email")):
-        """The draft "it" means: the newest one this person can decide on, from the last two days."""
+        """The draft "it" means: the one our conversation last referred to, if it still fits, else the newest one
+        this person can decide on, from the last two days."""
         since = datetime.now(timezone.utc) - RECENT
         ok = (ApprovalStatus.PENDING,) if waiting else (ApprovalStatus.PENDING, ApprovalStatus.APPROVED)
-        return max((r for r in org.desk.requests.values() if r.status in ok and r.action.kind in kinds
-                    and r.created_at >= since and org.access.can(person, r.needs)
-                    and r.id not in org.publisher.published), key=lambda r: r.created_at, default=None)
+        fits = [r for r in org.desk.requests.values() if r.status in ok and r.action.kind in kinds
+                and r.created_at >= since and org.access.can(person, r.needs)
+                and r.id not in org.publisher.published]
+        conversation = getattr(org, "conversation", None)
+        ref = conversation.last_ref(person, "approval") if conversation is not None else None
+        talked = next((r for r in fits if ref is not None and r.id == ref["id"]), None)
+        return talked or max(fits, key=lambda r: r.created_at, default=None)
 
     def bring_up(person: str) -> str:
         if not any(org.access.can(person, r.needs) for r in org.desk.pending()):
@@ -229,7 +234,7 @@ def attach_everyday(org) -> None:
         k = d.key(msg)
         raw = re.sub(r"\s+", " ", text).strip(" .!?")
         low = raw.lower().replace("’", "'")
-        open_question = k in d.pending or k in d.pending_intake or k in d.pending_upcoming
+        open_question = k in d.pending or k in d.pending_intake or k in d.pending_upcoming or k in d.maybe_report
         m = CORRECT.fullmatch(low)
         if m and k not in d.pending_intake:
             reply = correct(k, person, int(m.group("n") or m.group("n2") or m.group("n3")))

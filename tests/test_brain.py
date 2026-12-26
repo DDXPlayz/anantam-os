@@ -24,7 +24,7 @@ def build(answer_fn=None, keys=True):
         if "Which department" in system:
             out = "Outreach."
         elif "personal assistant" in system:
-            out = answer_fn(body["messages"][1]["content"]) if answer_fn else "You have 1 session confirmed."
+            out = answer_fn(body["messages"][-1]["content"]) if answer_fn else "You have 1 session confirmed."
         elif "research request" in system:
             out = "- Atal Tinkering Labs fund school makerspaces."
         else:
@@ -51,7 +51,7 @@ class TestBrain(unittest.TestCase):
         say(org, "yes")
         self.assertEqual(say(org, "what share of our goal is that, given students so far?"),
                          "Students reached: 33")
-        status = seen[-1]["messages"][1]["content"]
+        status = seen[-1]["messages"][-1]["content"]            # this turn's message; earlier turns come before it
         self.assertIn("Approvals waiting: 1", status)
 
     def test_question_without_ai_gives_status(self):
@@ -118,7 +118,7 @@ class TestSmallTalk(unittest.TestCase):
         system = seen[-1]["messages"][0]["content"]
         self.assertIn("Jarvis", system)
         self.assertIn('"sir"', system)
-        self.assertIn("STATUS:", seen[-1]["messages"][1]["content"])
+        self.assertIn("STATUS:", seen[-1]["messages"][-1]["content"])
         self.assertTrue(reply)
 
     def test_yes_brings_up_what_is_waiting(self):
