@@ -79,6 +79,14 @@ class GateTests(unittest.TestCase):
             self.gate.record_sent(a, TODAY)
         self.assertEqual(self.gate.check(a, TODAY).result, Result.HOLD)
 
+    def test_ignore_caps_still_checks_the_rest(self):
+        a = self.post()
+        for _ in range(2):
+            self.gate.record_sent(a, TODAY)
+        self.assertTrue(self.gate.check(a, TODAY, ignore_caps=True).allowed)      # a cross-post of a counted post
+        self.gate.kill_switches.add("publishing")
+        self.assertEqual(self.gate.check(a, TODAY, ignore_caps=True).result, Result.HOLD)
+
     def test_kill_switch(self):
         self.gate.kill_switches.add("publishing")
         self.assertEqual(self.gate.check(self.post(), TODAY).result, Result.HOLD)

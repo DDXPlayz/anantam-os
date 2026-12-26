@@ -8,6 +8,7 @@ Until YOUTUBE_AUDITED=1, a Short is uploaded private and a one-tap "make it publ
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 
@@ -18,6 +19,7 @@ from app.departments.buffer import maybe_posted
 
 class PlatformError(Exception):
     unsure = False                       # True: it may have been posted, so it must not be sent again
+    token_rejected = False               # True: the platform refused our credentials; a person must renew them
 
 
 class _Http:
@@ -81,6 +83,10 @@ class YouTubeShorts(_Http):
     def configured(self) -> bool:
         return bool(self.client_id and self.client_secret and self.refresh_token)
 
+    def check_token(self) -> None:
+        """Raises PlatformError (token_rejected=True when Google refused the refresh token). Uses no upload quota."""
+        self._token()
+
     def _token(self) -> str:
         try:
             r = self.http.post("https://oauth2.googleapis.com/token", data={
@@ -89,6 +95,17 @@ class YouTubeShorts(_Http):
         except httpx.HTTPError as exc:
             raise PlatformError(f"youtube token: {type(exc).__name__}") from exc
         if r.status_code != 200:
+            reason = ""
+            with contextlib.suppress(ValueError, AttributeError):
+                reason = str(r.json().get("error") or "")
+            if r.status_code in (400, 401) and reason in ("invalid_grant", "unauthorized_client", "invalid_client", ""):
+                err = PlatformError(
+                    "youtube: Google rejected the YouTube refresh token"
+                    + (f" ({reason})" if reason else f" (HTTP {r.status_code})")
+                    + ". It has expired or been revoked: sign in again to make a new YOUTUBE_REFRESH_TOKEN "
+                    "(a Google app still in Testing makes tokens that last only 7 days).")
+                err.token_rejected = True
+                raise err
             raise PlatformError(f"youtube token: HTTP {r.status_code}")
         return r.json()["access_token"]
 

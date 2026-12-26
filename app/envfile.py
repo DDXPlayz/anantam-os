@@ -25,3 +25,24 @@ def load_env_file(path: str | None = None, environ: dict | None = None) -> int:
             environ[key] = value
             n += 1
     return n
+
+
+SERVER_ENV_FILE = "/etc/anantam/aos.env"        # the systemd EnvironmentFile (infra/aos.service)
+
+
+def load_server_env(environ: dict | None = None, server_file: str = SERVER_ENV_FILE) -> int:
+    """For console tools run beside the server: read the secret file the running server uses.
+
+    AOS_ENV_FILE when set; else the server's file (/etc/anantam/aos.env) when it exists; else ./.env, as app.run
+    reads on the PC. One file only, so a checkout's .env never mixes with the server's settings. Raises
+    PermissionError when the server's file exists but this user can't read it (run as the service user).
+    """
+    environ = os.environ if environ is None else environ
+    if environ.get("AOS_ENV_FILE"):
+        return load_env_file(environ=environ)
+    p = Path(server_file)
+    if p.is_file():
+        if not os.access(p, os.R_OK):
+            raise PermissionError(f"{p} is not readable by this user")
+        return load_env_file(str(p), environ)
+    return load_env_file(environ=environ)

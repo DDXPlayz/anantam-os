@@ -21,6 +21,12 @@ def health_issues(org, now: datetime) -> dict[str, str]:
                               "token or WhatsApp set up correctly?")
     elif len(org.delivery_errors) > seen["delivery"]:
         issues["delivery"] = f"A message couldn't be delivered: {org.delivery_errors[-1][:160]}"
+    trimmed = getattr(org, "outbox_trimmed", 0)
+    if trimmed:
+        from app.wiring import OUTBOX_SAVED
+        issues["outbox_trim"] = (f"{len(org.outbox.messages)} messages are waiting to be delivered, more than the "
+                                 f"{OUTBOX_SAVED} kept safe across a restart: the oldest {trimmed} would be "
+                                 "lost if the server restarted now. Check the bot token and WhatsApp set-up.")
     out = getattr(org, "outreach", None)
     if out is not None and len(out.errors) > seen["outreach"]:
         issues["outreach"] = f"Outreach had a problem: {out.errors[-1][:160]}"
@@ -28,11 +34,27 @@ def health_issues(org, now: datetime) -> dict[str, str]:
     if len(media_errors) > seen["media"]:
         issues["media"] = f"Photo processing had a problem: {media_errors[-1][:160]}"
     for name, label in (("pr", "PR"), ("opportunities", "Opportunities"), ("partnerships", "Partnerships"),
-                        ("publisher", "Posting"), ("lane_worker", "The department worker")):
+                        ("publisher", "Posting"), ("lane_worker", "The department worker"), ("tokens", "Token check")):
         errors = getattr(getattr(org, name, None), "errors", None) or []
         if errors and errors[-1] != org._dept_errors.get(name):
             issues[name] = f"{label} had a problem: {str(errors[-1])[:200]}"
         org._dept_errors[name] = errors[-1] if errors else None
+    media = getattr(org, "media", None)
+    if media is not None and any(a.kind == "image" for a in media.assets.values()):     # photos are being handled
+        from app.media.faces import finder
+        name, why = finder()
+        if name != "yunet":
+            issues["faces"] = ("Photos are searched for faces with the older Haar finder, which misses side-on, small "
+                               f"and covered faces ({why[:160]}). Every photo still needs a person's face check "
+                               "before posting, but install YuNet so blurring catches more: on the server, run "
+                               "python -m app.identity.face_models")
+    worker = getattr(org, "lane_worker", None)
+    stuck = worker.stuck(now) if worker is not None else []
+    if stuck:
+        kinds = ", ".join(sorted({j.kind for j in stuck}))
+        why = worker.why_not_claude() or "Claude hasn't taken them yet"
+        issues["lane_waiting"] = (f"{len(stuck)} job(s) that only Claude can do have waited more than a day "
+                                  f"({kinds}). Why: {why}.")
     router = org.router
     if router is not None:
         live = [r for r in router.routes.values() if r.available and not r.paid

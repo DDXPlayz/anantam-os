@@ -4,10 +4,41 @@
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
+		-Server
 	}
-	# Only these paths are public; everything else is closed.
-	@open path /health /webhooks/* /dashboard /dashboard/* /lane/* /m/*
+
+	# Only these paths are public; everything else is closed (404). Each one either checks the app's own
+	# signed-in session, is a sign-in or static page that holds no data, or checks its own secret:
+	#   /health                  liveness for the deploy script and monitors (no data)
+	#   /webhooks/*              Telegram secret token / WhatsApp signature
+	#   /lane/*                  bearer LANE_TOKEN (the founder's Claude Code lane connector)
+	#   / /login /login/*        the sign-in page and its scripts; / redirects to the command center
+	#   /api/v1/auth/*           sign-in, passkeys, face, invites, account admin (session checked per route)
+	#   /dashboard /dashboard/*  the older dashboard (session + CSRF); /dashboard/login redeems sign-in links
+	#   /m/*                     media links for posts (unguessable ids)
+	#   /api/v1/ui /api/v1/ui/*  the command center (signed-in operator)
+	#   /api/v1/live/*           the command center's live data, voice and wake decisions (session + CSRF)
+	#   /api/v1/approvals/* /api/v1/social/* /api/v1/autonomy/* /api/v1/team/*   command center actions
+	#   /api/v1/studio/*         the social studio and photo library (session + permission)
+	#   /mobile /api/v1/mobile /api/v1/mobile/*   the phone app (sends you to /login first)
+	#   /api/v1/desktop/*        the desktop app's notch pop-up (a page only; its calls use the paths above)
+	# Not opened: /openapi.json, and the desktop wake service, which only listens on the PC's own 127.0.0.1.
+	# Keep this list in step with tests/test_infra.py.
+	@open path / /health /webhooks/* /lane/* /login /login/* /api/v1/auth/* /dashboard /dashboard/* /m/* /api/v1/ui /api/v1/ui/* /api/v1/live/* /api/v1/approvals/* /api/v1/social/* /api/v1/autonomy/* /api/v1/team/* /api/v1/studio/* /mobile /api/v1/mobile /api/v1/mobile/* /api/v1/desktop/*
+
+	# Photo, video and zip drops into the studio: streamed and size-checked by the app (MAX_ZIP is 8 GB).
+	@upload path /api/v1/studio/upload
+	handle @upload {
+		request_body {
+			max_size 8GB
+		}
+		reverse_proxy 127.0.0.1:8000
+	}
 	handle @open {
+		# The largest other body is a 20 MB page scan (/dashboard/talk/page); recordings are 5 MB.
+		request_body {
+			max_size 25MB
+		}
 		reverse_proxy 127.0.0.1:8000
 	}
 	handle {

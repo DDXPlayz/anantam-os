@@ -1914,7 +1914,14 @@
       function renderSocialMedia(root) {
         SocialStudio.mount(root, {
           csrf: () => LIVE.csrf, toast: showToast, confirm: askIdentity, others: otherPosts, wireOthers: wireOtherPosts,
-          decide: (id, action) => livePost(`/api/v1/approvals/${encodeURIComponent(id)}/action`, { action }).then(j => { if (action === 'approve') playChime('confirm'); showToast(j.reply || 'Done.', action === 'approve' ? 'ok' : 'warn'); refreshLive(true); })
+          decide: function decideApproval(id, action) { return livePost(`/api/v1/approvals/${encodeURIComponent(id)}/action`, { action }).then(j => {
+            // Photos not yet checked for faces (ADR-0026): the server refused; ask the person to look and confirm.
+            if (action === 'approve' && /checked for faces/.test(j.reply || '') && j.status === 'pending') {
+              if (window.confirm(j.reply + '\n\nOK = I looked at every photo: no face shows without consent.')) return decideApproval(id, 'approve_faces_checked');
+              showToast('Not approved: the photos still need a face check.', 'warn'); return;
+            }
+            const ok = action === 'approve' || action === 'approve_faces_checked';
+            if (ok) playChime('confirm'); showToast(j.reply || 'Done.', ok ? 'ok' : 'warn'); refreshLive(true); }); }
         });
       }
       function otherPosts(skip) {

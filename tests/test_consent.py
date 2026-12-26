@@ -36,7 +36,8 @@ class TestClassConsent(unittest.TestCase):
         first = self.org.desk.pending()[0]
         self.assertIn("faces blurred", first.draft)
         assets = [self.org.media.assets[m] for m in first.media]
-        self.assertTrue(all(a.postable_path == a.blurred_path for a in assets))
+        self.assertTrue(all(a.review_path == a.blurred_path for a in assets))
+        self.assertTrue(all(a.postable_path is None for a in assets))      # not until someone checks (ADR-0026)
 
         self.assertIn("Only the founder", self.say("consent: last session | social", chat="200"))
         r = self.say("consent: last session | social")
@@ -49,8 +50,9 @@ class TestClassConsent(unittest.TestCase):
 
         # Withdrawn before approval: the gate blocks the face-showing version.
         self.assertIn("Withdrawn", self.say("consent withdrawn: last session"))
-        self.assertTrue(all(a.postable_path == a.blurred_path for a in assets))
-        reply = self.org.desk.handle_button("dhruva", f"approve:{second.id}")
+        self.assertTrue(all(a.review_path == a.blurred_path and a.needs_face_check for a in assets))
+        self.assertIn("checked for faces", self.org.desk.handle_button("dhruva", f"approve:{second.id}"))
+        reply = self.org.desk.handle_button("dhruva", f"facesok:{second.id}")
         self.assertIn("can't go out yet", reply)
         self.assertIn("no media permission", reply)
 
@@ -58,7 +60,8 @@ class TestClassConsent(unittest.TestCase):
         self.say("consent: last session | website")
         self.say("yes")
         a = self.org.media.assets[self.org.desk.pending()[0].media[0]]
-        self.assertEqual(a.postable_path, a.blurred_path)
+        self.assertEqual(a.review_path, a.blurred_path)
+        self.assertTrue(a.needs_face_check)                    # website consent doesn't cover social
 
     def test_no_keeps_blur(self):
         self.say("consent: last session | social")

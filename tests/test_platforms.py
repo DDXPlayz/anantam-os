@@ -129,7 +129,7 @@ class ReelEndToEnd(test_reels.TestReelLoop):
         req = [r for r in org.desk.pending() if r.draft.startswith("Reel draft")][0]
         self.assertIn("trending sound attached automatically: Build Day by Shuba", req.draft)
         self.assertIn("also to Facebook and YouTube Shorts", req.draft)
-        org.desk.handle_button("dhruva", f"approve:{req.id}")
+        org.desk.handle_button("dhruva", f"facesok:{req.id}")          # made from photos: the face check (ADR-0026)
         org.deliver()
         self.assertNotEqual(org.publisher.published[req.id], "manual")
         create = [c for c in calls if c[0].endswith("/17/media")][0][1]
