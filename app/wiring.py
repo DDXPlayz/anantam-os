@@ -34,6 +34,7 @@ from app.workflows.lane import ClaudeLane, JobStatus, LaneJob
 from app.workflows.scheduler import Job, Scheduler
 
 DOCUMENT_TYPES = (".ics", ".pdf", ".csv", ".txt")      # sent as files, not as photos
+OUTBOX_SAVED = 200                                     # waiting messages saved for a restart (the newest)
 
 
 def activity_from(d: dict) -> Activity:
@@ -96,6 +97,7 @@ class Org:
     outbox: Outbox = field(default_factory=Outbox)
     senders: dict = field(default_factory=dict)          # channel -> sender with .send(to, text, buttons)
     delivery_errors: list[str] = field(default_factory=list)
+    outbox_trimmed: int = 0                              # waiting messages past OUTBOX_SAVED: lost on a restart
     journal: Journal | None = None
     scheduler: Scheduler = field(default_factory=Scheduler)
     lane: ClaudeLane = field(default_factory=ClaudeLane)
@@ -294,12 +296,20 @@ class Org:
                 self.journal.put_record("notices", "all", {"items": self.notices.items})
 
     def _save_outbox(self) -> None:
-        """What could not be sent yet survives a restart (a sent message must not come back, so: after sending)."""
+        """What could not be sent yet survives a restart (a sent message must not come back, so: after sending).
+        Only the newest OUTBOX_SAVED are saved; when more are waiting, the ops check says so (outbox_trimmed)."""
         if self.journal is not None:
+            waiting = [m for m in self.outbox.messages if m.channel in self.senders]
+            over = max(0, len(waiting) - OUTBOX_SAVED)
+            if over > self.outbox_trimmed:
+                chans = sorted({m.channel for m in waiting[:over]})
+                self.delivery_errors.append(f"outbox: {over} waiting message(s) on {', '.join(chans)} are past the "
+                                            f"{OUTBOX_SAVED} that survive a restart")
+            self.outbox_trimmed = over
             self.journal.put_record("outbox", "waiting", {"messages": [
                 {"channel": m.channel, "to": m.to, "text": m.text, "buttons": [[b.id, b.title] for b in m.buttons],
                  "media": [str(p) for p in m.media]}
-                for m in self.outbox.messages if m.channel in self.senders][-200:]})
+                for m in waiting][-OUTBOX_SAVED:]})
 
     def _nudge_whatsapp(self, channel: str, to: str, sender) -> None:
         """Outside WhatsApp's 24-hour window only templates go through: send one approved nudge a day so the

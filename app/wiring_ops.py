@@ -21,6 +21,12 @@ def health_issues(org, now: datetime) -> dict[str, str]:
                               "token or WhatsApp set up correctly?")
     elif len(org.delivery_errors) > seen["delivery"]:
         issues["delivery"] = f"A message couldn't be delivered: {org.delivery_errors[-1][:160]}"
+    trimmed = getattr(org, "outbox_trimmed", 0)
+    if trimmed:
+        from app.wiring import OUTBOX_SAVED
+        issues["outbox_trim"] = (f"{len(org.outbox.messages)} messages are waiting to be delivered, more than the "
+                                 f"{OUTBOX_SAVED} kept safe across a restart: the oldest {trimmed} would be "
+                                 "lost if the server restarted now. Check the bot token and WhatsApp set-up.")
     out = getattr(org, "outreach", None)
     if out is not None and len(out.errors) > seen["outreach"]:
         issues["outreach"] = f"Outreach had a problem: {out.errors[-1][:160]}"
