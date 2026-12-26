@@ -42,6 +42,13 @@ def health_issues(org, now: datetime) -> dict[str, str]:
                                f"and covered faces ({why[:160]}). Every photo still needs a person's face check "
                                "before posting, but install YuNet so blurring catches more: on the server, run "
                                "python -m app.identity.face_models")
+    worker = getattr(org, "lane_worker", None)
+    stuck = worker.stuck(now) if worker is not None else []
+    if stuck:
+        kinds = ", ".join(sorted({j.kind for j in stuck}))
+        why = worker.why_not_claude() or "Claude hasn't taken them yet"
+        issues["lane_waiting"] = (f"{len(stuck)} job(s) that only Claude can do have waited more than a day "
+                                  f"({kinds}). Why: {why}.")
     router = org.router
     if router is not None:
         live = [r for r in router.routes.values() if r.available and not r.paid

@@ -5,8 +5,11 @@ How it signs in: the SDK starts the Claude Code binary it bundles, which uses th
 ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, the binary would bill the paid API instead of the
 plan, so every call refuses to run (CLAUDE.md: never set ANTHROPIC_API_KEY; no fallback from free to paid).
 
-Limits: the lane shares the plan's limits with the founder's own Claude Code use. A `Budget` caps calls
-per run (CLAUDE_LANE_MAX_CALLS, default 8). When the plan says "rejected" (usage limit reached), the
+Limits: the lane shares the plan's limits with the founder's own Claude Code use. One `Budget` per server caps
+Claude calls per day, India time (CLAUDE_LANE_MAX_CALLS, default DEFAULT_MAX_CALLS = 20; 0 switches Claude calls
+off). It covers queued lane jobs and direct calls together and starts again at midnight IST. A call with web
+research can use several of the plan's messages, so the plan's own limit may still come first: then, when the
+plan says "rejected" (usage limit reached), the
 lane rests until the reset time the plan reports and raises ProviderError(retry_after=...), so the
 router and the lane runner wait instead of hammering. Extra paid usage ("overage") is never used:
 if the plan would only continue on overage, the lane stops as if limited.
@@ -27,13 +30,15 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from app.config import settings
 from app.router.adapters import ProviderError
 
 PAID_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")      # these bill the API: refuse, never just hide
-DEFAULT_MAX_CALLS = 8
+DEFAULT_MAX_CALLS = 20          # Claude calls a day (India time) for the whole server, unless CLAUDE_LANE_MAX_CALLS
+IST = timezone(timedelta(hours=5, minutes=30))
 DEFAULT_TIMEOUT = 600.0
 LIMIT_WORDS = ("usage limit", "rate limit", "limit reached", "rate_limit", "429")
 
@@ -52,23 +57,42 @@ class Answer:
     limit: dict = field(default_factory=dict)   # last rate-limit status the plan reported (no secrets)
 
 
+def max_calls_from(env: dict[str, str] | None = None) -> int:
+    env = os.environ if env is None else env
+    try:
+        return max(0, int(env.get("CLAUDE_LANE_MAX_CALLS") or DEFAULT_MAX_CALLS))
+    except ValueError:
+        return DEFAULT_MAX_CALLS
+
+
+def _ist_day(epoch: float) -> date:
+    return datetime.fromtimestamp(epoch, IST).date()
+
+
+def _seconds_to_ist_midnight(epoch: float) -> float:
+    now = datetime.fromtimestamp(epoch, IST)
+    nxt = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), IST)
+    return max(60.0, (nxt - now).total_seconds())
+
+
 @dataclass
 class Budget:
-    """Calls this run may make, and when the plan's limit resets (epoch seconds)."""
+    """Claude calls allowed per day (India time), and when the plan's limit resets (epoch seconds)."""
     max_calls: int = DEFAULT_MAX_CALLS
     used: int = 0
     resting_until: float = 0.0
     clock: Callable[[], float] = time.time
     lock: threading.Lock = field(default_factory=threading.Lock)
+    day: date | None = None             # the IST day `used` counts
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Budget:
-        env = os.environ if env is None else env
-        try:
-            n = int(env.get("CLAUDE_LANE_MAX_CALLS", DEFAULT_MAX_CALLS))
-        except ValueError:
-            n = DEFAULT_MAX_CALLS
-        return cls(max_calls=max(0, n))
+        return cls(max_calls=max_calls_from(env))
+
+    def _roll(self, now: float) -> None:
+        today = _ist_day(now)
+        if self.day != today:
+            self.day, self.used = today, 0
 
     def take(self) -> None:
         with self.lock:
@@ -76,10 +100,19 @@ class Budget:
             if now < self.resting_until:
                 raise ClaudeLaneLimit("claude lane: resting until the plan's limit resets",
                                       retry_after=self.resting_until - now)
+            self._roll(now)
             if self.used >= self.max_calls:
-                raise ClaudeLaneLimit(f"claude lane: this run's cap of {self.max_calls} calls is used",
-                                      retry_after=6 * 3600.0)
+                raise ClaudeLaneLimit(f"claude lane: today's cap of {self.max_calls} Claude calls is used "
+                                      "(CLAUDE_LANE_MAX_CALLS); it starts again at midnight India time",
+                                      retry_after=_seconds_to_ist_midnight(now))
             self.used += 1
+
+    @property
+    def capped(self) -> bool:
+        """Today's calls are used up (and the day hasn't turned yet)."""
+        with self.lock:
+            self._roll(self.clock())
+            return self.used >= self.max_calls
 
     def rest(self, seconds: float) -> None:
         with self.lock:
@@ -87,7 +120,24 @@ class Budget:
 
     @property
     def left(self) -> int:
-        return max(0, self.max_calls - self.used)
+        with self.lock:
+            self._roll(self.clock())
+            return max(0, self.max_calls - self.used)
+
+
+_SHARED: dict[str, Budget] = {}
+_SHARED_LOCK = threading.Lock()
+
+
+def shared_budget(env: dict[str, str] | None = None) -> Budget:
+    """The server's one daily budget: queued lane jobs and direct Claude calls count against the same cap."""
+    with _SHARED_LOCK:
+        b = _SHARED.get("claude")
+        if b is None:
+            b = _SHARED["claude"] = Budget.from_env(env)
+        else:
+            b.max_calls = max_calls_from(env)
+        return b
 
 
 def paid_credentials_present(env: dict[str, str] | None = None) -> list[str]:

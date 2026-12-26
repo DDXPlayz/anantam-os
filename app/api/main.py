@@ -211,7 +211,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
         worker = getattr(org, "lane_worker", None) if org is not None else None
         if worker is not None and worker.enabled:
             async def lane_loop() -> None:
-                # Claim and finish on the organisation's thread; the slow AI call runs off it.
+                # Claim and finish on the organisation's thread; the slow AI call runs off it. Several loops run
+                # (CLAUDE_LANE_CONCURRENCY); the worker never hands two of them jobs of the same kind.
                 while True:
                     try:
                         job = await state.run(worker.claim)
@@ -224,7 +225,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
                     except Exception as exc:  # never let one bad job stop the worker
                         org.scheduler.errors.append(f"lane worker: {type(exc).__name__}: {exc}")
                         await asyncio.sleep(60)
-            tasks.append(asyncio.create_task(lane_loop()))
+            tasks += [asyncio.create_task(lane_loop()) for _ in range(worker.concurrency)]
         token = os.environ.get("TELEGRAM_BOT_TOKEN")
         if org is not None and token and os.environ.get("TELEGRAM_MODE") == "polling":
             from app.channels.telegram_poll import TelegramPoller
