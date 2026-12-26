@@ -8,6 +8,7 @@ leaves Anantam's own hardware.
 from __future__ import annotations
 
 import enum
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -15,7 +16,11 @@ from typing import Any
 from collections.abc import Callable
 
 from app.core.facts import Sensitivity
+from app.core.floor import stepping_aside
 
+INTERACTIVE_TIMEOUT = 20.0      # seconds one provider gets while a person waits
+INTERACTIVE_BUDGET = 40.0       # seconds in all, over every provider tried
+LOG_KEEP = 2000
 LOCAL_PROVIDERS = {"core_cpu", "worker"}   # Anantam's own server and the optional PC
 
 
@@ -65,7 +70,7 @@ TZ_OFFSETS = {"UTC": timedelta(0), "America/Los_Angeles": timedelta(hours=-8),
 
 def estimate_tokens(payload: Any, output: Any) -> int:
     """A rough count (4 characters a token) for budgeting. Audio is metered in seconds, not tokens."""
-    if not isinstance(payload, dict) or "audio" in payload:
+    if not isinstance(payload, dict) or "audio" in payload or "speak" in payload:
         return 0
     sent = sum(len(str(m.get("content", ""))) for m in payload.get("messages", []))
     return (sent + len(str(output or ""))) // 4
@@ -109,6 +114,17 @@ class QuotaBook:
         key = (route.name, self.provider_day(route, now))
         self.used[key] = self.used.get(key, 0) + 1
         self.tokens[key] = self.tokens.get(key, 0) + tokens
+
+
+    def dump(self) -> list[list]:
+        """[route, ISO day, calls, tokens] for the last few days: saved, so a restart can't forget today's use."""
+        recent = sorted({d for _, d in self.used}, reverse=True)[:3]
+        return [[r, d.isoformat(), n, self.tokens.get((r, d), 0)] for (r, d), n in self.used.items() if d in recent]
+
+    def load(self, days: list[list]) -> None:
+        for route, day, calls, tokens in days:
+            key = (route, date.fromisoformat(day))
+            self.used[key], self.tokens[key] = int(calls), int(tokens)
 
 
 class Health:
@@ -192,13 +208,24 @@ class Router:
         if not isinstance(sensitivity, Sensitivity):
             raise RouterError("every call must declare its data class")   # fail closed
         tried = []
+        started = time.monotonic()
         for route in self.candidates(capability, sensitivity, priority, avoid_families):
             adapter = self.adapters.get(route.provider)
             if adapter is None:
                 continue
             now = self.clock()
+            if priority is Priority.INTERACTIVE and isinstance(payload, dict):
+                # A person is waiting: a slow provider gets a short turn, and the whole search for an answer an end.
+                left = INTERACTIVE_BUDGET - (time.monotonic() - started)
+                if left <= 1:
+                    tried.append("out of time")
+                    break
+                payload = {**payload, "timeout": min(INTERACTIVE_TIMEOUT, left)}
             try:
-                out = adapter(route, payload)
+                with stepping_aside():                       # nobody else waits for this answer (ADR-0023)
+                    out = adapter(route, payload)
+                if isinstance(out, str) and not out.strip() and "messages" in payload:
+                    raise RouterError("empty answer")        # a reply with nothing in it: ask the next one
             except Exception as exc:  # provider error, rate limit, timeout
                 retry_after = getattr(exc, "retry_after", None)
                 if retry_after is not None:
@@ -209,6 +236,7 @@ class Router:
                 continue
             self.quotas.consume(route, now, estimate_tokens(payload, out))
             self.health.success(route.name)
+            del self.log[:-LOG_KEEP]
             self.log.append({"route": route.name, "model": route.model, "capability": capability,
                              "sensitivity": sensitivity.value, "at": now.isoformat()})
             return CallResult(route.name, route.model, out)
@@ -230,7 +258,7 @@ def default_routes(*, allow_confidential_groq: bool = False,
     text = {"classify", "extract", "summarise", "draft", "converse"}
     return [
         Route("gemini-flash", "gemini", "gemini-flash (free tier)", "gemini",
-              text | {"reason", "research", "transcribe"}, {P}, daily_requests=None,
+              text | {"reason", "research"}, {P}, daily_requests=None,
               quota_tz="America/Los_Angeles", quality={"research": 0.8, "draft": 0.75}),
         Route("groq-large", "groq", "gpt-oss-120b", "gpt-oss", text | {"reason"}, groq_classes,
               daily_requests=1000, daily_tokens=200_000, quality={"reason": 0.75, "extract": 0.8}),
@@ -241,15 +269,27 @@ def default_routes(*, allow_confidential_groq: bool = False,
               daily_requests=None,          # also the backstop for talking when Groq is resting
               quality={"classify": 0.65, "draft": 0.4, "converse": 0.4}),
         Route("cf-whisper", "cloudflare", "whisper-large-v3-turbo", "whisper", {"transcribe"},
-              cf_classes, quality={"transcribe": 0.8}),
+              cf_classes, daily_requests=150, quality={"transcribe": 0.8}),     # inside its free daily allowance
         Route("openrouter-free", "openrouter", "(free model)", "openrouter-mixed",
               {"draft", "reason", "classify"}, {P}, daily_requests=50, quality={"reason": 0.6}),
         Route("core-cpu", "core_cpu", "small local model", "local-small",
-              {"classify", "extract", "summarise", "embed", "detect_faces", "transcribe"},
-              {P, INT, C, X}, quality={"classify": 0.55, "transcribe": 0.5}),
+              {"classify", "extract", "summarise", "embed", "detect_faces"},
+              {P, INT, C, X}, quality={"classify": 0.55}),
         Route("pc-worker", "worker", "7-9B local model", "local-mid",
-              text | {"transcribe", "image"}, {P, INT, C, X}, available=worker_online,
+              text | {"image"}, {P, INT, C, X}, available=worker_online,
               quality={"draft": 0.65}),
+        # Looking at photos for the library (app/studio/vision.py). Children are in them, so there is no cloud route.
+        Route("pc-vision", "worker", "small local vision model", "local-vision", {"vision"}, {P, INT, C, X},
+              available=worker_online, quality={"vision": 0.7}),
+        # A.R.T.H.U.R.'s spoken voice, on the founder's PC (heavy local AI lives there). Local only, so any data.
+        Route("chatterbox-local", "chatterbox", "chatterbox-turbo (local)", "chatterbox", {"speak"},
+              {P, INT, C, X}, available=False, quality={"speak": 0.9}),
+        Route("kokoro-local", "kokoro", "kokoro-82m (local)", "kokoro", {"speak"},
+              {P, INT, C, X}, available=False, quality={"speak": 0.8}),
+        # A.R.T.H.U.R.'s ears on the same PC: faster-whisper (speaches). Local, so any data; preferred for voice.
+        Route("whisper-local", "whisper_local", "faster-whisper (local)", "whisper-local",
+              {"transcribe", "transcribe_scored"}, {P, INT, C, X}, available=False,
+              quality={"transcribe": 0.9, "transcribe_scored": 0.9}),
         Route("claude-lane", "claude_lane", "claude (founder's Claude Code)", "claude",
               {"reason", "reason-independent", "draft", "judge"}, {P, INT},
               available=claude_lane_active, quality={"reason": 0.95, "judge": 0.95, "draft": 0.9}),

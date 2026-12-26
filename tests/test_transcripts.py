@@ -60,15 +60,15 @@ class TestTranscriptFlow(unittest.TestCase):
                                         "document": {"file_id": "d1", "file_name": "Meet transcript.vtt"}}})
         self.assertEqual(msg.file_names, ["Meet transcript.vtt"])
         r = org.dispatcher.handle(msg)
-        self.assertIn("Notes saved", r)                              # no AI here: kept line by line
+        self.assertIn("Sorted by rules", r)                              # no AI here: kept line by line
         self.assertEqual(len(org.open_backlog()), 2)
         self.assertEqual(org.dispatcher.activities, [])               # not mistaken for a session report
 
     def test_other_files_get_a_clear_answer(self):
-        org = self.build({"d2": b"%PDF-1.7"})
+        org = self.build({"d2": b"PK"})
         r = org.dispatcher.handle(InboundMessage("telegram", "100", media_ids=["d2"], media_kinds=["document"],
-                                                 file_names=["budget.pdf"]))
-        self.assertIn("I can read meeting transcripts", r)
+                                                 file_names=["budget.xlsx"]))
+        self.assertIn("I can read PDFs", r)
         self.assertEqual(org.dispatcher.activities, [])
 
 

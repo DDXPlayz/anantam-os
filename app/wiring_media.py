@@ -6,12 +6,12 @@ import time as _time
 from datetime import time, timedelta
 
 from app.channels.senders import SendError
-from app.core.facts import Sensitivity
-from app.router.policy import CallResult, Priority
+from app.voice.stt import hear
 from app.departments.buffer import BufferPublisher
 from app.departments.publisher import LINK_TTL_SECONDS, InstagramPublisher, Publisher, sign_media
 from app.media.cover import BrandKit, make_cover
 from app.media.store import MediaAsset, MediaStore
+from app.channels.ledger import SendLedger
 from app.workflows.scheduler import Job
 
 
@@ -94,11 +94,9 @@ def attach_media(org, env: dict[str, str]) -> None:
             return "I got a voice note but couldn't fetch it. Could you type it, or try again in a minute?"
         if org.router is None:
             return "I can't listen to voice notes until an AI key is set up. Could you type it for now?"
-        res = org.router.call("transcribe", Sensitivity.CONFIDENTIAL,
-                              {"audio": audio, "filename": "voice.ogg"}, priority=Priority.INTERACTIVE)
-        text = res.output.strip() if isinstance(res, CallResult) and isinstance(res.output, str) else ""
+        text, problem = hear(org.router, audio, "voice.ogg", env=env)
         if not text:
-            return "I couldn't make out that voice note. Could you say it again or type it?"
+            return problem
         msg.text, msg.heard = text, text
         keep = [i for i in range(len(msg.media_ids)) if i not in voice]
         msg.media_ids = [msg.media_ids[i] for i in keep]
@@ -119,7 +117,7 @@ def attach_media(org, env: dict[str, str]) -> None:
         sender = org.senders.get(msg.channel)
         readable = name.lower().endswith((".txt", ".vtt", ".srt", ".docx")) or not name
         if not readable:
-            return ("I can read meeting transcripts (.txt, .vtt, .srt, .docx), photos and voice notes. "
+            return ("I can read PDFs, photographed pages, transcripts (.txt, .vtt, .srt, .docx) and voice notes. "
                     "For other files, tell me what they're for.")
         try:
             data = sender.download(msg.media_ids[i]) if sender and hasattr(sender, "download") else None
@@ -277,7 +275,9 @@ def attach_media(org, env: dict[str, str]) -> None:
             org.publisher.held.extend(d.get("held", []))
             org.publisher.reel_audio.update(d.get("audio", {}))
             org.publisher.cross.update(d.get("cross", {}))
+            org.publisher.uncrossed.extend(d.get("uncrossed", []))
+    org.publisher.ledger = SendLedger(org.journal, "post_out")
     org.savers.append(lambda journal: journal.put_record("published", "map", {
         "map": org.publisher.published, "held": org.publisher.held, "audio": org.publisher.reel_audio,
-        "cross": org.publisher.cross}))
+        "cross": org.publisher.cross, "uncrossed": org.publisher.uncrossed}))
     org.scheduler.add(Job("media_fetch", time(0, 0), lambda now: fetch(), every=timedelta(minutes=2)))

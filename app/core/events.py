@@ -31,6 +31,8 @@ class EventLog:
         self._subs: dict[str, list[Callable[[Event], None]]] = defaultdict(list)
         self.dropped_for_depth: list[Event] = []
         self.listeners: list[Callable[[Event], None]] = []     # every event (e.g. the journal)
+        # What to do when one department's handler fails. Set: it is recorded and the others still hear the event.
+        self.on_error: Callable[[Event, Exception], None] | None = None
 
     def load(self, events: list[Event]) -> None:
         """Restore history at start-up. Handlers are not re-run."""
@@ -48,7 +50,12 @@ class EventLog:
             self.dropped_for_depth.append(event)
             return event
         for handler in list(self._subs.get(event.type, [])):
-            handler(event)
+            try:
+                handler(event)
+            except Exception as exc:
+                if self.on_error is None:
+                    raise
+                self.on_error(event, exc)
         return event
 
     def child(self, parent: Event, type: str, source: str, **kw: Any) -> Event:

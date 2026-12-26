@@ -1,4 +1,4 @@
-"""Concurrent webhooks, dashboard reads and scheduler work never interleave: all run on one worker thread."""
+"""Concurrent webhooks, dashboard reads and scheduler work never change the records at the same time."""
 import os
 import tempfile
 import threading
@@ -24,12 +24,17 @@ class TestConcurrency(unittest.TestCase):
         state = AppState(Secrets(TG, None, None), org.dispatcher, outbox=org.outbox, org=org,
                          auth=DashboardAuth("s"), base_url="https://os.example.test")
         client = TestClient(create_app(state), base_url="https://testserver")
-        threads_seen = set()
+        threads_seen, inside, most = set(), [], []
         original = org.dispatcher.handle
 
         def tracking(msg):
             threads_seen.add(threading.current_thread().name)
-            return original(msg)
+            inside.append(1)
+            most.append(len(inside))
+            try:
+                return original(msg)
+            finally:
+                inside.pop()
         org.dispatcher.handle = tracking
 
         def send(i):
@@ -45,8 +50,8 @@ class TestConcurrency(unittest.TestCase):
             codes = list(pool.map(send, range(40))) + list(pool.map(tick, range(5)))
         self.assertTrue(all(c == 200 for c in codes))
         self.assertEqual(len([e for e in org.events.all() if e.type == "pa.brainstorm"]), 40)
-        self.assertEqual(len(threads_seen), 1)
-        self.assertTrue(next(iter(threads_seen)).startswith("aos"))
+        self.assertEqual(max(most), 1)                      # one at a time, whichever thread has the floor
+        self.assertTrue(all(name.startswith("aos") for name in threads_seen))
 
 
 if __name__ == "__main__":

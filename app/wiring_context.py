@@ -20,11 +20,6 @@ def backlog_from(d: dict) -> BacklogItem:
                        created_at=d["created_at"], id=d["id"])
 
 
-def current_programme(org) -> str | None:
-    f = org.facts.current(PROGRAMME_SUBJECT, "programme")
-    return str(f.value) if f is not None and f.status.value == "verified" else None
-
-
 def attach_context(org) -> None:
     org.backlog = {}                       # id -> BacklogItem
     pending_programme: dict[str, str] = {}
@@ -99,17 +94,23 @@ def attach_context(org) -> None:
             r = summarise(org.router, notes, source=f"notes:{person}")
             for b in r.items:
                 org.backlog[b.id] = b
+            old = org.facts.current("org:meetings", "meeting_note")
+            org.facts.verify(org.facts.add(Fact(
+                subject="org:meetings", kind="meeting_note", value=r.summary, source=f"notes:{person}", writer=person,
+                sensitivity=Sensitivity.INTERNAL, supersedes=old.id if old else None)).id, by=person, human=True)
             org.events.publish(Event(type="notes.recorded", source="notes",
                                      payload={"items": len(r.items), "decisions": len(r.decisions)}))
             pending_decisions[person] = list(r.decisions)
             for i, d in enumerate(r.decisions):
                 org.message(person, f"Decision in the notes: {d}\nRecord it as decided?",
                             [Button(f"dec_yes:{i}", "Yes, decided"), Button(f"dec_no:{i}", "No")])
+            org.offer_items(person, r.items)
             by_dept: dict[str, int] = {}
             for b in r.items:
                 by_dept[b.department] = by_dept.get(b.department, 0) + 1
             parts = ", ".join(f"{k} {v}" for k, v in sorted(by_dept.items())) or "none"
-            return (f"{r.summary}\n\nItems sent to departments: {parts}."
+            return (("Sorted by rules, no AI was free. " if r.by_rules else "")
+                    + f"{r.summary}\n\nItems sent to departments: {parts}."
                     + (f" {len(r.decisions)} decision(s) to confirm below." if r.decisions else ""))
         if low.startswith("backlog"):
             dept = low.split(maxsplit=1)[1].strip() if " " in low else None

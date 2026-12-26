@@ -49,16 +49,18 @@ class TestBrain(unittest.TestCase):
                                                                              "counts): ")[1].split("\n")[0])
         say(org, "session done, 33 students")
         say(org, "yes")
-        self.assertEqual(say(org, "how many students have we reached so far?"), "Students reached: 33")
+        self.assertEqual(say(org, "what share of our goal is that, given students so far?"),
+                         "Students reached: 33")
         status = seen[-1]["messages"][1]["content"]
         self.assertIn("Approvals waiting: 1", status)
 
     def test_question_without_ai_gives_status(self):
         org, _ = build(keys=False)
         org.router.routes["gemini-flash"].available = False
-        r = say(org, "what's pending for me?")
-        self.assertIn("here's the current status", r)
-        self.assertIn("Approvals waiting", r)
+        r = say(org, "how is everything going for me?")
+        self.assertIn("Since yesterday", r)                     # the records answer this one without any AI
+        r = say(org, "why do schools say no to us?")
+        self.assertIn("no AI service is answering", r)          # honest, and no page of unrelated status
 
     def test_research_is_labelled(self):
         org, _ = build()
@@ -68,9 +70,11 @@ class TestBrain(unittest.TestCase):
 
     def test_instruction_filed_to_department(self):
         org, _ = build()
-        r = say(org, "send a thank-you note to the Acme CSR team")
+        r = say(org, "send the old visiting cards to the Acme office")
         self.assertIn("Added to the outreach list", r)
-        self.assertEqual(org.open_backlog("outreach")[0].text, "send a thank-you note to the Acme CSR team")
+        self.assertIn("Nothing is running yet", r)                       # noted is not started, and it says so
+        self.assertEqual(org.open_backlog("outreach")[0].text,
+                         "send the old visiting cards to the Acme office")
 
     def test_idea_kept_for_strategist(self):
         org, _ = build()
@@ -106,7 +110,7 @@ class TestSmallTalk(unittest.TestCase):
         self.assertIn(", sir.", say(org, "hi"))                          # the founder is "sir" by default
         self.assertIn("nothing needs you", say(org, "Good morning!").lower())
         self.assertIn("'help'", say(org, "asdfgh"))                       # no AI route: the voiced fallback
-        self.assertIn("general to-do list", say(org, "send a thank you note to the principal"))
+        self.assertIn("Nothing is running yet", say(org, "send the old banners to the principal"))
 
     def test_open_conversation_uses_the_voice(self):
         org, seen = build(answer_fn=None)

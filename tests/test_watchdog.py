@@ -75,7 +75,8 @@ class Wired(unittest.TestCase):
     def test_health_command(self):
         org, _ = build()
         reply = org.dispatcher.handle(InboundMessage("telegram", "100", text="health"))
-        self.assertIn("All good", reply)
+        self.assertIn("Nothing is broken", reply)
+        self.assertIn("No email account is connected", reply)          # never "all good" while emails can't leave
 
 
 if __name__ == "__main__":

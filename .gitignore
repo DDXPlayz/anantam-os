@@ -3,10 +3,23 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-media/
+/media/
 backups/
 data/
 seed/
 
 # Third-party design references: kept locally, not ours to publish
 docs/design/references/
+
+# Face models (fetched by python -m app.identity.face_models) and the identity database
+models/
+*.sqlite
+
+# Graphify knowledge graph (built locally, not committed)
+graphify-out/
+
+# Arthur desktop app: Electron, its settings and download caches stay on this PC
+desktop/node_modules/
+desktop/dist/
+desktop/arthur-desktop.json
+.cache/

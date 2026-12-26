@@ -40,5 +40,5 @@ def parse_update(update: dict[str, Any]) -> InboundMessage | None:
     return InboundMessage(channel="telegram", sender=str(msg["from"]["id"]),
                           text=msg.get("text") or msg.get("caption") or "",
                           media_ids=media_ids, media_kinds=kinds, file_names=names,
-                          message_id=str(msg.get("message_id", "")),
+                          message_id=str(msg.get("message_id", "")), edited="message" not in update,
                           group=(msg.get("chat") or {}).get("type") in ("group", "supergroup"))

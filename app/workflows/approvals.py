@@ -19,6 +19,10 @@ from app.access.permissions import AccessControl
 from app.channels.senders import Button
 from app.core.events import AuditLog, Event, EventLog
 from app.gate.outbound import Decision, Gate, OutboundAction, Result
+from app.identity.assurance import need_strong
+
+
+NO_NOTE = "Changes requested from the command center."      # "Change" tapped with nothing said
 
 
 class ApprovalStatus(str, enum.Enum):
@@ -40,6 +44,7 @@ class ApprovalRequest:
     note: str = ""
     media: list[str] = field(default_factory=list)   # media asset ids shown with the card and posted
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    replaces: str = ""               # the request this is a rewrite of (after "Change")
     id: str = field(default_factory=lambda: secrets.token_hex(4))
 
 
@@ -65,9 +70,14 @@ APPROVED_REPLY = {
 }
 
 
+def action_label(action) -> str:
+    """'Post for instagram', or just 'Email' when the kind and the channel are the same word."""
+    kind = action.kind.replace("_", " ")
+    return kind.capitalize() if action.kind == action.channel else f"{kind.capitalize()} for {action.channel}"
+
+
 def card_text(r: ApprovalRequest) -> str:
-    kind = r.action.kind.capitalize()
-    return (f"{kind} for {r.action.channel} ({TIER_LABEL.get(r.action.tier, 'Tier ' + str(r.action.tier))})"
+    return (f"{action_label(r.action)} ({TIER_LABEL.get(r.action.tier, 'Tier ' + str(r.action.tier))})"
             f"\n\n{r.draft}\n\nDrafted by {r.drafted_by}.")
 
 
@@ -154,6 +164,7 @@ class ApprovalDesk:
             self.awaiting_note[person] = r.id
             return "What should change? Reply with your note."
 
+        need_strong("approving")                          # only "yes" lets something out; nothing has changed yet
         d = self.gate.check(replace(r.action, approver=person), today, ignore_switches=True)
         r.decided_by = person
         if d.allowed:
@@ -164,6 +175,23 @@ class ApprovalDesk:
         r.status = ApprovalStatus.BLOCKED
         self._log(r, "blocked", "; ".join(d.reasons))
         return "Approved, but it can't go out yet: " + "; ".join(d.reasons)
+
+    # Named actions for the command center's router (the kit's names); the same checks as the chat buttons.
+    def approve(self, rid: str, person: str) -> str | None:
+        return self.handle_button(person, f"approve:{rid}")
+
+    def reject(self, rid: str, person: str, reason: str = "") -> str | None:
+        reply = self.handle_button(person, f"reject:{rid}")
+        r = self.requests.get(rid)
+        if reason and r is not None and r.status is ApprovalStatus.REJECTED and r.decided_by == person:
+            r.note = reason[:1000]
+        return reply
+
+    def request_changes(self, rid: str, person: str, note: str = "") -> str | None:
+        reply = self.handle_button(person, f"changes:{rid}")
+        if self.awaiting_note.get(person) == rid:
+            return self.handle_note(person, note.strip() or NO_NOTE)
+        return reply
 
     def handle_note(self, person: str, text: str) -> str | None:
         rid = self.awaiting_note.pop(person, None)

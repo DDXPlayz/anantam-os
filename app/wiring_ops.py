@@ -11,6 +11,7 @@ IST_OFFSET = timedelta(hours=5, minutes=30)
 def health_issues(org, now: datetime) -> dict[str, str]:
     """kind -> plain-language note. Only real, current problems."""
     issues: dict[str, str] = {}
+    org._dept_errors = getattr(org, "_dept_errors", {})
     seen = getattr(org, "_ops_seen", {"scheduler": 0, "delivery": 0, "outreach": 0, "media": 0})
     if len(org.scheduler.errors) > seen["scheduler"]:
         last = org.scheduler.errors[-1]
@@ -26,6 +27,12 @@ def health_issues(org, now: datetime) -> dict[str, str]:
     media_errors = getattr(org, "media_errors", [])
     if len(media_errors) > seen["media"]:
         issues["media"] = f"Photo processing had a problem: {media_errors[-1][:160]}"
+    for name, label in (("pr", "PR"), ("opportunities", "Opportunities"), ("partnerships", "Partnerships"),
+                        ("publisher", "Posting"), ("lane_worker", "The department worker")):
+        errors = getattr(getattr(org, name, None), "errors", None) or []
+        if errors and errors[-1] != org._dept_errors.get(name):
+            issues[name] = f"{label} had a problem: {str(errors[-1])[:200]}"
+        org._dept_errors[name] = errors[-1] if errors else None
     router = org.router
     if router is not None:
         live = [r for r in router.routes.values() if r.available and not r.paid

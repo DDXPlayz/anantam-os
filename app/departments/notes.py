@@ -14,13 +14,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from app.core.facts import Sensitivity
+from app.plain import minutes
 from app.router.policy import CallResult, Priority, Router
 
-DEPARTMENTS = ("social", "outreach", "opportunities", "strategy", "programme", "other")
+DEPARTMENTS = ("social", "outreach", "partnerships", "opportunities", "strategy", "programme", "other")
 
-SUMMARY_PROMPT = """You turn meeting notes from a student-led STEM nonprofit into structured items.
+SUMMARY_PROMPT = """You turn meeting notes from a nonprofit into structured items.
 Return JSON only: {"summary": "<2 sentences>", "decisions": ["<decision stated in the notes>"],
-"items": [{"department": "social|outreach|opportunities|strategy|programme|other", "item": "<one line>"}]}
+"items": [{"department": "social|outreach|partnerships|opportunities|strategy|programme|other", "item": "<one line>"}]}
 Only include decisions the notes clearly state as decided. Never add anything that is not in the notes.
 Programme items are ideas for the founder to consider, never schedules or assignments."""
 
@@ -40,6 +41,7 @@ class NoteResult:
     summary: str
     decisions: list[str]
     items: list[BacklogItem]
+    by_rules: bool = False                # sorted without AI: said to the person, and the wording is the notes' own
 
 
 def _parse(text: str) -> dict | None:
@@ -53,22 +55,24 @@ def _parse(text: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def fallback_items(notes: str, source: str) -> NoteResult:
-    """No AI available: keep every line as an 'other' item so nothing is lost."""
-    lines = [ln.strip(" -*\t") for ln in notes.splitlines() if len(ln.strip(" -*\t")) > 3]
-    return NoteResult("Notes saved without AI summary (no model was free).", [],
-                      [BacklogItem("other", ln[:300], source) for ln in lines[:20]])
+def by_rules(notes: str, source: str) -> NoteResult:
+    """No AI available: decisions, jobs and open questions are told apart by their words (app/plain/minutes.py)."""
+    m = minutes.read(notes)
+    rest = [f"Open question: {x}" for x in m.open] + m.said + m.decisions[5:]
+    items = [BacklogItem(minutes.department(x), x[:300], source) for x in (m.todo + rest)[:minutes.MOST_ITEMS]]
+    m.left_out += max(0, len(m.todo + rest) - minutes.MOST_ITEMS)
+    return NoteResult(m.summary()[:1800], [d[:300] for d in m.decisions[:5]], items, by_rules=True)
 
 
 def summarise(router: Router | None, notes: str, source: str) -> NoteResult:
     if router is None:
-        return fallback_items(notes, source)
+        return by_rules(notes, source)
     res = router.call("summarise", Sensitivity.CONFIDENTIAL, {"messages": [
         {"role": "system", "content": SUMMARY_PROMPT}, {"role": "user", "content": notes[:12000]}],
         "max_tokens": 900}, priority=Priority.INTERACTIVE)
     data = _parse(res.output) if isinstance(res, CallResult) and isinstance(res.output, str) else None
     if data is None:
-        return fallback_items(notes, source)
+        return by_rules(notes, source)
     items = []
     for it in data.get("items", []) or []:
         if isinstance(it, dict) and str(it.get("item", "")).strip():

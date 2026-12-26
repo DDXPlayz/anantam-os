@@ -110,7 +110,7 @@ class TestJobs(unittest.TestCase):
         self.org.morning_brief(now + timedelta(hours=1))
         brief = [t for to, t, _ in self.tg.sent if "Brief for" in t]
         self.assertEqual(len(brief), 1)
-        self.assertIn("post for instagram", brief[0])
+        self.assertIn("Post for instagram", brief[0])
         self.assertIn("confirmed participant count: 20", brief[0])
         self.assertIn("Basic (no AI keys yet)", brief[0])
 

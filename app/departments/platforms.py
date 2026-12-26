@@ -13,9 +13,11 @@ import os
 
 import httpx
 
+from app.departments.buffer import maybe_posted
+
 
 class PlatformError(Exception):
-    pass
+    unsure = False                       # True: it may have been posted, so it must not be sent again
 
 
 class _Http:
@@ -42,28 +44,28 @@ class FacebookPage(_Http):
     def configured(self) -> bool:
         return bool(self.page_id and self.token)
 
-    def _post(self, path: str, data: dict) -> dict:
+    def _post(self, path: str, data: dict, *, posts: bool = False) -> dict:
         try:
             r = self.http.post(f"https://graph.facebook.com/{self.version}/{path}",
                                data={**data, "access_token": self.token})
         except httpx.HTTPError as exc:
-            raise PlatformError(f"facebook: {type(exc).__name__}") from exc
+            raise maybe_posted(PlatformError(f"facebook: {type(exc).__name__}"), posts, exc) from exc
         if r.status_code != 200:
-            raise PlatformError(f"facebook: HTTP {r.status_code}")         # never echo the token
+            raise maybe_posted(PlatformError(f"facebook: HTTP {r.status_code}"), posts, r)     # never echo the token
         return r.json()
 
     def publish(self, urls: list[str], caption: str, video: bool = False) -> str:
         if not self.configured:
             raise PlatformError("facebook not configured")
         if video:
-            return self._post(f"{self.page_id}/videos", {"file_url": urls[0], "description": caption})["id"]
+            return self._post(f"{self.page_id}/videos", {"file_url": urls[0], "description": caption}, posts=True)["id"]
         if len(urls) == 1:
-            return self._post(f"{self.page_id}/photos", {"url": urls[0], "message": caption})["id"]
+            return self._post(f"{self.page_id}/photos", {"url": urls[0], "message": caption}, posts=True)["id"]
         ids = [self._post(f"{self.page_id}/photos", {"url": u, "published": "false"})["id"] for u in urls[:10]]
         data = {"message": caption}
         for i, fid in enumerate(ids):
             data[f"attached_media[{i}]"] = json.dumps({"media_fbid": fid})
-        return self._post(f"{self.page_id}/feed", data)["id"]
+        return self._post(f"{self.page_id}/feed", data, posts=True)["id"]
 
 
 class YouTubeShorts(_Http):
@@ -102,18 +104,19 @@ class YouTubeShorts(_Http):
         if not self.configured:
             raise PlatformError("youtube not configured")
         token = self._token()
-        meta = self.metadata(caption, self.audited)
+        meta, handed_over = self.metadata(caption, self.audited), False
         try:
             start = self.http.post(
                 "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
                 headers={"Authorization": f"Bearer {token}", "X-Upload-Content-Type": "video/mp4"}, json=meta)
             if start.status_code != 200 or "location" not in start.headers:
                 raise PlatformError(f"youtube upload start: HTTP {start.status_code}")
+            handed_over = True
             with open(path, "rb") as fh:
                 done = self.http.put(start.headers["location"], content=fh.read(),
                                      headers={"Authorization": f"Bearer {token}", "Content-Type": "video/mp4"})
         except httpx.HTTPError as exc:
-            raise PlatformError(f"youtube upload: {type(exc).__name__}") from exc
+            raise maybe_posted(PlatformError(f"youtube upload: {type(exc).__name__}"), handed_over, exc) from exc
         if done.status_code not in (200, 201):
-            raise PlatformError(f"youtube upload: HTTP {done.status_code}")
+            raise maybe_posted(PlatformError(f"youtube upload: HTTP {done.status_code}"), True, done)
         return done.json()["id"]

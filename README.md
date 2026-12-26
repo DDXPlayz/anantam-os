@@ -30,11 +30,13 @@ Data is kept in `data\aos.db` (ignored by git). Add AI keys to `.env` whenever t
 | Approvals (`app/workflows/approvals.py`) | Approve / Change / Reject buttons; gate checked before asking and again on approval |
 | Hand-offs (`app/workflows/handoffs.py`) | Jobs a person must finish (final replies, sign-ups, new accounts): steps, copy-ready text, link, deadline; Done / I'll do it / Can't; nudges at most twice |
 | Outreach (`app/departments/outreach.py`) | Leads (from chat or the lead scout), Claude-written campaigns approved once, sending within caps, max 2 follow-ups, inbox reading, "no thanks" is final, warm replies handed to a person with a draft |
+| Partnerships (`app/departments/partnerships.py`) | Its own pitch, a brief before you talk to a possible partner, a register of partners, and a reminder to check in after a quiet month (ADR-0017) |
+| Track record (`app/departments/track_record.py`) | Past work from a private file, used in pitches, applications and look-back stories only after you confirm the list (ADR-0017) |
 | Opportunities (`app/departments/opportunities.py`) | Finds grants, awards, competitions and events; suggests them; Claude prepares the answers; a person submits from a guided card |
 | Media (`app/media/`) | Photos the team sends are downloaded and kept on our own disk; faces found and blurred locally; the sharpest go into a photo dump shown as an album with the approval card |
 | Publisher (`app/departments/publisher.py`) | Approved posts go out through the Instagram API (signed, short-lived image links); without keys or on failure they become a guided job for the social lead |
 | PA brain (`app/pa/brain.py`) | Answers from real status (never guesses), labelled research, files instructions and ideas, `help` |
-| Voice notes | Transcribed by Groq Whisper (Hindi and English), then handled like typed text; the PA says what it heard |
+| Voice notes | Transcribed by local Whisper when it runs, otherwise Groq Whisper (`VOICE_NOTES_LOCAL=1`: local only), then handled like typed text; the PA says what it heard |
 | Notes and context (`app/departments/notes.py`) | `programme:` shared with every department; `notes:` become decisions to confirm and department lists |
 | Consent (`app/wiring_consent.py`) | Class consent after an explicit read-back; faces shown only on covered platforms; withdrawable; gate-checked |
 | Reels (`app/media/reel.py`) | 9:16 H.264 reel drafts from face-safe photos; a person adds a trending sound when posting |
@@ -54,23 +56,33 @@ Data is kept in `data\aos.db` (ignored by git). Add AI keys to `.env` whenever t
 | Operations (`app/wiring_ops.py`) | Failed jobs, stuck deliveries, AI outages: one plain note a day per problem |
 | Reports (`app/departments/reports.py`) | Weekly founder report by email and chat, counted from records |
 | Growth strategist (`app/departments/strategist.py`) | Weekly campaign proposals via the Claude lane, founder-only approval; programme planning filtered out |
-| Claude lane (`app/workflows/lane.py`, `tools/claude_lane_mcp.py`) | Jobs for your own Claude Code; the server never holds Claude credentials; public and internal data only |
+| Claude lane (`app/workflows/lane.py`, `lane_worker.py`) | Jobs for your own signed-in Claude, done inside the running server with a daily cap (ADR-0016) or through `tools/claude_lane_mcp.py`; public and internal data only |
 | Scheduler (`app/workflows/scheduler.py`) | Morning brief 08:17 IST, reminders 18:43 IST, strategy Sundays 19:07 IST; never repeats after a restart |
 | Router (`app/router/`) | Groq, Gemini, Cloudflare, OpenRouter, Cerebras, Mistral, optional FreeLLMAPI pool; data-class rules; fallback; queue; no paid adapter |
 | Storage (`app/core/journal.py`) | SQLite; facts, audit and events are append-only in the database itself; nightly backup |
 | Channels (`app/channels/`) | Telegram webhook or polling, WhatsApp webhook with signature check, real senders with buttons |
-| Dashboard (`app/dashboard/`) | One-time sign-in links from the PA, no passwords; preview in `docs/preview/` |
+| Command center (`/api/v1/ui`) | The main screen on live data: approvals, posts, leads, calls, team, autonomy, talking to Arthur (ADR-0009) |
+| Phone app (`/api/v1/mobile/`) | The same, installable on a phone (ADR-0011) |
+| Windows tray app (`desktop/`) | Arthur always listening on your PC: wake word, notch pop-up, Ctrl+Alt+A to talk (ADR-0014). Set up with `scripts\desktop\Install-Arthur.cmd` |
+| Wake word (`app/voice/`) | Checks its confidence before acting: acts, asks "Did you call me?", or ignores (ADR-0013) |
+| Sign-in (`app/identity/`) | Password, passkeys, opt-in face sign-in, recovery codes, invites, audit (ADR-0012) |
+| Away mode (`app/pa/away.py`) | "I'm away until Sunday": only urgent things reach you, a daily digest, an acting founder (ADR-0008) |
+| Calls with leads (`app/departments/scheduling.py`) | "I'm free Thursday after 5" becomes a drafted reply, then the meeting and invite |
+| PR (`app/departments/pr.py`) | Blog and press-note drafts from real work; you publish them by hand |
+| Classic dashboard (`/dashboard`) | The simpler page the PA's one-time links open; preview in `docs/preview/` |
 | Server setup (`infra/`) | Oracle setup script, systemd service, Caddy HTTPS, nightly backups (not yet run on a real server) |
 
-Chat commands: `lead: Org | email | kind | why | name`, `campaign: name | audience | goal`,
+Chat commands: `track record`, `partners`, `partner: Org | kind | agreed | contact`, `partner brief: Org`,
+`lead: Org | email | kind | why | name`, `campaign: name | audience | goal`,
 `opportunity: https://...`, `leads`, `jobs`, `dashboard`.
 
-Setup, stage by stage: `docs/runbook.md`. Not built yet: the website (decision D11), live voice calls with the
-PA, a local transcription model for children's-data voice notes.
+Setup, stage by stage: `docs/runbook.md`. Not built yet: the website (decision D11) and live voice
+calls with the PA.
 
 ## Checks
 
 ```
 .venv\Scripts\python -m unittest discover -s tests
-.venv\Scripts\python -m ruff check .
+.venv\Scripts\python -m ruff check app tests tools
+.venv\Scripts\python -m tools.local_check          (the running system on a private copy; add --ai for real AI)
 ```

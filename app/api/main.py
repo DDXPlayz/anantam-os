@@ -8,6 +8,10 @@ Secrets come from the environment (the server's secret file), never from code:
   DASHBOARD_SECRET          random string that signs dashboard sessions (dashboard closed without it)
   PUBLIC_BASE_URL           e.g. https://os.<domain>; used in dashboard sign-in links
   LANE_TOKEN                random string shared with the founder's Claude lane connector
+  IDENTITY_KEY              optional: 32 random bytes, base64; encrypts face templates (else derived from
+                            DASHBOARD_SECRET). Accounts live in IDENTITY_DB_PATH (default: identity.sqlite next
+                            to AOS_DB_PATH). Sign-in page: /login (ADR-0012).
+  FACE_MODEL_DIR            where `python -m app.identity.face_models` put the face models (default models/face)
 
 Run locally:  .venv/Scripts/python -m uvicorn app.api.main:app --port 8000
 """
@@ -18,7 +22,10 @@ import contextlib
 import hmac
 import json
 import os
-from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
+from collections import deque
+from concurrent.futures import Future
 from urllib.parse import parse_qs
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
@@ -29,12 +36,14 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Red
 from app.channels import telegram, whatsapp
 from app.channels.model import Outbox
 from app.config import settings
-from app.core.facts import Sensitivity
+from app.core.floor import Floor
 from app.dashboard import views
 from app.dashboard.auth import COOKIE, SESSION_TTL, DashboardAuth, csrf_token
-from app.dashboard.talk import MAX_AUDIO, TEXT_PER_MINUTE, VOICE_PER_MINUTE, Talk
+from app.dashboard.talk import MAX_AUDIO, PAGES_PER_MINUTE, TEXT_PER_MINUTE, VOICE_PER_MINUTE, Talk
+from app.identity.assurance import NeedsConfirm, need_strong
+from app.media.pages import MAX_BYTES as MAX_PAGE_FILE
 from app.pa.dispatcher import Dispatcher
-from app.router.policy import CallResult, Priority
+from app.voice.stt import hear as hear_recording
 
 
 def parse_team(raw: str | None) -> dict[str, str]:
@@ -68,33 +77,104 @@ class AppState:
     base_url: str | None = field(default_factory=lambda: os.environ.get("PUBLIC_BASE_URL"))
     router: object | None = None
     kill_switches: set[str] = field(default_factory=set)
+    recent: deque = field(default_factory=lambda: deque(maxlen=1000))      # messages already handled
     org: object | None = None                  # app.wiring.Org when built from the environment
-    # Every change to the organisation runs on this one worker thread, in order: messages, scheduled jobs,
-    # dashboard actions and lane results never interleave, and long jobs never freeze the web server.
-    worker: ThreadPoolExecutor = field(default_factory=lambda: ThreadPoolExecutor(max_workers=1,
-                                                                                  thread_name_prefix="aos"))
+    identity: object | None = None             # app.identity.service.Identity (accounts and sign-in, ADR-0012)
+    face_engine: object | None = None          # tests and previews swap the face engine; None = OpenCV
+    # Every change to the organisation runs here, one at a time: messages, scheduled jobs, dashboard actions and lane
+    # results never change the records together. While one waits for an AI, the next goes on (app/core/floor.py).
+    worker: Floor = field(default_factory=Floor)
 
     async def run(self, fn, *args):
-        """From async code: run on the worker thread without blocking the event loop."""
+        """From async code: run it when it has the floor, without blocking the event loop."""
         return await asyncio.wrap_future(self.worker.submit(fn, *args))
 
+    async def run_for(self, who: str, fn, *args):
+        """The same, after anything this person asked before: one person's messages keep their order."""
+        return await asyncio.wrap_future(self.worker.submit_for(who, fn, *args))
+
     def run_sync(self, fn, *args):
-        """From a plain thread (sync endpoints, the Telegram poller): run on the worker thread and wait."""
+        """From a plain thread (sync endpoints): run it when it has the floor, and wait."""
         return self.worker.submit(fn, *args).result()
+
+    def take(self, msg) -> Future:
+        """One inbound chat message, after the ones the same person sent before it."""
+        chat = self.dispatcher.key(msg)
+        return self.worker.submit_for(self.dispatcher.team.get(chat, chat), self.process, msg)
+
+    # -- the names the command center kit's router uses (app/api/command_center.py) --------------------------
+    @property
+    def dashboard_secret(self) -> str | None:
+        return self.auth.secret
+
+    @property
+    def executor(self) -> Floor:
+        return self.worker
+
+    @property
+    def access(self):
+        if self.org is not None:
+            return self.org.access
+        return self.dispatcher.desk.access if self.dispatcher.desk is not None else None
+
+    @property
+    def approvals(self):
+        return self.dispatcher.desk
+
+    @property
+    def paused(self) -> bool:
+        gate = getattr(self.org, "gate", None) if self.org is not None else None
+        return bool(gate.kill_switches if gate is not None else self.kill_switches)
 
     def deliver(self) -> None:
         if self.org is not None:
             self.org.deliver()
 
+    def answer(self, msg) -> str | None:
+        """The dispatcher's reply. A fault in our own code is recorded and said plainly: silence would look like
+        the message never arrived, and an error page would make Telegram and WhatsApp send it again and again."""
+        try:
+            return self.dispatcher.handle(msg)
+        except NeedsConfirm:                      # nothing was done: the page asks for a passkey and sends it again
+            raise
+        except Exception as exc:
+            if self.org is None:
+                raise
+            self.org.scheduler.errors.append(f"message: {type(exc).__name__}: {exc}"[:300])
+            if self.dispatcher.team.get(self.dispatcher.key(msg)) is None:
+                return None
+            return ("Something went wrong on my side while handling that, so treat it as not done. It's in my own "
+                    "error list ('health'). Please try once more, or say it another way.")
+
+    @contextlib.contextmanager
+    def in_turn(self, channel: str, to: str):
+        """While an answer is worked out, what it writes to that chat waits, so the answer comes first."""
+        self.outbox.talking[channel, to] = threading.get_ident()
+        try:
+            yield
+        finally:
+            self.outbox.talking.pop((channel, to), None)
+
     def process(self, msg) -> None:
         """One inbound chat message: PA reply, then send everything waiting."""
-        before = len(self.outbox.messages)
-        reply = self.dispatcher.handle(msg)
+        if msg.message_id:                    # Telegram and WhatsApp send a message again when an answer was slow
+            seen = (msg.channel, msg.sender, msg.message_id, msg.edited, msg.button_reply)
+            if seen in self.recent:
+                return
+            self.recent.append(seen)
+        sender = getattr(self.org, "senders", {}).get(msg.channel) if self.org is not None else None
+        if msg.button_reply and hasattr(sender, "ack_button"):
+            sender.ack_button(msg.message_id)
+        out, before = self.outbox, {id(m) for m in self.outbox.messages}
+        with self.in_turn(msg.channel, msg.sender):
+            reply = self.answer(msg)
         if reply:
-            m = self.outbox.send(msg.channel, msg.sender, reply)
             # The direct reply goes first, then any cards it caused ("Confirmed...", then the draft).
-            self.outbox.messages.remove(m)
-            self.outbox.messages.insert(before, m)
+            first = next((m for m in out.messages if id(m) not in before and m.by == threading.get_ident()), None)
+            m = out.send(msg.channel, msg.sender, reply)
+            if first is not None:
+                out.messages.remove(m)
+                out.messages.insert(next(i for i, x in enumerate(out.messages) if x is first), m)
         self.deliver()
 
     def __post_init__(self) -> None:
@@ -104,6 +184,7 @@ class AppState:
     def dashboard_link(self, person: str) -> str | None:
         if not self.base_url:
             return None
+        need_strong("a sign-in link")             # a link starts a session of its own
         t = self.auth.issue_link_token(person)
         return f"{self.base_url.rstrip('/')}/dashboard/login?t={t}" if t else None
 
@@ -122,24 +203,55 @@ def create_app(state: AppState | None = None) -> FastAPI:
             async def loop() -> None:
                 while True:
                     try:
-                        await state.run(org.scheduler.tick, datetime.now(timezone.utc))
+                        await state.run_for("(scheduler)", org.scheduler.tick, datetime.now(timezone.utc))
                     except Exception as exc:  # never let one bad tick stop the scheduler
                         org.scheduler.errors.append(f"tick: {type(exc).__name__}: {exc}")
                     await asyncio.sleep(60)
             tasks.append(asyncio.create_task(loop()))
+        worker = getattr(org, "lane_worker", None) if org is not None else None
+        if worker is not None and worker.enabled:
+            async def lane_loop() -> None:
+                # Claim and finish on the organisation's thread; the slow AI call runs off it.
+                while True:
+                    try:
+                        job = await state.run(worker.claim)
+                        if job is None:
+                            await asyncio.sleep(worker.idle_seconds)
+                            continue
+                        t0 = time.monotonic()
+                        text, by = await asyncio.to_thread(worker.work, job)
+                        await state.run(worker.finish, job, text, by, time.monotonic() - t0)
+                    except Exception as exc:  # never let one bad job stop the worker
+                        org.scheduler.errors.append(f"lane worker: {type(exc).__name__}: {exc}")
+                        await asyncio.sleep(60)
+            tasks.append(asyncio.create_task(lane_loop()))
         token = os.environ.get("TELEGRAM_BOT_TOKEN")
         if org is not None and token and os.environ.get("TELEGRAM_MODE") == "polling":
             from app.channels.telegram_poll import TelegramPoller
-            poller = TelegramPoller(token, lambda m: state.run_sync(state.process, m))
+            poller = TelegramPoller(token, state.take)
 
             async def poll() -> None:
-                await asyncio.to_thread(poller.start)
+                started = False
                 while True:
-                    n = await asyncio.to_thread(poller.poll_once)
-                    if n == 0 and poller.errors:
-                        await asyncio.sleep(5)
+                    try:
+                        if not started:
+                            started = await asyncio.to_thread(poller.start)
+                        if started:
+                            await asyncio.to_thread(poller.poll_once)
+                        while poller.handler_errors:
+                            org.scheduler.errors.append(poller.handler_errors.pop(0))
+                    except Exception as exc:  # never let one bad answer make A.R.T.H.U.R. deaf until a restart
+                        poller.errors += 1
+                        org.scheduler.errors.append(f"telegram: {type(exc).__name__}: {exc}"[:300])
+                    if poller.pause_seconds:
+                        await asyncio.sleep(poller.pause_seconds)
             tasks.append(asyncio.create_task(poll()))
+        studio = getattr(org, "studio", None) if org is not None else None
+        if studio is not None:
+            studio.start()                      # its own threads: photos and pictures never hold up the organisation
         yield
+        if studio is not None:
+            await asyncio.to_thread(studio.stop)
         for t in tasks:
             t.cancel()
         if org is not None:                     # finish in-flight work, then save everything
@@ -152,6 +264,11 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app = FastAPI(title=f"{settings.org_name} OS", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.aos = state
 
+    @app.get("/", include_in_schema=False)
+    def home() -> RedirectResponse:
+        """First launch: the address alone opens the command center (it sends you to sign in first)."""
+        return RedirectResponse("/api/v1/ui", status_code=307)
+
     @app.get("/health")
     def health() -> dict:
         return {"ok": True}
@@ -163,7 +280,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
             raise HTTPException(status_code=403)
         msg = telegram.parse_update(await request.json())
         if msg is not None:
-            await state.run(state.process, msg)
+            await asyncio.wrap_future(state.take(msg))
         return {"ok": True}
 
     @app.get("/webhooks/whatsapp")
@@ -184,8 +301,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
             payload = json.loads(raw)
         except ValueError:
             raise HTTPException(status_code=400) from None
-        for msg in whatsapp.parse_payload(payload):
-            await state.run(state.process, msg)
+        await asyncio.gather(*(asyncio.wrap_future(state.take(msg)) for msg in whatsapp.parse_payload(payload)))
         return {"ok": True}      # Meta retries on non-200, so always ack once verified
 
     # -- Claude lane (pulled by the founder's Claude Code via tools/claude_lane_mcp.py) --------
@@ -235,11 +351,12 @@ def create_app(state: AppState | None = None) -> FastAPI:
         return person
 
     @app.get("/dashboard/login")
-    def dashboard_login(t: str = "") -> RedirectResponse:
+    def dashboard_login(t: str = "", next: str = "") -> RedirectResponse:
         session = state.auth.redeem(t)
         if session is None:
             raise HTTPException(status_code=401, detail="Link expired or already used.")
-        r = RedirectResponse("/dashboard", status_code=303)
+        # Only known pages, never a link from the request: the phone app asks to come back to itself.
+        r = RedirectResponse("/api/v1/mobile/" if next == "mobile" else "/dashboard", status_code=303)
         r.set_cookie(COOKIE, session, max_age=int(SESSION_TTL.total_seconds()), httponly=True,
                      secure=bool(state.base_url and state.base_url.startswith("https")), samesite="lax")
         return r
@@ -295,6 +412,22 @@ def create_app(state: AppState | None = None) -> FastAPI:
     # -- talking on the dashboard (app/dashboard/talk.py) -------------------
     talk = Talk()
 
+    from app.api.command_center import build_command_center_router
+    from app.api.identity import attach_identity, build_identity_router
+    attach_identity(state)
+    app.include_router(build_identity_router(state))                   # /login and /api/v1/auth/*
+    from app.api.confirm import add_confirmation
+    add_confirmation(app, state)                                       # what a face sign-in alone can't do (ADR-0023)
+    from app.api.live import build_live_router
+    app.include_router(build_live_router(state, talk))                 # real data for the command center
+    app.include_router(build_command_center_router(state, talk))       # the command center kit, /api/v1/ui
+    from app.api.mobile import build_mobile_router
+    from app.api.studio import build_studio_router
+    app.include_router(build_studio_router(state))                     # the social studio and photo library (ADR-0018)
+    app.include_router(build_mobile_router(state))                     # the phone app, /api/v1/mobile/ (ADR-0011)
+    from app.api.desktop import build_desktop_router
+    app.include_router(build_desktop_router())                         # the desktop notch pop-up (ADR-0014)
+
     def talker(request: Request, kind: str, limit: int) -> str:
         person = signed_in(request)
         expected = csrf_token(state.auth, request.cookies.get(COOKIE))
@@ -304,12 +437,13 @@ def create_app(state: AppState | None = None) -> FastAPI:
             raise HTTPException(status_code=429, detail="Too many messages at once. Give me a minute.")
         return person
 
-    async def read_limited(request: Request, limit: int) -> bytes:
+    async def read_limited(request: Request, limit: int,
+                           too_long: str = "That is too long. Keep it under a minute.") -> bytes:
         data = bytearray()
         async for chunk in request.stream():
             data += chunk
             if len(data) > limit:
-                raise HTTPException(status_code=413, detail="That is too long. Keep it under a minute.")
+                raise HTTPException(status_code=413, detail=too_long)
         return bytes(data)
 
     @app.post("/dashboard/talk")
@@ -321,10 +455,10 @@ def create_app(state: AppState | None = None) -> FastAPI:
         except (ValueError, AttributeError):
             raise HTTPException(status_code=400) from None
         if button:
-            return await state.run(talk.button, state, person, button)
+            return await state.run_for(person, talk.button, state, person, button)
         if not text:
             raise HTTPException(status_code=400, detail="Say something first.")
-        return await state.run(talk.handle, state, person, text)
+        return await state.run_for(person, talk.handle, state, person, text)
 
     @app.post("/dashboard/talk/voice")
     async def talk_voice(request: Request) -> dict:
@@ -335,17 +469,29 @@ def create_app(state: AppState | None = None) -> FastAPI:
         kind = request.headers.get("content-type", "")
         ext = "mp4" if "mp4" in kind else "ogg" if "ogg" in kind else "webm"
 
-        def hear() -> dict:
-            res = state.router.call("transcribe", Sensitivity.CONFIDENTIAL,
-                                    {"audio": audio, "filename": f"voice.{ext}"}, priority=Priority.INTERACTIVE)
-            said = res.output.strip() if isinstance(res, CallResult) and isinstance(res.output, str) else ""
-            if not said:
-                return {"messages": ["I couldn't make that out. Could you say it again or type it?"],
-                        "buttons": [], "panel": None, "review": person in talk.reviews}
-            return {**talk.handle(state, person, said[:2000]), "heard": said[:2000]}
         if not audio:
             raise HTTPException(status_code=400, detail="The recording was empty.")
-        return await state.run(hear)
+        # Listening can take many seconds: on its own thread, so nobody else's message waits for it.
+        said, problem = await asyncio.to_thread(hear_recording, state.router, audio, f"voice.{ext}")
+        if not said:
+            return {"messages": [problem], "buttons": [], "panel": None, "review": person in talk.reviews}
+        return {**await state.run_for(person, talk.handle, state, person, said[:2000]), "heard": said[:2000]}
+
+    @app.post("/dashboard/talk/page")
+    async def talk_page(request: Request, name: str = Query("", max_length=200)) -> dict:
+        """A photographed page, a scan or a PDF, as the raw body: read on this computer, never kept unless asked."""
+        person = talker(request, "page", PAGES_PER_MINUTE)
+        org = state.org
+        if org is None or not hasattr(org, "page_taken"):
+            raise HTTPException(status_code=503, detail="Reading pages isn't available here.")
+        data = await read_limited(request, MAX_PAGE_FILE,
+                                  "That file is over 20 MB. Send a smaller photo or fewer pages.")
+        if not data:
+            raise HTTPException(status_code=400, detail="The file was empty.")
+        # Reading takes seconds: on its own thread, so nobody else's message waits for it.
+        page = await asyncio.to_thread(org.page_reader, data, name, state.router)
+        reply = await state.run_for(person, org.page_taken, person, page, name)
+        return {"messages": [reply], "buttons": [], "panel": None, "review": person in talk.reviews}
 
     @app.get("/dashboard/media/{asset_id}")
     def dashboard_media(asset_id: str, request: Request) -> FileResponse:
@@ -355,7 +501,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
         asset = media.assets.get(asset_id) if media is not None else None
         if asset is None or not asset.postable_path or not org.access.can(person, "posts.view"):
             raise HTTPException(status_code=404)
-        return FileResponse(asset.postable_path, media_type="image/jpeg",
+        kind = "video/mp4" if str(asset.postable_path).endswith(".mp4") else "image/jpeg"
+        return FileResponse(asset.postable_path, media_type=kind,
                             headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/m/{asset_id}")
@@ -382,6 +529,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
         org = state.org
         if org is None:
             raise HTTPException(status_code=404)
+        need_strong("downloading people's details")
 
         def build() -> str:
             buf = io.StringIO()

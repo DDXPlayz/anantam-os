@@ -12,9 +12,14 @@ buttons, open the dashboard. Sample data only; nothing is sent anywhere.
 ## Stage 1: PA on your PC (10 minutes, needs only the bot token)
 
 1. Copy `.env.example` to `.env`. Fill `TELEGRAM_BOT_TOKEN`; keep `TELEGRAM_MODE=polling`.
-2. `.venv\Scripts\python -m app.run`
-3. Message the bot. It replies with your id. Put it in `TEAM_IDS` and `TEAM_ROLES` (e.g.
-   `TEAM_IDS=telegram:123456=dhruva`, `TEAM_ROLES=dhruva=founder`), restart, and send `help`.
+2. `.venv\Scripts\python -m tools.channel_setup telegram`: type your short name, then message the bot
+   within 3 minutes. It writes `TEAM_IDS`, `TEAM_ROLES` and `TELEGRAM_MODE` into `.env` and sends nothing.
+   (By hand instead: run the app, message the bot, and copy the id it replies with into
+   `TEAM_IDS=telegram:123456=dhruva`, `TEAM_ROLES=dhruva=founder`.)
+3. `.venv\Scripts\python -m app.run`, then send `help` to the bot.
+
+`python -m tools.channel_setup check` says at any time which channels are ready (read-only calls, no tokens
+printed).
 
 To use A.R.T.H.U.R. in a team group, add the bot to the group. In BotFather, turn Group Privacy off
 (/setprivacy → Disable), or reply to the bot instead. It answers only messages that start with "Arthur", and
@@ -36,18 +41,43 @@ which are live. Cerebras and Mistral no longer have a lasting free API tier
 1. Generate `LANE_TOKEN` (`python -c "import secrets; print(secrets.token_urlsafe(32))"`) into the secret file.
 2. `claude mcp add anantam-lane -e AOS_URL=<server url> -e LANE_TOKEN=<token> -- python <repo>\tools\claude_lane_mcp.py`
 3. Schedule `tools\run_lane.ps1` at 07:40 and 21:50 (commands at the top of the script).
+4. Check every AI route with one tiny call each: `.venv\Scripts\python -m app.router.check` (add `--claude` for one
+   Claude call on your plan). For the Claude Agent SDK: `pip install -r requirements-claude.txt` then
+   `pip install -r requirements.txt`. Never set ANTHROPIC_API_KEY: the lane refuses to run with it.
 Unlocks: campaign emails, application packs, strategy, critic, building new pipelines.
 
 ## Stage 4: Oracle server (45 minutes)
 
 1. Create the Always Free A1 instance (Ubuntu 24.04, Mumbai), add your SSH key.
-2. Copy the repository to the server, then `sudo bash infra/setup-server.sh os.anantamracing.com`
+2. Copy the repository to the server, then `sudo bash infra/setup-server.sh os.<your-domain>`
    (or without a domain for now: polling keeps working).
 3. Edit `/etc/anantam/aos.env` (the same values as your `.env`, plus `DASHBOARD_SECRET`, `PUBLIC_BASE_URL`).
 4. `sudo systemctl restart aos && curl -s http://127.0.0.1:8000/health`
+4a. Accounts (ADR-0012): `sudo -u aos /opt/anantam/.venv/bin/python -m app.identity.admin founder <you> "<Your name>"`
+   prints a one-time link (24 h). Open it, choose a password, save the recovery codes, add a passkey.
+   Optional face sign-in: `python -m app.identity.face_models` once (downloads two small OpenCV models), and
+   add `IDENTITY_KEY=$(python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())")` to
+   aos.env. Passkeys need the real domain over https (PUBLIC_BASE_URL); `localhost` works for testing.
 5. With the domain: set `TELEGRAM_MODE=webhook` and `TELEGRAM_WEBHOOK_SECRET`, restart, then
    `sudo -u aos /opt/anantam/.venv/bin/python -m tools.set_webhook`.
 6. Stop the PC copy so only one PA answers.
+7. Optional, so the Claude lane runs without your PC: install Claude Code on the server for a normal (non-root)
+   user, run `claude login` there yourself, add the `anantam-lane` connector with `AOS_URL=http://127.0.0.1:8000`,
+   and add the two cron lines at the top of `tools/run_lane.sh`. Allowed under your plan
+   (docs/research/2026-12-05-claude-lane-on-server.md); it shares your plan's limits, so each run is capped.
+
+Moving your PC's data: stop the PC copy, then `scp data\aos.db <server>:~/` and on the server
+`sudo systemctl stop aos && sudo install -o aos -g aos -m 600 ~/aos.db /var/lib/anantam/aos.db && sudo systemctl start aos`.
+
+Updating the server later: `cd ~/anantam-os && git pull && sudo bash infra/deploy.sh`. It runs the tests first
+(nothing changes if they fail), backs up the database, keeps the running code, restarts, and puts the old code
+back by itself if `/health` does not answer within a minute. `sudo bash infra/deploy.sh --rollback` goes back
+by hand. Rehearsed on Ubuntu 24.04 (5 Dec): a good update, an update that crashes at start (rolled back), failing
+tests (stopped before any change), and a manual rollback.
+
+Rehearsed on 5 Dec 2026 in a fresh Ubuntu 24.04 machine without a domain: the script installs everything, the
+service user starts the app, `/health` answers, the nightly backup works, and a hard kill followed by a restart
+keeps the database. Not rehearsed: Caddy and certificates (needs the domain), systemd itself, and an ARM machine.
 
 ## Stage 5: outreach domain and mailboxes (about 45 minutes)
 
@@ -64,7 +94,10 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
 
 ## Stage 6: Instagram, Facebook, YouTube, LinkedIn, X (after the branding talk)
 
-- Instagram (professional account connected to the Facebook Page, and a Meta app with **Facebook Login**:
+- Meta apps made now use **Unified login** (docs/research/2026-12-25-instagram-unified-login.md): in the app, "Manage
+  messaging & content on Instagram" > "API setup with Unified login", add the account as a tester, accept the invite on
+  Instagram, then Generate token. Same settings: `IG_USER_ID`, `IG_ACCESS_TOKEN`, `IG_LOGIN=facebook`.
+- Instagram the older way (professional account connected to the Facebook Page, and a Meta app with **Facebook Login**:
   `instagram_basic`, `instagram_content_publish`, `pages_manage_posts`, `pages_read_engagement`): `IG_USER_ID`,
   `IG_ACCESS_TOKEN`, `IG_LOGIN=facebook`. Facebook Login is what lets reels go out with a trending sound
   attached automatically (Instagram Audio API, June 2026).
@@ -84,6 +117,8 @@ In WhatsApp Manager create a utility template, e.g. `anantam_updates`: "You have
 Reply to see them." Put its name in `WHATSAPP_NUDGE_TEMPLATE`. WhatsApp only allows free-form messages within
 24 hours of your last message; outside that, the PA sends this template once a day and delivers everything
 queued when you reply. Telegram has no such limit, so the PA prefers it when both are set up.
+Run `python -m tools.channel_setup check` afterwards: it confirms the token and phone number id with Meta
+and names anything still missing.
 
 ## Stage 8 (optional): local AI for children's data
 
@@ -93,6 +128,65 @@ those jobs simply wait. To run them:
 - PC (faster): run Ollama on your PC, `ollama pull qwen2.5:7b`, and set `WORKER_URL` to your PC's Tailscale
   address, e.g. `http://100.x.y.z:11434/v1` (Tailscale keeps it private). It's used only while your PC is on.
 Public addresses are refused by the code.
+- Voice notes: with Whisper running on the PC (`WHISPER_URL=http://127.0.0.1:8001`), set `VOICE_NOTES_LOCAL=1` and
+  recordings never go to a cloud provider. When the PC is off, Arthur asks people to type.
+
+## Brand words and past work (ADR-0017)
+
+- Fill in `ORG_NAME`, `ORG_ABOUT`, `ORG_SHORT`, `ORG_HASHTAGS` and `INSTAGRAM_HANDLE` in `.env` once the brand is
+  settled, then restart. Until then every department uses neutral wording.
+- Put the private history file under `data/track-record/` (git ignores it) and set `TRACK_RECORD_PATH`. In chat say
+  `track record`, remove anything wrong with `drop from track record: 3b`, then `confirm track record`.
+
+## Reading pages and looking things up (ADR-0024)
+
+1. Run Install-Arthur again (or `pip install -r requirements.txt`): the page reader is a new package, about 100 MB.
+2. In Telegram or WhatsApp, send a photo with "read this", or a PDF. On the screens, use the **PAGE** button.
+3. "What's the weather" means `HOME_CITY` in `.env`. `LIVE_LOOKUPS=0` switches weather, news and the rest off.
+4. For handwriting and Hindi, set up the local vision model (`WORKER_URL`, `MODEL_PC_VISION`).
+
+## The Social Studio and the photo drive (ADR-0018, ADR-0020)
+
+1. `pip install -r requirements.txt` again: iPhone photos (HEIC) need one more package.
+2. Install the design pipeline (a private zip, never committed):
+   `python -m tools.social_pipeline install D:\Downloads\anantam-social-pipeline-1.9.2.zip`. It checks for Chrome or Edge.
+3. Choose where photos live, for example `PHOTO_LIBRARY_DIR=D:\Anantam Photos`, and restart. Open **Social Studio**, then
+   **Photos**, and drop photos, a folder or a zip. You can close the page while they are sorted.
+4. Files copied into the library's `drop-here` folder are added too. A synced Google Drive or OneDrive folder works:
+   list it in `PHOTO_INBOX_DIRS`.
+5. Better face finding (recommended before any post): `python -m app.identity.face_models`.
+6. Descriptions and kinds of photo, on your own computer only: in Ollama `ollama pull qwen3-vl:4b`, and set
+   `WORKER_URL=http://127.0.0.1:11434/v1`.
+7. The Claude designer needs `requirements-claude.txt` and Claude Code signed in (Stage 3). Two designs a day by default.
+
+8. **Designs** shows every design the pipeline has: draw one post in all of them, then keep or drop each. Say what you
+   think of a post under **What do you think of the design?** and the next ones take it into account.
+9. In chat: "make a post about ...", "make a reel from yesterday's session", "make a photo dump of the robotics day",
+   "write me a caption for the last session". Reels and photo dumps wait in the studio for you to look at.
+
+The **Setup** tab says what is on, what is off, and how to turn it on. Back up the photo folder like any other: Arthur
+keeps no second copy.
+
+## Asking for work, goals and memory (ADR-0019)
+
+- Ask in your own words: "find us sponsors", "write an email to Asha at Acme about the kits", "critique our pitch". Arthur
+  answers with a number. `work` lists what is under way; `W12`, `retry W12` and `cancel W12` do what they say.
+- "Increase our visibility over the next month" starts a goal; `goal: ...` starts one in any words. The steps are chosen
+  for it (ADR-0025): from your words at once, then by the strategist's plan. `goals`, `G1`, `stop G1`,
+  `add grants to G1`, `skip W3`. Say "no press" in the goal and there is none. If a step fails the rest wait: `retry W3`
+  or `skip W3`. A plan no AI has written after 6 hours is passed over, and the steps go on.
+- `remember: ...` is followed by every department. `what do you remember` lists it, `forget 2` takes one back.
+- `python -m tools.voice_check` checks the voice and listening servers on the PC against each other.
+- No Telegram linked? Messages wait under Operations on the screen, or say `notices`.
+
+## Everyday talk (ADR-0021)
+
+- Reminders: "remind me in 20 minutes to ...", "every Monday at 9 remind me to ...", `reminders`, `cancel reminder 1`,
+  "move reminder 1 to 6pm". Your own list: "add ... to my list", `my list`, `done 1`.
+- Put right: "actually it was 45 kids", "make it shorter", "post it on Friday at 6pm" (the newest draft).
+- Ask: "what do I have today", "how many kids have we reached", "who is on the team", "any replies".
+- Pass on: "ask Asha to print the posters by Friday". You hear back when it is done.
+- `health` also lists what is not connected yet.
 
 ## Every day it just runs
 

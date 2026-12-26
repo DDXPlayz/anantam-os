@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from app.core.facts import Fact, FactStore, Sensitivity
-from app.workflows.lane import ClaudeLane, LaneJob
+from app.workflows.lane import ClaudeLane, LaneJob, credit, lane_author
 
 INSTRUCTIONS = """You are a candid adviser to the founder of {org}. Using only the context below, give honest
 feedback on how Anantam's work and positioning come across to funders, award juries, CSR teams and schools.
@@ -29,8 +29,9 @@ class Critic:
         self.facts, self.lane, self.context, self.tell_founders, self.org = facts, lane, context, tell_founders, org
         lane.on_result("critic.review", self.on_result)
 
-    def request(self) -> LaneJob:
-        return self.lane.submit("critic.review", INSTRUCTIONS.format(org=self.org), self.context(),
+    def request(self, about: str = "") -> LaneJob:
+        focus = f"THE FOUNDER ASKS ABOUT: {about[:300]}\n\n" if about else ""
+        return self.lane.submit("critic.review", INSTRUCTIONS.format(org=self.org), focus + self.context(),
                                 Sensitivity.INTERNAL)
 
     def on_result(self, job: LaneJob) -> None:
@@ -38,6 +39,7 @@ class Critic:
         if not text:
             return
         self.facts.add(Fact(subject="org:anantam", kind="critique", value=text[:4000], source=f"lane:{job.id}",
-                            writer="ai:critic (Claude lane)", sensitivity=Sensitivity.INTERNAL))
+                            writer=f"ai:critic ({lane_author(job)})", sensitivity=Sensitivity.INTERNAL))
+        note = credit(job)
         self.tell_founders("The critic's notes, for discussion (nothing changes unless you decide):\n\n"
-                           + text[:3500])
+                           + text[:3500] + (f"\n\n{note}" if note else ""))

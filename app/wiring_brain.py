@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import re
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 from app.core.facts import Status
 from app.departments.notes import BacklogItem
+from app.departments.outreach import REPLY_LABEL, funnel_words
 from app.pa import brain, persona
+from app.pa.recall import search
 from app.pa.speech_acts import Act
 
 
@@ -17,7 +20,7 @@ SHOW = re.compile(r"^\s*(yes|y|yeah|yep|sure|ok|okay|haan|ha|han|go ahead|bring 
                   r"[\s,]*(please|pls|sir)?[\s!.]*$", re.I)
 
 
-def org_status(org, person: str) -> str:
+def org_status(org, person: str, question: str = "") -> str:
     now = datetime.now(IST)                           # the founder's day, not UTC's
     counts = [f for f in org.facts.all() if f.kind == "participant_count" and f.status is Status.VERIFIED
               and org.facts.is_current(f.id)]
@@ -36,11 +39,31 @@ def org_status(org, person: str) -> str:
         lines.append(f"Open jobs for this person: {len(jobs)}" + (": " + "; ".join(h.title for h in jobs[:3])
                                                                   if jobs else ""))
     if org.outreach is not None:
-        c = {k: v for k, v in org.outreach.pipeline_counts().items() if v}
-        lines.append("Leads: " + (", ".join(f"{k} {v}" for k, v in c.items()) or "none yet"))
+        depts = sorted({org.outreach.department_of(ld) or "other" for ld in org.outreach.leads.values()})
+        if not depts:
+            lines.append("Leads: none yet")
+        for d in depts:
+            lines.append(f"{d.capitalize()}: {funnel_words(org.outreach.funnel(d))}")
+        hot = org.outreach.promising_leads()[:5]
+        if hot:
+            lines.append("Promising leads: " + "; ".join(
+                f"{ld.org} ({org.outreach.department_of(ld) or 'other'}, {REPLY_LABEL.get(ld.reply_kind, 'replied')})"
+                f": {ld.why_fit[:90]}" for ld in hot))
         camps = [f"{x.name} ({x.status.value})" for x in org.outreach.campaigns.values()]
         if camps:
             lines.append("Campaigns: " + ", ".join(camps))
+    dept = getattr(org, "partnerships", None)
+    if dept is not None and dept.partners and org.access.can(person, "partners.view"):
+        lines.append("Partners: " + "; ".join(f"{p.org} ({p.kind}{': ' + p.agreed[:80] if p.agreed else ''})"
+                                              for p in dept.active()[:10]))
+    record = getattr(org, "track_record", None)
+    if record is not None:
+        if record.waiting() and org.access.can(person, "decisions.founder"):
+            lines.append(f"Track record: {len(record.waiting())} past fact(s) wait for the founder's confirmation "
+                         "(say 'track record')")
+        past = record.about(question, internal=org.access.can(person, "partners.manage")) if question else []
+        if past:
+            lines.append("Past work, confirmed by the founder:\n" + "\n".join(past[:20]))
     if org.opportunities is not None:
         opps = [o for o in org.opportunities.items.values() if o.status.value not in ("skipped", "expired")]
         lines.append("Opportunities: " + ("; ".join(f"{o.name} [{o.status.value}"
@@ -58,28 +81,59 @@ def org_status(org, person: str) -> str:
     return "\n".join(lines)
 
 
+HISTORY_TURNS = 6          # earlier exchanges the conversational model sees (kept in memory only)
+
+
 def attach_brain(org) -> None:
+    org.chat_history = {}
+
+    def remember(person: str, text: str, reply: str | None) -> str | None:
+        """Keep the last few exchanges per person so A.R.T.H.U.R. can hold a conversation."""
+        if reply:
+            turns = org.chat_history.setdefault(person, deque(maxlen=HISTORY_TURNS * 2))
+            turns.append({"role": "user", "content": text[:600]})
+            turns.append({"role": "assistant", "content": reply[:600]})
+        return reply
+
+    def history(person: str) -> list[dict]:
+        return list(org.chat_history.get(person, ()))
+
     def responder(person: str, act: Act, text: str) -> str | None:
+        return remember(person, text, respond(person, act, text))
+
+    def respond(person: str, act: Act, text: str) -> str | None:
         if act is Act.QUESTION:
-            return brain.answer(org.router, org.settings.org_name, org_status(org, person), text,
-                                who=org.address(person))
+            known = search(org, person, text, 6)
+            found = "What the records say:\n" + "\n".join(f.line() for f in known) + "\n" if known else ""
+            return brain.answer(org.router, org.settings.org_name, found + org_status(org, person, text), text,
+                                who=org.address(person), history=history(person))
         if act is Act.EXPLORATION:
-            out = brain.research(org.router, text)
-            if out.startswith("No AI route"):
+            out = brain.research(org.router, text, org.settings)
+            known = search(org, person, text, 5)
+            if known:
+                out = "What we already have:\n" + "\n".join(f.line() for f in known) + "\n\n" + out
+            if "No AI route is free right now, so I've saved" in out:
                 item = BacklogItem("strategy", f"Research: {text[:280]}", f"chat:{person}")
                 org.backlog[item.id] = item
+                org.undo.did(person, "idea", f"noted on the to-do list: {item.text}", id=item.id)
             return out
         if act is Act.INSTRUCTION:
+            started = org.route_instruction(person, text)
+            if started is not None:
+                return started
             dept = brain.department_for(org.router, text)
             item = BacklogItem(dept, text[:300], f"chat:{person}")
             org.backlog[item.id] = item
+            org.undo.did(person, "idea", f"noted on the to-do list: {item.text}", id=item.id)
             if dept == "other":
-                return "Added to the general to-do list. I'll pick it up with the next round of work."
-            return (f"Added to the {dept} list. It'll go into that department's next round of work"
+                return ("I can't start that by itself, so I've noted it on the to-do list. Nothing is running yet. "
+                        "The strategist reads the list every week.")
+            return (f"Added to the {dept} list. Nothing is running yet: the strategist reads the list every week"
                     + (" (programme ideas stay with you to decide)." if dept == "programme" else "."))
         if act is Act.BRAINSTORM and len(text) > 25:
             item = BacklogItem("strategy", f"Idea: {text[:280]}", f"chat:{person}")
             org.backlog[item.id] = item
+            org.undo.did(person, "idea", f"noted on the to-do list: {item.text}", id=item.id)
             return "Noted as an idea, nothing decided. The strategist will weigh it in the next weekly round."
         if act is Act.BRAINSTORM:
             who = org.address(person)
@@ -89,7 +143,8 @@ def attach_brain(org) -> None:
                 if pending or jobs:
                     org.dispatcher.expect(person, "show_waiting")         # "yes" brings them up
                 return persona.greeting(who, pending, jobs)
-            talk = brain.converse(org.router, org.settings.org_name, who, org_status(org, person), text)
+            talk = brain.converse(org.router, org.settings.org_name, who, org_status(org, person, text), text,
+                                  history=history(person))
             return talk or persona.not_understood(who, text)
         return None
 
@@ -99,6 +154,10 @@ def attach_brain(org) -> None:
         word = text.lower().strip("/ ").strip()
         if word in ("help", "start", "menu", "what can you do", "commands"):
             return brain.HELP
+        if word in ("notices", "messages", "my messages"):
+            got = org.notices.of(person, unread=True)
+            org.notices.mark_read(person)
+            return "\n\n".join(n.text for n in got[-10:]) or "No new messages."
         if word in ("status", "update", "what's up", "whats up"):
             return org_status(org, person)
         if org.dispatcher.expecting(person, "show_waiting") and SHOW.match(text):

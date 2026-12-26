@@ -50,7 +50,7 @@ def attach_planner(org, context) -> None:
     org.publisher.hold_until = hold
 
     def publish_due(now: datetime) -> int:
-        n = 0
+        n = org.publisher.finish()                # what a crash interrupted
         for rid in org.planner.due(now):
             r = org.desk.requests.get(rid)
             if r is None or r.status.value in ("rejected", "blocked"):

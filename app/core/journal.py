@@ -6,6 +6,7 @@ The PostgreSQL schema in db/migrations follows the same shape; switching later i
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import enum
 import json
@@ -73,7 +74,8 @@ def event_from(d: dict) -> Event:
 class Journal:
     def __init__(self, path: str = ":memory:") -> None:
         self.path = path
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._saved: dict[tuple[str, str], str] = {}     # what each record held when last written
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
@@ -111,14 +113,36 @@ class Journal:
 
     # -- mutable records ------------------------------------------------------
     def put_record(self, kind: str, rid: str, obj: Any) -> None:
+        body = dumps(obj)
         with self._lock:
+            if self._saved.get((kind, rid)) == body:         # nothing changed: every message saves everything
+                return
             self.db.execute("INSERT INTO records (kind, id, body) VALUES (?, ?, ?) "
-                            "ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body", (kind, rid, dumps(obj)))
+                            "ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body", (kind, rid, body))
+            self._saved[(kind, rid)] = body
+
+    @contextlib.contextmanager
+    def together(self):
+        """Many records in one write to the disk: all of them are saved or none, and it takes one wait."""
+        with self._lock:
+            if self.db.in_transaction:
+                yield
+                return
+            self.db.execute("BEGIN")
+            before = dict(self._saved)
+            try:
+                yield
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                self._saved = before
+                raise
 
     def delete_record(self, kind: str, rid: str) -> None:
         """Mutable records only (e.g. a deleted photo). The append-only ledgers can't be deleted from."""
         with self._lock:
             self.db.execute("DELETE FROM records WHERE kind = ? AND id = ?", (kind, rid))
+            self._saved.pop((kind, rid), None)
 
     def records(self, kind: str) -> list[dict]:
         return [json.loads(b, object_hook=lambda d: _dt(d) if "__dt__" in d else d)

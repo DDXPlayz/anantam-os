@@ -12,6 +12,7 @@ from app.envfile import load_env_file
 def main() -> None:
     load_env_file()
     os.environ.setdefault("AOS_DB_PATH", os.path.join("data", "aos.db"))
+    os.environ.setdefault("CLAUDE_LANE_WORKER", "auto")    # departments do lane jobs in the server (lane_worker.py)
     os.makedirs(os.path.dirname(os.environ["AOS_DB_PATH"]) or ".", exist_ok=True)
     import uvicorn
 

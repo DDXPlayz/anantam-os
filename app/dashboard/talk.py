@@ -1,20 +1,24 @@
 """Talking to the PA on the dashboard, by voice or text (handoff tasks A to C; ADR-0007).
 
 The signed-in person is the sender: their own chat identity is used, never a field from the page. Every message
-goes through the same dispatcher as Telegram, on the same worker thread. The review loop only ever acts on the
+goes through the same dispatcher as Telegram, in the same turn order. The review loop only ever acts on the
 one item it has just read out, and only on a whole command ("approved"), never on a word inside a sentence.
 """
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from app.channels.model import InboundMessage
+from app.identity.assurance import need_strong
 from app.pa.wake import split_wake
+from app.workflows.approvals import action_label
 
 TEXT_PER_MINUTE = 30
 VOICE_PER_MINUTE = 10
+PAGES_PER_MINUTE = 10
 MAX_AUDIO = 5 * 1024 * 1024
 REVIEW_IDLE = timedelta(minutes=15)
 # Too big to approve after a short summary: an email batch is read on screen; standing and policy-level
@@ -24,7 +28,8 @@ READ_BACK = {"mandate", "autonomy", "pipeline", "campaign"}
 CONFIRM = re.compile(r"confirm(?:ed)?")
 
 START = re.compile(r"(?:(?:what(?:'s| is| are)?|whats|show me|start|let'?s do)\s+)?(?:my |the )?(?:reviews?|approvals)"
-                   r"(?: please)?|what(?:'s| is|s) waiting(?: for me)?")
+                   r"(?: please)?|what(?:'s| is|s) waiting(?: for me)?|"
+                   r"(?:approved?|accept|reject)(?: (?:it|this|that|them|all|everything|all of them))?(?: please)?")
 APPROVE = re.compile(r"(?:yes[, ]+)?approved?(?: it| this| that)?")
 REJECT = re.compile(r"reject(?:ed)?(?: it| this| that)?")
 SKIP = re.compile(r"skip(?: it| this| that)?(?: one)?|next(?: one)?|later")
@@ -32,6 +37,9 @@ STOP = re.compile(r"stop(?: the)?(?: review)?|that'?s all|exit(?: the)? review|e
 READ = re.compile(r"read(?: me)?(?: it| this| that)?(?: all| out| in full)?|read the whole (?:thing|one)")
 REWORK = re.compile(r"(?:get (?:this|it|that) reworked|(?:rework|redo|change)(?: it| this| that)?)(?![a-z])"
                     r"[\s,:;.\-]*(.*)", re.I | re.S)
+# "Shall I bring all 3 up?" (the brief) -> "yes": on the dashboard that starts the review, one item at a time.
+BRING_UP = re.compile(r"(?:yes|yeah|yep|sure|go ahead)(?:,? please)?|(?:yes,? )?(?:bring|show) (?:them|it|all(?: \d+)?)"
+                      r"(?: up)?(?:,? please)?|show me")
 GOOD_MORNING = re.compile(r"good morning\b.{0,20}")
 
 PANELS = (("pipeline", re.compile(r"\b(leads?|sponsor\w*|pipeline|funnel)\b")),
@@ -67,11 +75,9 @@ class Talk:
         self.hits[(person, kind)] = recent
         return ok
 
-    # Everything below runs on the organisation's worker thread.
+    # Everything below runs with the floor (app/core/floor.py).
     def handle(self, state, person: str, text: str) -> dict:
-        chat = next((k for k, v in state.dispatcher.team.items() if v == person), None)
-        if chat is None:
-            return self._answer(state, person, ["I don't have you on the team list."])
+        chat = self._chat(state, person)
         _, said = split_wake(text, state.dispatcher.pa_name)
         said = said or "hi"
         cmd = command(said)
@@ -84,7 +90,11 @@ class Talk:
             out = self._review_step(state, person, chat, review, said, cmd)
             if out is not None:
                 return out
-        if START.fullmatch(cmd) and state.dispatcher.desk is not None:
+        bring_up = (BRING_UP.fullmatch(cmd) and state.dispatcher.desk is not None
+                    and not self._open_question(state, person, chat) and self._waiting(state, person, Review()))
+        if (START.fullmatch(cmd) or bring_up) and state.dispatcher.desk is not None:
+            if bring_up:
+                state.dispatcher.last_question.pop(person, None)
             self._end(state, person)
             self.reviews[person] = Review()
             return self._next(state, person, [])
@@ -98,9 +108,7 @@ class Talk:
         return self._answer(state, person, replies, buttons, self._panel(state, person, name))
 
     def button(self, state, person: str, button: str) -> dict:
-        chat = next((k for k, v in state.dispatcher.team.items() if v == person), None)
-        if chat is None:
-            return self._answer(state, person, ["I don't have you on the team list."])
+        chat = self._chat(state, person)
         replies, buttons = self._dispatch(state, chat, button=button)
         review = self.reviews.get(person)
         if review is not None and button.partition(":")[2] == review.current:
@@ -110,17 +118,53 @@ class Talk:
                 return self._next(state, person, replies)
         return self._answer(state, person, replies, buttons)
 
+    @staticmethod
+    def _chat(state, person: str) -> str:
+        """The person's chat key for the dispatcher. Someone who signed in to the dashboard is on the team by that
+        sign-in (only the founder's setup and invites make accounts), so no TEAM_IDS line is needed to talk here:
+        a "dashboard:<person>" key stands in until they link Telegram or WhatsApp. Nothing is ever sent to it."""
+        team = state.dispatcher.team
+        chat = next((k for k, v in team.items() if v == person and not k.startswith("dashboard:")), None)
+        if chat is None:
+            chat = f"dashboard:{person}"
+            team[chat] = person
+        return chat
+
     def _dispatch(self, state, chat: str, text: str = "", button: str | None = None):
         channel, sender = chat.split(":", 1)
         msg = InboundMessage(channel, sender, text=text, button_reply=button)
         before = {id(m) for m in state.outbox.messages}
-        reply = state.dispatcher.handle(msg)
+        org, person = getattr(state, "org", None), state.dispatcher.team.get(chat, "")
+        old = {n.id for n in org.notices.items} if org is not None else set()
+        with state.in_turn(channel, sender):
+            reply = state.answer(msg)
+        me = threading.get_ident()                        # what others wrote to this chat meanwhile still goes there
         mine = [m for m in state.outbox.messages
-                if id(m) not in before and (m.channel, m.to) == (channel, sender)]
-        state.outbox.messages = [m for m in state.outbox.messages if m not in mine]
+                if id(m) not in before and (m.channel, m.to) == (channel, sender) and m.by == me]
+        taken = {id(m) for m in mine}
+        state.outbox.messages = [m for m in state.outbox.messages if id(m) not in taken]
         state.deliver()                                   # everything meant for other people goes out
         replies = ([reply] if reply else []) + [m.text for m in mine]
-        return replies, [[b.id, b.title] for m in mine for b in m.buttons]
+        buttons = [[b.id, b.title] for m in mine for b in m.buttons]
+        if org is not None:                               # nobody to send to: said here, in the conversation itself
+            for n in [n for n in org.notices.of(person, unread=True) if n.id not in old]:
+                n.read = True
+                replies.append(n.text)
+                buttons += n.buttons
+        return replies, buttons
+
+    @staticmethod
+    def _open_question(state, person: str, chat: str) -> bool:
+        """Is a yes/no still owed to another question (a decision read back, a head count)? Then "yes" is its."""
+        d = state.dispatcher
+        asked = d.last_question.get(person)
+        if asked is None or asked[0] == "show_waiting":
+            return False
+        if asked[0] == "intake":
+            return chat in d.pending_intake and d.expecting(person, "intake", hours=72)
+        if asked[0] == "upcoming" and chat not in d.pending_upcoming:
+            return False
+        return d.expecting(person, asked[0])
 
     # -- review loop ------------------------------------------------------------
     def _waiting(self, state, person: str, review: Review) -> list:
@@ -149,7 +193,7 @@ class Talk:
         review.current = r.id
         text = " ".join(str(r.draft).split())
         brief = text if len(text) <= 280 else text[:280].rsplit(" ", 1)[0] + "… The rest is beside us."
-        line = (f"{len(waiting)} waiting. {r.action.kind.replace('_', ' ').capitalize()} for {r.action.channel}: "
+        line = (f"{len(waiting)} waiting. {action_label(r.action)}: "
                 f"{brief}\nApproved, rework, or skip?")
         return self._answer(state, person, replies + [line], panel=self._review_panel(waiting))
 
@@ -166,6 +210,8 @@ class Talk:
         if rid is None:
             return None
         item = desk.requests.get(rid)
+        if APPROVE.fullmatch(cmd) or (review.confirming and CONFIRM.fullmatch(cmd)):
+            need_strong("approving")                      # before anything here moves on: the same words work after it
         confirming, review.confirming = review.confirming, False       # anything but "confirm" drops it
         if confirming and CONFIRM.fullmatch(cmd):
             replies, _ = self._dispatch(state, chat, button=f"approve:{rid}")

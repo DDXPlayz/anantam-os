@@ -58,7 +58,8 @@ class TestRevisions(unittest.TestCase):
         first = report(org)
         say(org, button=f"changes:{first.id}")
         say(org, "make it punchier")
-        self.assertEqual([r.id for r in org.desk.pending()], [])        # original is 'changes requested'
+        back = org.desk.pending()                                       # the first draft comes back, not lost
+        self.assertEqual([r.draft for r in back], [first.draft])
         self.assertTrue(any("isn't confirmed" in t for _, t, _ in tg.sent))
 
     def test_claude_rewrite_via_lane(self):
@@ -78,12 +79,36 @@ class TestRevisions(unittest.TestCase):
         self.assertIn("wind tunnel", new.draft)
         self.assertEqual(new.drafted_by, "ai:social (revised by Claude)")
 
-    def test_no_ai_waits_and_retries(self):
+    def test_no_ai_shortens_by_rule(self):
         org, tg = build(None)
         first = report(org)
         say(org, button=f"changes:{first.id}")
         say(org, "shorter please")
-        self.assertTrue(any("try again within the hour" in t for _, t, _ in tg.sent))
+        new = org.desk.pending()[0]
+        self.assertLess(len(new.draft.split()), len(first.draft.split()))
+        self.assertIn("26", new.draft)
+        self.assertEqual((new.replaces, new.drafted_by), (first.id, "ai:social (changed by rules)"))
+
+    def test_what_rules_cannot_do_brings_the_draft_back(self):
+        org, tg = build(None)
+        first = report(org)
+        say(org, button=f"changes:{first.id}")
+        say(org, "make it sound like a poem")
+        self.assertEqual([r.draft for r in org.desk.pending()], [first.draft])
+        self.assertTrue(any("couldn't do that without AI" in t for _, t, _ in tg.sent))
+
+    def test_busy_ai_waits_and_is_tried_again_once_said(self):
+        org, tg = build("26 makers raced. #Anantam")
+        first = report(org)
+        real, org.router.call = org.router.call, lambda *a, **k: None
+        say(org, button=f"changes:{first.id}")
+        say(org, "make it sound like a poem")
+        retry = next(j for j in org.scheduler.jobs if j.name == "revision_retry")
+        retry.run(None)
+        self.assertEqual(sum("try again within the hour" in t for _, t, _ in tg.sent), 1)
+        org.router.call = real
+        retry.run(None)
+        self.assertEqual(org.desk.pending()[0].draft, "26 makers raced. #Anantam")
 
     def test_campaign_change_goes_back_to_claude(self):
         org, tg = build(None)

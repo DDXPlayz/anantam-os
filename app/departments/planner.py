@@ -15,7 +15,7 @@ from app.core.facts import Sensitivity
 from app.departments.social import grounded
 from app.gate.outbound import OutboundAction
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest
-from app.workflows.lane import ClaudeLane, LaneJob
+from app.workflows.lane import ClaudeLane, LaneJob, lane_author
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
@@ -63,6 +63,7 @@ class Planner:
         self.schedule: dict[str, str] = {}            # approval request id -> ISO publish time (UTC)
         self.post_time: Callable[[], time] | None = None   # the analyst's best hour, when known
         self.rejected: list[str] = []
+        self.made: dict[str, dict] = {}               # lane job -> {"requests": [ids], "rejected": [why]}
         self.upcoming: datetime | None = None         # planned time of the post being submitted right now
         lane.on_result("social.plan", self.on_plan)
 
@@ -85,7 +86,8 @@ class Planner:
         if not m:
             return
         start = date.fromisoformat(m.group(1))
-        allowed = self.allowed_numbers()
+        allowed, before = self.allowed_numbers(), len(self.rejected)
+        made = self.made[job.id] = {"requests": [], "rejected": []}
         for p in parse_plan(job.result or "", start):
             if not grounded(p.text, allowed):
                 self.rejected.append(f"{p.day}: ungrounded number")
@@ -100,15 +102,17 @@ class Planner:
             self.upcoming = when                      # a standing approval keeps the planned time
             try:
                 out = self.desk.submit(OutboundAction("post", "instagram", tier=1), card,
-                                       "ai:social planner (Claude)", media=[photo])
+                                       f"ai:social planner ({lane_author(job)})", media=[photo])
             finally:
                 self.upcoming = None
             if out.request is not None:
                 held = self.schedule.get(out.request.id)
                 if held is None or datetime.fromisoformat(held) < when:
                     self.schedule[out.request.id] = when.isoformat()
+                made["requests"].append(out.request.id)
                 if out.notify:
                     self.notify_card(out.request, out.notify)
+        made["rejected"] = self.rejected[before:]
 
     def due(self, now: datetime) -> list[str]:
         return [rid for rid, at in self.schedule.items() if datetime.fromisoformat(at) <= now]

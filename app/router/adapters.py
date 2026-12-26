@@ -8,6 +8,7 @@ The paid Anthropic API has no adapter on purpose: the router can never reach it.
 """
 from __future__ import annotations
 
+import base64
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -88,6 +89,7 @@ DEFAULT_MODEL_IDS = {
     "mistral-small": "mistral-small-latest",
     "freellmapi-pool": "auto",
     "groq-whisper": "whisper-large-v3-turbo",
+    "cf-whisper": "@cf/openai/whisper-large-v3-turbo",
 }
 
 PAID_PROVIDERS = {"anthropic_api"}
@@ -96,6 +98,14 @@ PAID_PROVIDERS = {"anthropic_api"}
 def model_id(route: Route, env: dict[str, str]) -> str:
     override = env.get("MODEL_" + route.name.upper().replace("-", "_"))
     return override or DEFAULT_MODEL_IDS.get(route.name, route.model)
+
+
+REASONING_ROOM = 1024
+
+
+def _limit(payload: dict[str, Any]) -> dict[str, float]:
+    """The shorter time limit the router sets while a person is waiting; otherwise the client's own."""
+    return {"timeout": float(payload["timeout"])} if payload.get("timeout") else {}
 
 
 def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
@@ -125,9 +135,15 @@ def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
         body = {"model": model_id(route, env), "messages": payload["messages"]}
         if "max_tokens" in payload:
             body["max_tokens"] = payload["max_tokens"]
+        if provider.name == "groq" and "gpt-oss" in body["model"]:
+            # A reasoning model: its thinking counts against max_tokens and cut answers off mid-sentence in the
+            # 5 Dec trial. Keep the thinking short and give it its own room on top of the answer's.
+            body["reasoning_effort"] = "low"
+            if "max_tokens" in body:
+                body["max_tokens"] += REASONING_ROOM
         try:
-            r = http.post(f"{base}/chat/completions", json=body,
-                          headers={"Authorization": f"Bearer {key}"})
+            r = http.post(f"{base}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"},
+                          **_limit(payload))
         except httpx.HTTPError as exc:
             raise ProviderError(f"{provider.name}: {type(exc).__name__}") from exc
         observe(provider.name, r)
@@ -173,7 +189,7 @@ def _transcribe(http: httpx.Client, provider: Provider, base: str, key: str, mod
                 payload: dict[str, Any]) -> str:
     """OpenAI-style speech to text (Groq Whisper). payload: {"audio": bytes, "filename"?, "language"?}."""
     if provider.name == "cloudflare":
-        raise ProviderError("cloudflare: transcription uses a different API; not wired yet")
+        return _transcribe_cloudflare(http, base, key, model, payload)
     data = {"model": model, "response_format": "json", "temperature": "0"}
     if payload.get("language"):
         data["language"] = payload["language"]
@@ -194,12 +210,37 @@ def _transcribe(http: httpx.Client, provider: Provider, base: str, key: str, mod
         raise ProviderError(f"{provider.name}: unexpected response") from exc
 
 
+def _transcribe_cloudflare(http: httpx.Client, base: str, key: str, model: str, payload: dict[str, Any]) -> str:
+    """Cloudflare has no OpenAI-style audio endpoint: its own /ai/run takes base64 audio (docs, 23 Dec 2026)."""
+    body: dict[str, Any] = {"audio": base64.b64encode(payload["audio"]).decode("ascii"), "task": "transcribe"}
+    if payload.get("language"):
+        body["language"] = payload["language"]
+    try:
+        r = http.post(f"{base.removesuffix('/v1')}/run/{model}", json=body, headers={"Authorization": f"Bearer {key}"})
+    except httpx.HTTPError as exc:
+        raise ProviderError(f"cloudflare: {type(exc).__name__}") from exc
+    if r.status_code != 200:
+        raise _error("cloudflare", r)
+    try:
+        return str(r.json()["result"]["text"]).strip()
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ProviderError("cloudflare: unexpected response") from exc
+
+
 def build_adapters(*, client: httpx.Client | None = None,
                    env: dict[str, str] | None = None) -> dict[str, Callable[[Route, Any], str]]:
     shared = client or httpx.Client(timeout=60.0)            # one connection pool for all providers
     adapters = {name: openai_compatible(p, client=shared, env=env) for name, p in PROVIDERS.items()}
     for provider in LOCAL_URLS:                               # Anantam's own machines (children's data allowed)
         adapters[provider] = local_ollama(provider, client=client, env=env)
+    for provider in LOCAL_SPEECH:                             # A.R.T.H.U.R.'s voice on the founder's PC
+        adapters[provider] = local_speech(provider, client=client, env=env)
+    adapters["whisper_local"] = local_whisper(client=client, env=env)   # and A.R.T.H.U.R.'s ears
+    if (env if env is not None else os.environ).get("CLAUDE_LANE_DIRECT") == "1":
+        # Direct calls to the founder's Claude plan (Agent SDK, capped). Off by default: the claude-lane route
+        # outranks the free models, so without this switch Claude work goes through the queued lane only.
+        from app.router.claude_lane_sdk import Budget, claude_lane_adapter
+        adapters["claude_lane"] = claude_lane_adapter(Budget.from_env(env))
     return adapters
 
 
@@ -223,7 +264,7 @@ def extra_routes(*, pool_internal: bool = False) -> list[Route]:
 # Anantam's own machines: Ollama on the server (core_cpu) and on the founder's PC over Tailscale (worker).
 # These are the only routes allowed to see children's data, so their address must be private.
 LOCAL_URLS = {"core_cpu": "CORE_CPU_URL", "worker": "WORKER_URL"}
-LOCAL_DEFAULT_MODELS = {"core-cpu": "qwen2.5:3b", "pc-worker": "qwen2.5:7b"}
+LOCAL_DEFAULT_MODELS = {"core-cpu": "qwen2.5:3b", "pc-worker": "qwen2.5:7b", "pc-vision": "qwen3-vl:4b"}
 
 
 def is_private_url(url: str) -> bool:
@@ -260,7 +301,7 @@ def local_ollama(provider: str, *, client: httpx.Client | None = None,
         if "max_tokens" in payload:
             body["max_tokens"] = payload["max_tokens"]
         try:
-            r = http.post(f"{url}/chat/completions", json=body)
+            r = http.post(f"{url}/chat/completions", json=body, **_limit(payload))
         except httpx.HTTPError as exc:
             raise ProviderError(f"{provider}: {type(exc).__name__}") from exc
         if r.status_code != 200:
@@ -273,9 +314,114 @@ def local_ollama(provider: str, *, client: httpx.Client | None = None,
     return call
 
 
+# Local text-to-speech servers with the OpenAI /v1/audio/speech shape (docs/research/2026-12-05-local-voices.md):
+# Chatterbox via chatterbox-tts-api (port 4123), Kokoro-82M via Kokoro-FastAPI (port 8880).
+LOCAL_SPEECH = {"chatterbox": "CHATTERBOX_URL", "kokoro": "KOKORO_URL"}
+SPEECH_VOICES = {"chatterbox": "", "kokoro": "bm_george"}
+
+
+def local_speech(provider: str, *, client: httpx.Client | None = None,
+                 env: dict[str, str] | None = None) -> Callable[[Route, Any], bytes]:
+    """Spoken audio from a voice server on Anantam's own machine. Private addresses only; returns WAV/MP3 bytes."""
+    env = dict(os.environ) if env is None else env
+    http = client or httpx.Client(timeout=60.0)
+
+    def call(route: Route, payload: dict[str, Any]) -> bytes:
+        url = (env.get(LOCAL_SPEECH[provider]) or "").rstrip("/")
+        if not url:
+            raise ProviderError(f"{LOCAL_SPEECH[provider]} not set")
+        if not is_private_url(url):
+            raise ProviderError(f"{provider}: refusing a public address")
+        text = str(payload.get("speak") or "")[:1200]
+        body: dict[str, Any] = {"model": "kokoro" if provider == "kokoro" else "chatterbox", "input": text,
+                                "response_format": "mp3" if provider == "kokoro" else "wav"}
+        voice = payload.get("voice") or env.get(provider.upper() + "_VOICE") or SPEECH_VOICES[provider]
+        if voice:
+            body["voice"] = voice
+        if provider == "chatterbox":
+            body["exaggeration"] = float(payload.get("exaggeration", 0.5))
+            body["cfg_weight"] = float(payload.get("cfg_weight", 0.5))
+        else:
+            body["speed"] = float(payload.get("speed", 1.0))
+        try:
+            r = http.post(f"{url}/v1/audio/speech", json=body)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"{provider}: {type(exc).__name__}") from exc
+        if r.status_code != 200:
+            raise _error(provider, r)
+        if not r.content:
+            raise ProviderError(f"{provider}: empty audio")
+        return r.content
+
+    return call
+
+
+# Local speech to text: faster-whisper behind an OpenAI-shaped server (speaches, port 8001) on the founder's PC.
+# Private addresses only. "transcribe" returns text like every other route; "transcribe_scored" returns the text
+# with Whisper's own confidence, which the wake word check needs (app/voice/stt.py).
+LOCAL_WHISPER_ENV = "WHISPER_URL"
+WHISPER_DEFAULT_MODEL = "Systran/faster-whisper-small.en"
+
+
+def whisper_port_clash(env: dict[str, str]) -> bool:
+    """WHISPER_URL points at Arthur's own server (both used port 8000 before 23 Dec 2026), so Whisper can't answer."""
+    from urllib.parse import urlparse
+    u = urlparse(env.get(LOCAL_WHISPER_ENV) or "")
+    own = str(env.get("AOS_PORT") or "8000")
+    return u.hostname in ("127.0.0.1", "localhost", "::1") and str(u.port or 80) == own
+
+
+def local_whisper(*, client: httpx.Client | None = None,
+                  env: dict[str, str] | None = None) -> Callable[[Route, Any], Any]:
+    env = dict(os.environ) if env is None else env
+    http = client or httpx.Client(timeout=30.0)
+
+    def call(route: Route, payload: dict[str, Any]) -> Any:
+        url = (env.get(LOCAL_WHISPER_ENV) or "").rstrip("/")
+        if not url:
+            raise ProviderError(f"{LOCAL_WHISPER_ENV} not set")
+        if not is_private_url(url):
+            raise ProviderError("whisper-local: refusing a public address")
+        if "audio" not in payload:
+            raise ProviderError("whisper-local: transcription only")
+        data = {"model": env.get("WHISPER_MODEL") or WHISPER_DEFAULT_MODEL, "response_format": "verbose_json",
+                "temperature": "0"}
+        if payload.get("language"):
+            data["language"] = payload["language"]
+        if payload.get("prompt"):
+            data["prompt"] = str(payload["prompt"])[:200]     # e.g. "Arthur": biases Whisper toward the name
+        name = payload.get("filename", "voice.wav")
+        kind = {"webm": "audio/webm", "mp4": "audio/mp4", "ogg": "audio/ogg"}.get(name.rsplit(".", 1)[-1],
+                                                                                   "audio/wav")
+        try:
+            r = http.post(f"{url}/v1/audio/transcriptions", data=data, files={"file": (name, payload["audio"], kind)})
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"whisper-local: {type(exc).__name__}") from exc
+        if r.status_code != 200:
+            raise _error("whisper-local", r)
+        try:
+            body = r.json()
+        except ValueError as exc:
+            raise ProviderError("whisper-local: unexpected response") from exc
+        if payload.get("scored"):
+            from app.voice.stt import transcript_from_verbose
+            return transcript_from_verbose(body, engine="whisper-local")
+        return str(body.get("text", "")).strip()
+
+    return call
+
+
 def with_availability(routes: list[Route], env: dict[str, str]) -> list[Route]:
     """Switch off cloud routes whose key (or URL) isn't on the server yet, so the router skips them."""
     for r in routes:
+        if r.provider == "whisper_local":
+            url = env.get(LOCAL_WHISPER_ENV) or ""
+            r.available = bool(url) and is_private_url(url) and not whisper_port_clash(env)
+            continue
+        if r.provider in LOCAL_SPEECH:
+            url = env.get(LOCAL_SPEECH[r.provider]) or ""
+            r.available = bool(url) and is_private_url(url)
+            continue
         if r.provider in LOCAL_URLS:
             url = env.get(LOCAL_URLS[r.provider]) or ""
             r.available = bool(url) and is_private_url(url) and (r.available or r.provider == "worker")
@@ -308,4 +454,7 @@ def build_router(settings, *, env: dict[str, str] | None = None, client: httpx.C
         OBSERVED_LIMITS.get("freellmapi", {}).pop("blocked", None)
     pool_internal = settings.allow_internal_on_pool and bool(pool_allowlist(env)) and not blocked
     routes = with_availability(routes + extra_routes(pool_internal=pool_internal), env)
-    return Router(routes, build_adapters(client=client, env=env))
+    router = Router(routes, build_adapters(client=client, env=env))
+    # Addresses on Anantam's own machine, for asking whether those programs are running (app/router/probe.py).
+    router.local_env = {k: env[k] for k in (*LOCAL_SPEECH.values(), LOCAL_WHISPER_ENV, "AOS_PORT") if env.get(k)}
+    return router

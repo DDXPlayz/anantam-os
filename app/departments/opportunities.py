@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
+from app.config import Settings, settings
 from app.core.events import Event, EventLog
 from app.core.facts import Sensitivity
 from app.departments.scout import extract_items, fetch_text
@@ -25,11 +26,11 @@ from app.workflows.lane import ClaudeLane, LaneJob
 
 KINDS = {"grant", "award", "competition", "conference", "scheme", "fellowship", "event", "other"}
 
-EXTRACT = """List the opportunities on this page that a student-led STEM-education nonprofit in India could apply to
+EXTRACT = """List the opportunities on this page that a {short} in India could apply to
 or take part in (grants, awards, competitions, conferences, government schemes, fellowships, events).
 For each: {"name", "kind" (grant|award|competition|conference|scheme|fellowship|event|other), "url",
 "deadline" (YYYY-MM-DD or null), "eligibility" (one line), "needs_registration" (true if it requires a registered
-organisation, else false), "fit" (0-10 for a youth-led STEM nonprofit in Delhi), "why" (one line)}."""
+organisation, else false), "fit" (0-10 for a {short} in Delhi), "why" (one line)}."""
 
 PACK_INSTRUCTIONS = """Prepare the application pack for {org} for this opportunity: {name} ({kind}).
 Link: {url}. Eligibility: {eligibility}. Deadline: {deadline}.
@@ -38,6 +39,19 @@ Format each item exactly as:
 Q: <the question or field, as the form likely asks it>
 A: <the answer, ready to paste; put [brackets] where a person must add a fact you don't have>
 Also add one item "Q: Documents to keep ready" listing documents usually needed."""
+
+RESEARCH_INSTRUCTIONS = """Find up to {n} current opportunities that {org} ({about}; not yet a registered
+organisation) could apply to or take part in: grants, awards, competitions, conferences, government schemes,
+fellowships and local events.
+Use web search. Use ONLY the organiser's own official page for each, and only ones whose deadline is after
+{today} (or open with no deadline). Never guess a deadline or a link. Skip anything in this list: {known}.
+Reply with one line each, exactly:
+OPP: <name> | <grant|award|competition|conference|scheme|fellowship|event|other> | <official url> | <deadline
+YYYY-MM-DD or none> | <who can apply, one line> | <needs a registered organisation: yes or no> | <fit 0-10 for
+{org}> | <why it fits, one line>"""
+
+OPP_LINE = re.compile(r"^OPP:\s*(.+?)\s*\|\s*(\w+)\s*\|\s*(https?://\S+)\s*\|\s*(\S+)\s*\|\s*(.+?)\s*\|"
+                      r"\s*(yes|no)\s*\|\s*(\d+)\s*\|\s*(.+?)\s*$", re.M | re.I)
 
 QA = re.compile(r"^Q:\s*(.+?)\nA:\s*(.+?)(?=\nQ:|\Z)", re.S | re.M)
 
@@ -89,15 +103,16 @@ class Opportunities:
     def __init__(self, *, router: Router | None, lane: ClaudeLane, desk: ApprovalDesk, handoffs: HandoffDesk,
                  events: EventLog, notify_card: Callable[[ApprovalRequest, list[str]], None],
                  notify_handoff: Callable[[Handoff, list[str]], None], context: Callable[[], str],
-                 org_name: str = "Anantam", registered: bool = False, http: httpx.Client | None = None,
-                 sources: list[str] | None = None) -> None:
+                 org_name: str = "Anantam", brand: Settings = settings, registered: bool = False,
+                 http: httpx.Client | None = None, sources: list[str] | None = None) -> None:
         self.router, self.lane, self.desk, self.handoffs, self.events = router, lane, desk, handoffs, events
         self.notify_card, self.notify_handoff, self.context = notify_card, notify_handoff, context
-        self.org_name, self.registered, self.http = org_name, registered, http
+        self.org_name, self.brand, self.registered, self.http = org_name, brand, registered, http
         self.sources = sources or []
         self.items: dict[str, Opportunity] = {}
         self.errors: list[str] = []
         lane.on_result("opportunity.pack", self.on_pack)
+        lane.on_result("opportunity.research", self.on_research)
 
     def _known(self, name: str, url: str) -> bool:
         n = name.strip().lower()
@@ -127,14 +142,44 @@ class Opportunities:
         except (httpx.HTTPError, ValueError) as exc:
             self.errors.append(f"{url}: {type(exc).__name__}")
             return []
-        found = [o for o in (self.add(i, url, now.date()) for i in extract_items(self.router, EXTRACT, text)) if o]
+        extract = EXTRACT.replace("{short}", self.brand.short)
+        found = [o for o in (self.add(i, url, now.date()) for i in extract_items(self.router, extract, text)) if o]
         return found
 
     def scout(self, now: datetime, max_suggestions: int = 3) -> int:
+        """Reads the listing pages in OPPORTUNITY_SOURCES with a free model, and asks Claude to research more."""
+        self.research(now)
         new: list[Opportunity] = []
         for url in self.sources:
             new += self.from_url(url, now)
         ranked = sorted((o for o in new if o.fit >= 6), key=lambda o: (-o.fit, o.deadline or date.max))
+        for o in ranked[:max_suggestions]:
+            self.suggest(o)
+        return len(new)
+
+    def research(self, now: datetime, n: int = 8) -> LaneJob | None:
+        """Claude searches the web for opportunities (weekly, with the source pages)."""
+        if any(j.kind == "opportunity.research" and j.status.value != "done" for j in self.lane.jobs.values()):
+            return None                                   # one research job at a time
+        known = "; ".join(sorted(o.name for o in self.items.values()))[:1500] or "(none)"
+        return self.lane.submit("opportunity.research",
+                                RESEARCH_INSTRUCTIONS.format(n=n, org=self.org_name, about=self.brand.about,
+                                                             today=now.date().isoformat(), known=known),
+                                self.context(), Sensitivity.INTERNAL)
+
+    def on_research(self, job: LaneJob, max_suggestions: int = 3) -> int:
+        today = job.created_at.date() if isinstance(job.created_at, datetime) else date.today()
+        new = []
+        for name, kind, url, deadline, elig, reg, fit, why in OPP_LINE.findall(job.result or ""):
+            o = self.add({"name": name, "kind": kind, "url": url, "deadline": None if deadline.lower() == "none"
+                          else deadline, "eligibility": elig, "needs_registration": reg.lower() == "yes",
+                          "fit": fit, "why": why}, f"lane:{job.id}", today)
+            if o is not None:
+                new.append(o)
+        if not new and (job.result or "").strip():
+            self.errors.append(f"opportunity research {job.id}: no usable OPP lines")
+        ranked = sorted((o for o in new if o.fit >= 6 and (self.registered or not o.needs_registration)),
+                        key=lambda o: (-o.fit, o.deadline or date.max))
         for o in ranked[:max_suggestions]:
             self.suggest(o)
         return len(new)

@@ -12,16 +12,17 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from app.config import Settings, settings
 from app.core.events import Event
 from app.core.facts import ClaimLevel, Fact, FactStore, Sensitivity, Status
 from app.gate.outbound import OutboundAction
+from app.plain import posts
 from app.router.policy import CallResult, Priority, Router
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest, SubmitOutcome
 
-NUMBER = re.compile(r"(?<![#\w])\d[\d,]*")
+NUMBER = re.compile(r"(?<![#\w])\d[\d,]*(?![dD]\b)")      # "3D printing" states no number
 
-SYSTEM_PROMPT = """You write Instagram captions for {org}, a student-led nonprofit that brings hands-on STEM
-(engineering, design, racing-car projects) to students in grades 6-10 at NGO and government schools.
+SYSTEM_PROMPT = """You write Instagram captions for {org}, {about}.
 Voice: warm, specific, proud of the students, never pitying. Plain English; one short Hindi line is welcome.
 Hard rules:
 - Use ONLY the facts given. Do not invent numbers, names, schools, places, quotes or outcomes.
@@ -29,8 +30,7 @@ Hard rules:
 - 40 to 110 words, then 2 to 4 hashtags on the last line.
 Reply with the caption only."""
 
-LINKEDIN_PROMPT = """You write LinkedIn posts for {org}, a student-led nonprofit that brings hands-on STEM
-(engineering, design, racing-car projects) to grades 6-10 in NGO and government schools in Delhi NCR.
+LINKEDIN_PROMPT = """You write LinkedIn posts for {org}, {about}.
 Audience: CSR teams, educators, partners, funders. Voice: professional, warm, specific; first line is a hook.
 Hard rules:
 - Use ONLY the facts given. Do not invent numbers, names, schools, places, quotes or outcomes.
@@ -38,7 +38,7 @@ Hard rules:
 - 80 to 160 words, short paragraphs, end with one line inviting partners to connect, then 3 hashtags.
 Reply with the post only."""
 
-X_PROMPT = """You write posts on X for {org}, a student-led STEM-access nonprofit in Delhi NCR.
+X_PROMPT = """You write posts on X for {org}, {about}.
 Hard rules: ONLY the facts given; never name a child; under 240 characters including 1-2 hashtags.
 Reply with the post only."""
 
@@ -86,9 +86,9 @@ def grounded(text: str, allowed: set[int]) -> bool:
 class SocialDepartment:
     def __init__(self, facts: FactStore, router: Router | None, desk: ApprovalDesk,
                  notify: Callable[[ApprovalRequest, list[str]], None], *,
-                 org: str = "Anantam", channel: str = "instagram") -> None:
+                 org: str = "Anantam", channel: str = "instagram", brand: Settings = settings) -> None:
         self.facts, self.router, self.desk, self.notify = facts, router, desk, notify
-        self.org, self.channel = org, channel
+        self.org, self.channel, self.brand = org, channel, brand
         self.log: list[dict] = []
         self.media_for: Callable[[str], list] | None = None     # activity subject -> postable MediaAssets
         self.after_dump: Callable[[str, list, Draft], None] | None = None   # e.g. queue a reel draft
@@ -141,7 +141,8 @@ class SocialDepartment:
         for c in [self.channel] + self.extra_channels:
             text = parts.get(c, "")
             if text and grounded(text, allowed) and len(text) <= LIMITS.get(c, 3000):
-                drafts[c] = Draft(text, claims, "claude")
+                drafts[c] = Draft(text, claims, "claude" if not getattr(job, "done_by", "").startswith("free:")
+                                  else job.done_by.split(" ")[0].replace("free:", "model:"))
             elif text:
                 self.log.append({"subject": subject, "channel": c, "rejected": "claude",
                                  "reason": "ungrounded number" if not grounded(text, allowed) else "too long"})
@@ -166,7 +167,7 @@ class SocialDepartment:
         return n
 
     def prompt_for(self, channel: str) -> str:
-        prompt = PROMPTS.get(channel, SYSTEM_PROMPT).format(org=self.org)
+        prompt = PROMPTS.get(channel, SYSTEM_PROMPT).format(org=self.org, about=self.brand.about)
         if self.hindi and channel == "instagram":
             prompt += ("\nAfter the English caption, add the same message in short, natural Hindi (Devanagari), "
                        "then the hashtags. Same facts, same numbers.")
@@ -210,20 +211,23 @@ class SocialDepartment:
                     return Draft(text, claims, f"model:{res.route}")
                 self.log.append({"subject": subject, "rejected": res.route, "reason": "ungrounded number"
                                  if not grounded(text, allowed) else "too long"})
-        return Draft(self.template(count, channel), claims, "template")
+        return Draft(self.template(count, channel, note, subject), claims, "template")
 
-    def template(self, count: Fact | None, channel: str = "instagram") -> str:
-        who = f"{count.value} students" if count is not None else "Our students"
-        if channel == "linkedin":
-            return (f"{who} from partner schools spent today designing, building and testing with the {self.org} "
-                    "team.\n\nWe believe every student learns engineering best by making: sketch it, build it, "
-                    "test it, improve it.\n\nIf your organisation supports STEM education in Delhi NCR, we'd love "
-                    "to connect.\n\n#STEMEducation #CSR #Anantam")
-        if channel == "x":
-            return f"{who} built, tested and improved their designs with {self.org} today. #STEMForAll"
-        return (f"{who} spent today designing, building and testing with the {self.org} team. "
-                "Every session is about learning by making: sketch it, build it, test it, improve it.\n\n"
-                "#STEMForAll #LearningByDoing #Anantam")
+    def template(self, count: Fact | None, channel: str = "instagram", note: str = "", subject: str = "") -> str:
+        """A post written by rules (app/plain/posts.py): about this session, in words the last posts didn't use."""
+        return posts.session_post(self.org, self.brand.about, self.brand.hashtags, channel,
+                                  count=int(count.value) if count is not None else None, note=note,
+                                  recent=self.recent_posts(), seed=subject)
+
+    def topic_template(self, topic: str, channel: str, recent: tuple[str, ...] = ()) -> str:
+        return posts.topic_post(self.org, self.brand.about, self.brand.hashtags, channel, topic,
+                                recent=[*recent, *self.recent_posts()], seed=topic)
+
+    def recent_posts(self, most: int = 12) -> list[str]:
+        """The latest post drafts, newest first, whatever became of them."""
+        got = sorted((r for r in list(self.desk.requests.values()) if r.action.kind == "post"),
+                     key=lambda r: r.created_at, reverse=True)
+        return [r.draft for r in got[:most]]
 
     def propose(self, subject: str, drafts: dict[str, Draft] | None = None) -> SubmitOutcome:
         drafts = drafts or {}

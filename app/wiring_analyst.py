@@ -12,7 +12,8 @@ from app.workflows.scheduler import Job
 
 
 def attach_analyst(org, env: dict[str, str]) -> None:
-    org.ig_reader = InstagramReader(env.get("IG_USER_ID"), env.get("IG_ACCESS_TOKEN"))
+    org.ig_reader = InstagramReader(env.get("IG_USER_ID"), env.get("IG_ACCESS_TOKEN"),
+                                    login=(env.get("IG_LOGIN") or "instagram").lower())
     org.grid = GridProfile([])
     org.latest_social_report = None
 

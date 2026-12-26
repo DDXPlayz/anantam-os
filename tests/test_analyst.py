@@ -57,6 +57,16 @@ class TestReader(unittest.TestCase):
         self.assertEqual((p.likes, p.reach, p.saves, p.interactions), (12, 250, 4, 19))
         self.assertAlmostEqual(p.engagement, 19 / 250)
 
+    def test_asks_the_address_the_token_belongs_to(self):
+        for login, host in (("facebook", "graph.facebook.com"), ("instagram", "graph.instagram.com")):
+            asked = []
+
+            def api(request, asked=asked):
+                asked.append(request.url.host)
+                return httpx.Response(200, json={"data": []})
+            InstagramReader("1", "t", login=login, client=httpx.Client(transport=httpx.MockTransport(api))).recent()
+            self.assertEqual(asked, [host])
+
     def test_not_configured(self):
         self.assertEqual(InstagramReader(None, None).recent(), [])
 

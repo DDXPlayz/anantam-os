@@ -5,12 +5,13 @@
 set -euo pipefail
 
 DOMAIN="${1:-}"
+[ -f app/run.py ] && [ -f requirements.txt ] || { echo "Run this from the repository folder."; exit 1; }
 APP_DIR=/opt/anantam
 DATA_DIR=/var/lib/anantam
 ENV_FILE=/etc/anantam/aos.env
 
 apt-get update
-apt-get install -y python3-venv python3-pip sqlite3 git debian-keyring debian-archive-keyring apt-transport-https curl
+apt-get install -y python3-venv python3-pip sqlite3 git rsync cron debian-keyring debian-archive-keyring apt-transport-https curl
 
 # Service user with no login shell.
 id -u aos >/dev/null 2>&1 || useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin aos

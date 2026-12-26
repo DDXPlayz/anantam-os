@@ -1,7 +1,7 @@
 # Anantam OS: architecture overview (for reviewers and contributors)
 
 Start here, then read `docs/spec/vision.md` (what the founder wants) and the decisions in `docs/decisions/`
-(ADR-0001 to ADR-0007).
+(ADR-0001 to ADR-0016).
 
 ## The idea in one paragraph
 
@@ -19,16 +19,26 @@ schedules them.
 ## Layers
 
 ```
- Channels          Telegram (polling or webhook) · WhatsApp · Dashboard + demo chat (FastAPI)
+ Channels          Telegram (polling or webhook) · WhatsApp · demo chat (FastAPI)
+      │            Screens: command center (/api/v1/ui), phone app (/api/v1/mobile/), classic /dashboard,
+      │            Windows tray app (desktop/ + app/desktop/, wake word in app/voice/)
+      │            Sign-in: app/identity/ (password, passkey, opt-in face), one session for every screen
       │
  PA                app/pa/: dispatcher (who is speaking, wake word, read-backs, the "latest question" rule),
       │            persona (voice), brain (answers grounded in status), speech acts, reminders, brief
       │
  Departments       app/departments/: social, outreach, growth (mandates), opportunities, scout, strategist,
-      │            critic, developer, analyst, planner, publisher, platforms (Facebook, YouTube), mailbox, trends
+      │            critic, developer, analyst, planner, publisher, platforms (Facebook, YouTube), mailbox, trends,
+      │            pr (blog and press notes), scheduling (calls with leads), partnerships (pitch, briefs,
+      │            partner register), track_record (past work, used once the founder confirms it) (ADR-0017)
+      │            Asked in plain words through app/pa/intents.py; followed on the work board
+      │            (app/workflows/work.py, app/wiring_work.py, ADR-0019)
       │
- Workflows         app/workflows/: approvals desk, hand-offs, graduated autonomy, watchdog, Claude lane,
-      │            scheduler
+ Studio            app/studio/: the photo library (drop, sort, score, label), choosing photos, drafts and the bridge
+      │            to the private design pipeline; wired in app/wiring_studio.py, API app/api/studio.py (ADR-0018, ADR-0020)
+      │
+ Workflows         app/workflows/: approvals desk, hand-offs, graduated autonomy, watchdog, Claude lane
+      │            and its in-server worker (ADR-0016), scheduler
       │
  Safety core       app/core/: fact ledger + event log + audit (append-only SQLite journal)
                    app/gate/outbound.py: EVERY outbound action is checked (facts verified, consent, caps,
@@ -71,11 +81,17 @@ Wiring: `app/wiring.py` builds the org, and the `app/wiring_*.py` files attach e
   - The founder reviews the daily email batch; follow-ups go out.
   - The inbox is triaged, and warm replies are handed to a person as a job.
   - A meeting is recorded with a calendar invite, and a weekly review follows.
+- **A request in plain words:**
+  - "Find grants we can apply for" is recognised by a rule and becomes a numbered item for one department.
+  - Its state is read from the AI job, approval card or hand-off behind it, and shown on every screen.
+  - "Increase our visibility" becomes a goal: a plan, the steps that suit it (ADR-0025) and a count at the end,
+    each building on the ones before, saved across restarts.
 - **Self-care:** the watchdog checks the Claude lane, delivery, jobs, posting and bounce rate. It tells the
   founder once, and pauses outreach itself if bounces get dangerous.
 
-## Status (3 Dec 2026)
+## Status (23 Dec 2026)
 
-- About version 0.2: roughly 400 automated tests pass.
-- Nothing is connected to real accounts yet; every external API is exercised with fakes in the tests.
-- Next work is listed in `docs/handoff/`. Setup stages are in `docs/runbook.md`.
+- The v1 prototype code is complete: about 870 automated tests pass.
+- Free AI (Groq, Cloudflare, the local pool) has answered for real on the founder's PC. No outgoing account
+  (Telegram, email, social) is connected yet; those are exercised with fakes.
+- What is done and what is left: `docs/handoff/2026-12-23-full-system.md`. Setup stages: `docs/runbook.md`.

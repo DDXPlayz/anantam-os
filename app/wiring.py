@@ -8,23 +8,28 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from collections import Counter
 from datetime import datetime, time, timedelta
 
 from app.access.permissions import TEMPLATES, AccessControl
 from app.channels.model import Outbox
-from app.channels.senders import SendError, TelegramSender, WhatsAppSender
+from app.channels.senders import Button, SendError, TelegramSender, WhatsAppSender
 from app.config import Settings
 from app.core.events import AuditLog, EventLog
 from app.core.facts import ClaimLevel, FactStore, Status
 from app.core.journal import Journal
+from app.departments.outreach import REPLY_LABEL, funnel_words
+from app.departments.scheduling import slot_words
 from app.departments.social import SocialDepartment
-from app.departments.strategist import Strategist
+from app.departments.strategist import Proposal, Strategist
 from app.gate.outbound import Gate, OutboundAction
 from app.pa.brief import BriefData, compose
 from app.pa.dispatcher import IST, Dispatcher
+from app.pa.notices import Notice, Notices
 from app.pa.reminders import Activity, ActivityStatus, due_reminders, reminder_text
+from app.pa.undo import UndoBook
 from app.router.policy import Router
-from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus, card_buttons, card_text
+from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus, action_label, card_buttons, card_text
 from app.workflows.lane import ClaudeLane, JobStatus, LaneJob
 from app.workflows.scheduler import Job, Scheduler
 
@@ -42,7 +47,7 @@ def lane_job_from(d: dict) -> LaneJob:
     return LaneJob(kind=d["kind"], instructions=d["instructions"], context=d["context"],
                    sensitivity=Sensitivity(d["sensitivity"]), created_at=d["created_at"],
                    status=JobStatus(d["status"]), claimed_at=d.get("claimed_at"), result=d.get("result"),
-                   id=d["id"])
+                   id=d["id"], done_by=d.get("done_by", ""), written_by=d.get("written_by", "Claude lane"))
 
 
 def approval_from(d: dict) -> ApprovalRequest:
@@ -51,7 +56,7 @@ def approval_from(d: dict) -> ApprovalRequest:
     return ApprovalRequest(action=OutboundAction(**a), draft=d["draft"], drafted_by=d["drafted_by"],
                            needs=d["needs"], status=ApprovalStatus(d["status"]), decided_by=d.get("decided_by"),
                            note=d.get("note", ""), media=list(d.get("media", [])), created_at=d["created_at"],
-                           id=d["id"])
+                           replaces=d.get("replaces", ""), id=d["id"])
 
 
 def parse_pairs(raw: str | None) -> dict[str, str]:
@@ -99,6 +104,10 @@ class Org:
     outreach: object | None = None           # app.departments.outreach.Outreach
     opportunities: object | None = None      # app.departments.opportunities.Opportunities
     savers: list = field(default_factory=list)
+    studio: object | None = None             # app.wiring_studio.StudioDesk
+    notices: Notices = field(default_factory=Notices)     # for people with no chat linked
+    work: object | None = None               # app.workflows.work.WorkBoard
+    undo: UndoBook = field(default_factory=UndoBook)      # what each person did last (app/wiring_undo.py)
 
     def tell_founders(self, text: str) -> None:
         for person in self.founders():
@@ -112,6 +121,7 @@ class Org:
                 media: list | None = None) -> tuple[str, str] | None:
         ids = self.chat_ids(person)
         if not ids:
+            self.notices.add(person, text, buttons)          # shown on the screens until read
             return None
         channel, chat_id = ids[0]
         self.outbox.send(channel, chat_id, text, buttons, media=media)
@@ -121,9 +131,9 @@ class Org:
     def brief_data(self, person: str, now: datetime) -> BriefData:
         since = now - timedelta(days=1)
         reqs = list(self.desk.requests.values())
-        decisions = [f"{r.action.kind} for {r.action.channel}: {(r.draft.splitlines() or [''])[0][:70]}" for r in reqs
+        decisions = [f"{action_label(r.action)}: {(r.draft.splitlines() or [''])[0][:70]}" for r in reqs
                      if r.status is ApprovalStatus.PENDING and self.access.can(person, r.needs)]
-        published = [f"{r.action.kind} for {r.action.channel} (approved by {r.decided_by})" for r in reqs
+        published = [f"{action_label(r.action)} (approved by {r.decided_by})" for r in reqs
                      if r.status is ApprovalStatus.APPROVED and r.created_at >= since]
         moved = [f"confirmed {f.kind.replace('_', ' ')}: {f.value}" for f in self.facts.all()
                  if f.status is Status.VERIFIED and f.recorded_at >= since and self.facts.is_current(f.id)
@@ -141,6 +151,25 @@ class Org:
             mine = self.handoffs.for_person(person)
             deadlines += [f"Your job: {h.title}" + (f" (by {h.due:%a %d %b})" if h.due else "")
                           for h in mine if h.due is None or (h.due - today).days <= 3][:5]
+        outreach = getattr(self, "outreach", None)
+        if outreach is not None and self.access.can(person, "leads.handle"):
+            calls = sorted((ld for ld in outreach.leads.values() if ld.meeting_at
+                            and 0 <= (datetime.fromisoformat(ld.meeting_at) - now).total_seconds() <= 72 * 3600),
+                           key=lambda ld: ld.meeting_at)
+            deadlines[:0] = [f"Call with {ld.org}: {slot_words(datetime.fromisoformat(ld.meeting_at))}" for ld in calls]
+            ask = [f"{ld.org} wants a call: tell me when you're free" for ld in outreach.leads.values()
+                   if ld.reply_kind == "wants_call" and not ld.proposed_slots and not ld.meeting_at
+                   and ld.stage.value in ("replied", "with_human")]
+            deadlines[len(calls):len(calls)] = ask
+            fresh = Counter(t.get("sorted") for ld in outreach.leads.values() for t in ld.touches
+                            if t["kind"] == "reply" and t.get("sorted") and t["on"] >= since.date().isoformat())
+            if fresh:
+                moved.append(f"{sum(fresh.values())} new repl{'y' if sum(fresh.values()) == 1 else 'ies'} to outreach ("
+                             + ", ".join(f"{n} {REPLY_LABEL.get(k, k)}" for k, n in fresh.most_common()) + ")")
+            for dept in sorted({outreach.department_of(ld) or "other" for ld in outreach.leads.values()}):
+                f = outreach.funnel(dept)
+                if f["sent"]:
+                    moved.append(f"{dept.capitalize()}: {funnel_words(f)}")
         worry = None
         waiting = self.lane.queued() if self.lane is not None else []
         if waiting:
@@ -178,18 +207,22 @@ class Org:
         """Persist the records whose state changes. Facts, audit and events persist as they happen."""
         if self.journal is None:
             return
-        for a in self.dispatcher.activities:
-            self.journal.put_record("activity", a.id, a)
-        for r in self.desk.requests.values():
-            self.journal.put_record("approval", r.id, r)
-        for j in self.lane.jobs.values():
-            self.journal.put_record("lane", j.id, j)
-        for saver in self.savers:
-            saver(self.journal)
+        with self.journal.together():
+            for a in self.dispatcher.activities:
+                self.journal.put_record("activity", a.id, a)
+            for r in self.desk.requests.values():
+                self.journal.put_record("approval", r.id, r)
+            for j in self.lane.jobs.values():
+                self.journal.put_record("lane", j.id, j)
+            self.journal.put_record("notices", "all", {"items": self.notices.items})
+            for saver in self.savers:
+                saver(self.journal)
+            save_conversation(self)
 
     def chat_ids(self, person: str) -> list[tuple[str, str]]:
         """(channel, id) pairs for a person, Telegram first (cheaper and no 24-hour window)."""
-        pairs = [tuple(k.split(":", 1)) for k, p in self.dispatcher.team.items() if p == person]
+        pairs = [tuple(k.split(":", 1)) for k, p in self.dispatcher.team.items()
+                 if p == person and not k.startswith("dashboard:")]     # the dashboard's stand-in key: no sender
         return sorted(pairs, key=lambda cp: cp[0] != "telegram")
 
     def notify_card(self, request: ApprovalRequest, people: list[str]) -> None:
@@ -203,34 +236,70 @@ class Org:
                 self.outbox.send(channel, chat_id, card_text(request), card_buttons(request), media=paths)
 
     def deliver(self) -> int:
-        """Save state, then send everything waiting in the outbox through real senders, where configured."""
+        """Move the work board along, save, then send everything waiting through real senders, where configured."""
+        if self.work is not None:
+            self.work.advance()
         self.save_state()
         sent = 0
         waiting, self.outbox.messages = self.outbox.messages, []
+        down: set[str] = set()                          # can't be reached now: don't wait for each message
         for m in waiting:
             sender = self.senders.get(m.channel)
-            if sender is None:
-                self.outbox.messages.append(m)          # keep it; no sender yet
+            if sender is None or m.channel in down or self.outbox.held(m):
+                self.outbox.messages.append(m)          # keep it; no sender yet, or its chat's answer comes first
                 continue
             try:
-                videos = [p for p in m.media if str(p).endswith(".mp4")]
-                docs = [p for p in m.media if str(p).endswith(DOCUMENT_TYPES)]
-                photos = [p for p in m.media if p not in videos and p not in docs]
-                if photos and hasattr(sender, "send_album"):
-                    sender.send_album(m.to, photos)
-                for v in videos:
-                    if hasattr(sender, "send_video"):
-                        sender.send_video(m.to, v)
-                for d in docs:
-                    if hasattr(sender, "send_document"):
-                        sender.send_document(m.to, d)
+                self._send_files(sender, m)
                 sender.send(m.to, m.text, m.buttons or None)
                 sent += 1
             except SendError as exc:
                 self.delivery_errors.append(str(exc))
+                if exc.permanent:
+                    self._undeliverable(m)              # shown on the screens instead of tried for ever
+                    continue
                 self.outbox.messages.append(m)
+                if exc.__cause__ is not None:           # no connection at all, rather than a refused message
+                    down.add(m.channel)
                 self._nudge_whatsapp(m.channel, m.to, sender)
+            except Exception as exc:  # a fault with one message must never lose the ones after it
+                self.delivery_errors.append(f"{m.channel}: {type(exc).__name__}: {exc}"[:200])
+                self._undeliverable(m)
+        self._save_outbox()
         return sent
+
+    def _send_files(self, sender, m) -> None:
+        """Photos, videos and files before the text. Sent ones are taken off the message, so a retry doesn't send
+        them twice; one that is no longer on the disk is said so in the text."""
+        gone = [p for p in m.media if not os.path.exists(str(p))]
+        if gone:
+            m.media = [p for p in m.media if p not in gone]
+            m.text += f"\n\n({len(gone)} file(s) that belonged here are no longer on the computer.)"
+        videos = [p for p in m.media if str(p).endswith(".mp4")]
+        docs = [p for p in m.media if str(p).endswith(DOCUMENT_TYPES)]
+        photos = [p for p in m.media if p not in videos and p not in docs]
+        if photos and hasattr(sender, "send_album"):
+            sender.send_album(m.to, photos)
+        m.media = [p for p in m.media if p not in photos]
+        for kind, files in (("send_video", videos), ("send_document", docs)):
+            for f in files:
+                if hasattr(sender, kind):
+                    getattr(sender, kind)(m.to, f)
+                m.media.remove(f)
+
+    def _undeliverable(self, m) -> None:
+        person = self.dispatcher.team.get(f"{m.channel}:{m.to}")
+        if person:
+            self.notices.add(person, m.text, m.buttons)
+            if self.journal is not None:
+                self.journal.put_record("notices", "all", {"items": self.notices.items})
+
+    def _save_outbox(self) -> None:
+        """What could not be sent yet survives a restart (a sent message must not come back, so: after sending)."""
+        if self.journal is not None:
+            self.journal.put_record("outbox", "waiting", {"messages": [
+                {"channel": m.channel, "to": m.to, "text": m.text, "buttons": [[b.id, b.title] for b in m.buttons],
+                 "media": [str(p) for p in m.media]}
+                for m in self.outbox.messages if m.channel in self.senders][-200:]})
 
     def _nudge_whatsapp(self, channel: str, to: str, sender) -> None:
         """Outside WhatsApp's 24-hour window only templates go through: send one approved nudge a day so the
@@ -248,6 +317,65 @@ class Org:
             self._nudged = nudged
         except SendError as exc:
             self.delivery_errors.append(str(exc))
+
+
+def save_conversation(org: Org) -> None:
+    """The questions A.R.T.H.U.R. is waiting on ("Confirm 40 students?"), so a "yes" after a restart still counts."""
+    d, desk, jobs = org.dispatcher, org.desk, org.handoffs
+    org.journal.put_record("conversation", "open", {
+        "asked": {p: [tag, at] for p, (tag, at) in d.last_question.items()},
+        "readback": {k: [p.act.value, p.text] for k, p in d.pending.items()},
+        "intake": {k: [r.activity.id, [f.id for f in r.facts]] for k, r in d.pending_intake.items()},
+        "upcoming": {k: activity_record(a) for k, a in d.pending_upcoming.items()},
+        "reminded": dict(d.awaiting_reminder),
+        "session": {k: [a, at] for k, (a, at) in d.recent_session.items()},
+        "notes": dict(desk.awaiting_note),
+        "reasons": dict(jobs.awaiting_reason) if jobs is not None else {}})
+
+
+def activity_record(a: Activity) -> dict:
+    return {"description": a.description, "on": a.on, "status": a.status.value, "reminders_sent": a.reminders_sent,
+            "muted": a.muted, "history": list(a.history), "id": a.id}
+
+
+def restore_conversation(org: Org) -> None:
+    from app.intake.submissions import IntakeResult
+    from app.pa.dispatcher import PendingReadback
+    from app.pa.speech_acts import Act
+    d = org.dispatcher
+    by_id = {a.id: a for a in d.activities}
+    for c in org.journal.records("conversation") if org.journal is not None else []:
+        d.last_question.update({p: (tag, at) for p, (tag, at) in c.get("asked", {}).items()})
+        d.pending.update({k: PendingReadback(Act(act), text) for k, (act, text) in c.get("readback", {}).items()})
+        for k, (aid, facts) in c.get("intake", {}).items():
+            known = {f.id: f for f in org.facts.all()}
+            if aid in by_id:
+                d.pending_intake[k] = IntakeResult(by_id[aid], [known[f] for f in facts if f in known], "", [])
+        d.pending_upcoming.update({k: activity_from(a) for k, a in c.get("upcoming", {}).items()})
+        d.awaiting_reminder.update(c.get("reminded", {}))
+        d.recent_session.update({k: (a, at) for k, (a, at) in c.get("session", {}).items()})
+        org.desk.awaiting_note.update({p: r for p, r in c.get("notes", {}).items() if r in org.desk.requests})
+        org.handoffs.awaiting_reason.update({p: h for p, h in c.get("reasons", {}).items() if h in org.handoffs.items})
+
+
+def restore_basics(org: Org) -> None:
+    """Counts and messages that a restart used to forget: today's sends against the daily caps, today's AI use against
+    the free limits, messages not delivered yet, and notices not read yet."""
+    j = org.journal
+    if j is None:
+        return
+    for d in j.records("gate_sent"):
+        org.gate.load_sent(d.get("counts", []))
+    org.savers.append(lambda journal: journal.put_record("gate_sent", "counts", {"counts": org.gate.sent_counts()}))
+    if org.router is not None:
+        for d in j.records("ai_use"):
+            org.router.quotas.load(d.get("days", []))
+        org.savers.append(lambda journal: journal.put_record("ai_use", "days", {"days": org.router.quotas.dump()}))
+    for d in j.records("notices"):
+        org.notices.items = [Notice(**n) for n in d.get("items", [])]
+    for d in j.records("outbox"):
+        for m in d.get("messages", []):
+            org.outbox.send(m["channel"], m["to"], m["text"], [Button(*b) for b in m["buttons"]], media=m["media"])
 
 
 def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: Router | None = None,
@@ -279,7 +407,8 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
             desk.requests[r.id] = r
     org = Org(settings, facts, events, audit, access, gate, desk, router, dispatcher,
               social=None, journal=journal)  # type: ignore[arg-type]
-    org.social = SocialDepartment(facts, router, desk, org.notify_card, org=settings.org_name)
+    org.social = SocialDepartment(facts, router, desk, org.notify_card, org=settings.org_name,
+                                  brand=settings)
     events.subscribe("activity.confirmed", org.social.on_activity_confirmed)
     if senders is None:
         senders = {}
@@ -288,8 +417,13 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
         if env.get("WHATSAPP_TOKEN") and env.get("WHATSAPP_PHONE_NUMBER_ID"):
             senders["whatsapp"] = WhatsAppSender(env["WHATSAPP_TOKEN"], env["WHATSAPP_PHONE_NUMBER_ID"])
     org.senders = senders
+    restore_basics(org)
     org.whatsapp_nudge_template = env.get("WHATSAPP_NUDGE_TEMPLATE")      # an approved Meta template name
-    org.strategist = Strategist(facts, org.lane, desk, org.notify_card, org=settings.org_name)
+    org.strategist = Strategist(facts, org.lane, desk, org.notify_card, org=settings.org_name, about=settings.about)
+    if journal is not None:
+        for d in journal.records("strategist"):
+            org.strategist.proposals.update({k: Proposal(**v) for k, v in d.get("proposals", {}).items()})
+        org.savers.append(lambda j: j.put_record("strategist", "state", {"proposals": org.strategist.open_proposals()}))
     events.subscribe("approval.approved", org.strategist.on_approved)
     if journal is not None:
         for d in journal.records("lane"):
@@ -301,6 +435,41 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     org.scheduler.add(Job("reminders", time(18, 43), org.send_reminders))
     from app.wiring_growth import attach_growth
     attach_growth(org, env)
+    from app.wiring_lookups import attach_lookups
+    from app.wiring_pages import attach_pages
+    attach_pages(org)                  # before the departments: "find ... in my pages" and "news about ..." are no work
+    attach_lookups(org, env)
+    from app.wiring_pr import attach_pr
+    attach_pr(org)
+    from app.wiring_studio import attach_studio
+    attach_studio(org, env)
+    from app.pa.recall import attach_recall
+    attach_recall(org)
+    from app.wiring_growth import pitch_context
+    from app.wiring_work import attach_work
+    attach_work(org, lambda: pitch_context(org))       # after every department: it starts and follows their work
+    from app.workflows.lane_worker import build_worker
+    org.lane_worker = build_worker(org, env)
+    from app.wiring_plain import attach_plain
+    attach_plain(org)
+
+    def lane_status(person: str, msg, text: str) -> str | None:
+        if text.lower().strip(" ?/.") in ("lane", "lane status", "claude lane", "claude lane status"):
+            return org.lane_worker.summary()
+        return None
+    dispatcher.handlers.append(lane_status)
+    from app.wiring_away import attach_away
+    from app.wiring_everyday import attach_everyday
+    attach_everyday(org)               # after every department's own words, before a model is asked
+    restore_conversation(org)
+    events.on_error = lambda e, exc: org.scheduler.errors.append(f"after {e.type}: {type(exc).__name__}: {exc}"[:300])
+    attach_away(org)                   # last: it holds what reaches an away founder, after everything is wired
+    from app.wiring_undo import attach_undo
+    attach_undo(org)
+    from app.wiring_team import attach_confirmation
+    attach_confirmation(org)           # in front of every command: some need more than a face sign-in
+    if org.outreach.settle() + org.publisher.settle():     # left just before the computer stopped: never sent twice
+        org.save_state()
     if journal is not None:
         saved = journal.records("scheduler")
         if saved:

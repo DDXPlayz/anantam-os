@@ -6,6 +6,7 @@ search. Instructions and ideas are filed to the right department's list so nothi
 """
 from __future__ import annotations
 
+from app.config import Settings, settings
 from app.core.facts import Sensitivity
 from app.pa.persona import VOICE
 from app.router.policy import CallResult, Priority, Router
@@ -13,6 +14,14 @@ from app.router.policy import CallResult, Priority, Router
 HELP = """I'm A.R.T.H.U.R., Anantam's assistant. Just talk to me normally ("Arthur, ..." works too; in a team
 group I only answer when you start with my name). These shortcuts also work:
 
+Ask for work: "make a post about ...", "find grants we can apply for", "write an email to Asha at Acme about ...",
+  "find us sponsors", "press coverage for ...", "critique our pitch", "make a strategy to ...", "how are our posts
+  doing". Each starts as a numbered item: "work" lists them, "W12" shows one, "retry W12", "cancel W12".
+Goals: "increase our visibility over the next month" → the steps are chosen for the goal, and departments build
+  on each other's work. "goal: ..." starts one in any words. "goals", "G3", "add grants to G3", "skip W4", "stop G3".
+  Drafts still come to you before anything goes out.
+Memory: "remember: never use exclamation marks" → every department follows it. "what do you remember", "forget 2",
+  "what do we know about Acme".
 Reports: "session done, about 30 kids" (with photos or a voice note) → I record it, ask you to confirm, then
   draft posts and a reel for approval.
 Upcoming: "workshop at X school on 5/12" → I note it and check in afterwards.
@@ -22,6 +31,10 @@ Meeting notes: "notes: ..." or send the meeting's transcript file (Google Meet, 
   → decisions to confirm and items for each department.
 Leads: "lead: Org | email | kind | why they fit | name", "leads", "campaign: name | audience | goal",
   then "won: Org | what they agreed", "lost: Org", "lead note: Org | note".
+Partners: "partners", "partner: Org | kind | what was agreed | contact", "partner note: Org | what they said",
+  "partner brief: Org" before you talk to them, "partner ended: Org".
+Past work: "track record" to see what I know, "confirm track record" so stories and pitches can use it,
+  "blog: hackathon" for a look back at one activity.
 Opportunities: "opportunity: https://..." → I read the page and suggest what fits; later
   "result: name | won / shortlisted / not selected" (a win gets a celebration post for approval).
 Growth: I propose standing approvals ("Can I email 100 CSR teams a day for 30 days?") and run them end to end.
@@ -32,7 +45,17 @@ On my own: after 10 routine posts in a row approved without changes I ask to han
   Healthy mandates renew themselves after a heads-up ("Don't renew" stops it).
 Trends: "trends" → formats and reel sounds working this week, plus awareness days coming up.
 Quick look: "status". My own health: "health" (I also tell you myself when something breaks).
-Reminders for yourself: "remind me to call Priya tomorrow at 5pm", "reminders".
+Reminders for yourself: "remind me to call Priya tomorrow at 5pm", "remind me in 20 minutes to ...", "every Monday
+  at 9 remind me to ...", "reminders", "cancel reminder 1", "move reminder 1 to 6pm".
+Your list: "add buy markers to my list", "my list", "done 1".
+Everyday questions: "what do I have today", "how many kids have we reached", "any replies", "who is on the team".
+Corrections: "actually it was 45 students", "make it shorter", "post it on Friday at 6pm" (the newest draft),
+  "say that again", "undo" (your last step), "what can you undo".
+Jobs for the team: "ask Asha to print the posters by Friday".
+Pages: a photo with "read this", or a PDF, and I read it here on your computer. Then "notes from this page",
+  "keep this page as Rent letter", "pages", "find rent in my pages", "forget page 2".
+Look things up: "weather in Noida on Friday", "will it rain tomorrow", "air quality", "headlines",
+  "news about robotics", "500 dollars in rupees", "look up photosynthesis" (Wikipedia).
 Consent: "consent: last session | social" once every student's guardian form is signed (faces stay blurred
   until then); "consent withdrawn: last session" to undo; "delete photos: last session" if a parent or
   school asks (originals with faces are deleted automatically after 90 days anyway).
@@ -53,44 +76,54 @@ STATUS below. If the status doesn't contain the answer, say plainly that you don
 let you answer. Be brief (under 80 words). Never invent numbers. Reply in the language of the question
 (English, Hindi or Hinglish)."""
 
-RESEARCH_PROMPT = """You help a student-led STEM-education nonprofit in Delhi, India. Answer the research request
+RESEARCH_PROMPT = """You help {org}, {about}. Answer the research request
 from general knowledge in under 200 words, as short bullets. Say where facts may be out of date and name the kind
 of source to check (e.g. the official website). Never invent statistics, names of people or deadlines.
 Reply in the language of the request (English, Hindi or Hinglish)."""
 
 ROUTE_PROMPT = """Which department should handle this instruction? Reply with one word only:
-social, outreach, opportunities, strategy, programme or other."""
+social, outreach, partnerships, opportunities, strategy, programme or other."""
 
-DEPARTMENTS = {"social", "outreach", "opportunities", "strategy", "programme", "other"}
+DEPARTMENTS = {"social", "outreach", "partnerships", "opportunities", "strategy", "programme", "other"}
 
 
 def _ask(router: Router | None, capability: str, sensitivity: Sensitivity, system: str, user: str,
-         max_tokens: int = 400) -> str | None:
+         max_tokens: int = 400, history: list[dict] | None = None) -> str | None:
     if router is None:
         return None
-    res = router.call(capability, sensitivity, {"messages": [{"role": "system", "content": system},
-                                                             {"role": "user", "content": user}],
-                                                "max_tokens": max_tokens}, priority=Priority.INTERACTIVE)
+    messages = [{"role": "system", "content": system}] + list(history or []) + [{"role": "user", "content": user}]
+    res = router.call(capability, sensitivity, {"messages": messages, "max_tokens": max_tokens},
+                      priority=Priority.INTERACTIVE)
     if isinstance(res, CallResult) and isinstance(res.output, str) and res.output.strip():
         return res.output.strip()
     return None
 
 
-def answer(router: Router | None, org_name: str, status: str, question: str, who: str = "") -> str:
+def answer(router: Router | None, org_name: str, status: str, question: str, who: str = "",
+           history: list[dict] | None = None) -> str:
     system = VOICE.format(org=org_name, address=who or "the founder") + "\n\n" + ANSWER_PROMPT.format(org=org_name)
-    out = _ask(router, "converse", Sensitivity.INTERNAL, system, f"STATUS:\n{status}\n\nQUESTION: {question}")
-    return out or ("I can't think it through right now (no AI route is free), but here's the current status:\n"
-                   + status[:1200])
+    out = _ask(router, "converse", Sensitivity.INTERNAL, system, f"STATUS:\n{status}\n\nQUESTION: {question}",
+               history=history)
+    if out:
+        return out
+    found = status.split("Today: ", 1)[0].strip()             # what the records say about these words, if anything
+    return ((found + "\n\n" if found else "") + "I can't think that one through: no AI service is answering right now. "
+            "From my own records I can tell you 'status', 'what do I have today', 'list my leads', 'reminders' or "
+            "'what do we know about ...'.")
 
 
-def converse(router: Router | None, org_name: str, who: str, status: str, text: str) -> str | None:
-    """Open conversation in A.R.T.H.U.R.'s voice, grounded in the real status. None when no AI route is free."""
+def converse(router: Router | None, org_name: str, who: str, status: str, text: str,
+             history: list[dict] | None = None) -> str | None:
+    """Open conversation in A.R.T.H.U.R.'s voice, grounded in the real status. None when no AI route is free.
+
+    `history` holds the earlier turns of this chat (oldest first), so a follow-up like "and the second one?" works."""
     return _ask(router, "converse", Sensitivity.INTERNAL, VOICE.format(org=org_name, address=who),
-                f"STATUS:\n{status}\n\nMESSAGE: {text}", 300)
+                f"STATUS:\n{status}\n\nMESSAGE: {text}", 300, history=history)
 
 
-def research(router: Router | None, request: str) -> str:
-    out = _ask(router, "reason", Sensitivity.INTERNAL, RESEARCH_PROMPT, request, 500)
+def research(router: Router | None, request: str, brand: Settings = settings) -> str:
+    out = _ask(router, "reason", Sensitivity.INTERNAL,
+               RESEARCH_PROMPT.format(org=brand.org_name, about=brand.about), request, 500)
     if out is None:
         return "No AI route is free right now, so I've saved this to research later."
     return out + "\n\n(General knowledge, not a live web search: check the official source before acting.)"

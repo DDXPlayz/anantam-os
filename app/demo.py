@@ -139,7 +139,7 @@ def build_demo(ai: dict[str, str] | None = None):
     from app.wiring import build_org
     data = tempfile.mkdtemp(prefix="anantam-demo-")
     env = {"TEAM_IDS": f"{DEMO_CHAT}=founder", "TEAM_ROLES": "founder=founder", "AOS_NO_ROUTER": "1",
-           "AOS_DB_PATH": os.path.join(data, "demo.db"), "BRAND_COVERS": "1"}
+           "AOS_DB_PATH": os.path.join(data, "demo.db"), "BRAND_COVERS": "1", "LIVE_LOOKUPS": "1" if ai else "0"}
     router = None
     if ai:                                       # real free models; everything else stays off
         from app.router.adapters import build_router

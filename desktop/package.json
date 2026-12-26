@@ -1,0 +1,25 @@
+{
+  "name": "arthur-desktop",
+  "productName": "Arthur",
+  "version": "0.1.0",
+  "description": "A.R.T.H.U.R. on your PC: always-on wake word, notch pop-up and the command center in the tray (ADR-0014).",
+  "main": "main.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/logic.test.js",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "org.anantam.arthur",
+    "productName": "Arthur",
+    "files": ["main.js", "preload.js", "lib/**", "assets/**", "package.json"],
+    "win": { "target": "nsis", "icon": "assets/icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "runAfterFinish": true }
+  }
+}

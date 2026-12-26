@@ -14,6 +14,7 @@ founder" (time-limited) is the way. Everything is audited.
 """
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -158,7 +159,9 @@ def attach_accounts(org) -> None:
             if not org.access.can(person, "people.view"):
                 return None
             return describe(name_key(text[7:]))
-        managing = low.startswith(("new account:", "give ", "take from ", "new role:"))
+        # "give Asha: handle leads" is about access; "give me honest feedback" is not.
+        managing = low.startswith(("new account:", "new role:")) or (
+            low.startswith(("give ", "take from ")) and ":" in low and not re.match(r"give (me|us|them)\b", low))
         if not managing:
             return None
         if not can_manage(person):

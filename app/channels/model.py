@@ -1,6 +1,7 @@
 """Channel-neutral message types and a simple outbox."""
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -17,6 +18,7 @@ class InboundMessage:
     message_id: str = ""
     received_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     heard: str | None = None           # set when a voice note was transcribed into `text`
+    edited: bool = False               # a change to a message sent before, not a new one
     group: bool = False                # sent in a group chat: the PA answers only when called by name
 
     @property
@@ -31,6 +33,7 @@ class OutboundMessage:
     text: str
     buttons: list = field(default_factory=list)      # app.channels.senders.Button
     media: list = field(default_factory=list)        # local image paths shown before the text (albums)
+    by: int = field(default=0, compare=False, repr=False)      # the turn it was written in (its thread)
 
 
 class Outbox:
@@ -38,9 +41,16 @@ class Outbox:
 
     def __init__(self) -> None:
         self.messages: list[OutboundMessage] = []
+        self.talking: dict[tuple[str, str], int] = {}    # chats whose answer is being worked out, and by which turn
+
+    def held(self, m: OutboundMessage) -> bool:
+        """Its chat is in the middle of an answer elsewhere: it goes out with that answer, in the right order."""
+        turn = self.talking.get((m.channel, m.to))
+        return turn is not None and turn != threading.get_ident()
 
     def send(self, channel: str, to: str, text: str, buttons: list | None = None,
              media: list | None = None) -> OutboundMessage:
-        m = OutboundMessage(channel, to, text, list(buttons or []), list(media or []))
+        m = OutboundMessage(channel, to, text, list(buttons or []), list(media or []),
+                            by=threading.get_ident())
         self.messages.append(m)
         return m

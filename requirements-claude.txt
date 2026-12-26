@@ -1,0 +1,6 @@
+# Optional: the Claude lane through the Claude Agent SDK (app/router/claude_lane_sdk.py). Without it the lane
+# falls back to the `claude` command. The SDK bundles its own Claude Code and uses your `claude login`.
+# Its MCP dependency asks for a newer starlette than FastAPI allows, so install in two steps:
+#   pip install -r requirements-claude.txt
+#   pip install -r requirements.txt        (puts starlette back to the version FastAPI needs)
+claude-agent-sdk>=0.2.170

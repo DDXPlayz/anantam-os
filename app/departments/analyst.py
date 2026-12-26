@@ -45,8 +45,10 @@ class PostStats:
 
 
 class InstagramReader:
-    def __init__(self, user_id: str | None, token: str | None, *, client: httpx.Client | None = None) -> None:
+    def __init__(self, user_id: str | None, token: str | None, *, client: httpx.Client | None = None,
+                 login: str = "instagram") -> None:
         self.user_id, self.token = user_id, token
+        self.host = "graph.facebook.com" if login == "facebook" else "graph.instagram.com"   # as when publishing
         self.version = os.environ.get("IG_GRAPH_VERSION", "v23.0")
         self._http = client
 
@@ -61,7 +63,7 @@ class InstagramReader:
         return self._http
 
     def _get(self, path: str, params: dict) -> dict:
-        r = self.http.get(f"https://graph.instagram.com/{self.version}/{path}",
+        r = self.http.get(f"https://{self.host}/{self.version}/{path}",
                           params={**params, "access_token": self.token})
         if r.status_code != 200:
             raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)

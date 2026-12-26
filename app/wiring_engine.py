@@ -66,7 +66,8 @@ def attach_engine(org, env: dict[str, str], context) -> None:
         return "defined" if p is not None and p.status is Status.VERIFIED else "exploring"
 
     def pitch_context() -> str:
-        return (EXPLORING if stage() == "exploring" else DEFINED) + "\n\n" + context()
+        return (EXPLORING.format(org=org.settings.org_name, about=org.settings.about) if stage() == "exploring"
+                else DEFINED) + "\n\n" + context()
 
     org.growth_stage = stage
 
@@ -95,7 +96,7 @@ def attach_engine(org, env: dict[str, str], context) -> None:
 
     def start_pitch(m: Mandate) -> None:
         c = org.outreach.propose_campaign(f"{m.department}: {m.goal[:60]}", m.goal, m.audience, pitch_context(),
-                                          daily_cap=0)
+                                          daily_cap=0, department=m.department)
         m.campaign_ids.append(c.id)
 
     def on_approved(e: Event) -> None:
@@ -110,6 +111,7 @@ def attach_engine(org, env: dict[str, str], context) -> None:
             m.status, m.approved_at = "active", datetime.now(timezone.utc)
             if not m.campaign_ids:
                 start_pitch(m)
+            request_leads(m, min(60, m.lead_target))      # research starts now, not at tomorrow's daily run
             org.save_state()
             return
         bulk = state["bulk"].pop(rid, None)
@@ -286,6 +288,9 @@ def attach_engine(org, env: dict[str, str], context) -> None:
                 lines.append(f"Mandate {m.department}/{m.audience} ({m.status}, {m.daily}/day): sent {f['sent']}, "
                              f"replies {f['replied']}, meetings {f['meetings']}, won {f['won']}, "
                              f"opted out {f['opted_out']}")
+        partners = org.partnerships
+        lines.append(f"Partners: {len(partners.active())} active, {len(partners.quiet(now.astimezone(IST).date()))} "
+                     "not contacted for a month")
         opp = [o for o in org.opportunities.items.values() if o.status.value in ("found", "suggested")]
         lines.append(f"Open opportunities found: {len(opp)}")
         return org.lane.submit("growth.review", REVIEW_INSTRUCTIONS.format(org=org.settings.org_name),
@@ -340,6 +345,42 @@ def attach_engine(org, env: dict[str, str], context) -> None:
         except OSError:
             return None
 
+    def record_meeting(lead, when_text: str, person: str, start: datetime | None = None) -> str:
+        """A meeting the lead agreed to: stage, fact, a reminder 2 hours before, and a calendar invite."""
+        lead.stage = Stage.MEETING
+        if start is not None:
+            lead.meeting_at = start.isoformat()
+        lead.touches.append({"on": datetime.now(IST).date().isoformat(), "kind": "meeting",
+                             "note": when_text[:120]})
+        f = org.facts.add(Fact(subject=f"org:{lead.org}", kind="meeting", value=f"Meeting agreed: "
+                               f"{when_text[:120]}", source=f"lead:{lead.id}", writer=person,
+                               sensitivity=Sensitivity.INTERNAL))
+        org.events.publish(Event(type="lead.meeting", source="growth", payload={"lead": lead.id, "fact": f.id}))
+        org.save_state()
+        reminder = ""
+        remind = getattr(org, "personal_reminders", None)
+        if start is None and remind is not None and when_text:
+            from app.wiring_personal import parse_reminder
+            parsed = parse_reminder(f"remind me to prepare for the {lead.org} meeting {when_text}",
+                                    datetime.now(timezone.utc))
+            start = parsed[1] if parsed is not None else None
+        if remind is not None and start is not None:
+            import secrets
+            rid = secrets.token_hex(4)
+            at = start - timedelta(hours=2)
+            remind[rid] = {"id": rid, "person": person, "what": f"prepare for the {lead.org} meeting", "done": False,
+                           "at": max(at, datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}
+            reminder = " I'll remind you 2 hours before."
+            invite = meeting_invite(lead, start)
+            if invite:
+                org.message(person, f"Calendar invite for the {lead.org} meeting: tap the file to add it "
+                                    "to your calendar. You can attach it to your email to them too.",
+                            media=[invite])
+                reminder += " Calendar invite sent."
+        return f"Meeting with {lead.org} recorded ({when_text or 'time to confirm'}).{reminder}"
+
+    org.record_meeting = record_meeting
+
     def handler(person: str, msg, text: str) -> str | None:
         if text.startswith("norenew:"):
             if not org.access.can(person, "decisions.founder"):
@@ -392,35 +433,7 @@ def attach_engine(org, env: dict[str, str], context) -> None:
             hits = [ld for ld in org.outreach.leads.values() if key and key in ld.org.lower()]
             if len(hits) != 1:
                 return "Which organisation? Format: meeting: Org | Thu 4pm"
-            lead = hits[0]
-            lead.stage = Stage.MEETING
-            lead.touches.append({"on": datetime.now(IST).date().isoformat(), "kind": "meeting",
-                                 "note": when_text.strip()[:120]})
-            f = org.facts.add(Fact(subject=f"org:{lead.org}", kind="meeting", value=f"Meeting agreed: "
-                                   f"{when_text.strip()[:120]}", source=f"lead:{lead.id}", writer=person,
-                                   sensitivity=Sensitivity.INTERNAL))
-            org.events.publish(Event(type="lead.meeting", source="growth", payload={"lead": lead.id, "fact": f.id}))
-            org.save_state()
-            reminder = ""
-            remind = getattr(org, "personal_reminders", None)
-            if remind is not None and when_text.strip():
-                from app.wiring_personal import parse_reminder
-                parsed = parse_reminder(f"remind me to prepare for the {lead.org} meeting {when_text.strip()}",
-                                        datetime.now(timezone.utc))
-                if parsed is not None:
-                    import secrets
-                    rid = secrets.token_hex(4)
-                    at = parsed[1] - timedelta(hours=2)
-                    remind[rid] = {"id": rid, "person": person, "what": parsed[0], "done": False,
-                                   "at": max(at, datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}
-                    reminder = " I'll remind you 2 hours before."
-                    invite = meeting_invite(lead, parsed[1])
-                    if invite:
-                        org.message(person, f"Calendar invite for the {lead.org} meeting: tap the file to add it "
-                                            "to your calendar. You can attach it to your email to them too.",
-                                    media=[invite])
-                        reminder += " Calendar invite sent."
-            return f"Meeting with {lead.org} recorded ({when_text.strip() or 'time to confirm'}).{reminder}"
+            return record_meeting(hits[0], when_text.strip(), person)
         return None
 
     org.dispatcher.handlers.append(handler)

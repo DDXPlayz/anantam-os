@@ -69,7 +69,9 @@ class TestPlanner(unittest.TestCase):
         org.lane.claim_next()
         org.lane.complete(job.id, PLAN)
         monday = [r for r in org.desk.pending() if "Mon 07 Dec" in r.draft][0]
-        org.desk.handle_button("asha", f"approve:{monday.id}")
+        with mock.patch("app.departments.publisher.datetime", wraps=datetime) as clock:      # approved on 2 Dec
+            clock.now.return_value = NOW
+            org.desk.handle_button("asha", f"approve:{monday.id}")
         self.assertNotIn(monday.id, org.publisher.published)       # not yet
         self.assertEqual(org.publish_planned(datetime(2026, 12, 7, 12, tzinfo=timezone.utc)), 0)  # 17:30 IST
         self.assertEqual(org.publish_planned(datetime(2026, 12, 7, 13, 5, tzinfo=timezone.utc)), 1)
