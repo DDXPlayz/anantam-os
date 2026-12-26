@@ -41,7 +41,10 @@ class SpeechActTests(unittest.TestCase):
         self.assertTrue(classify("When should I run the next session?").crosses_boundary)
 
     def test_ambiguous_defaults_downward(self):
-        self.assertEqual(classify("robotics kits for NGO schools").act, Act.BRAINSTORM)
+        # The weakest act: a conversational reply, nothing filed, started or decided (ADR-0029).
+        c = classify("robotics kits for NGO schools")
+        self.assertEqual(c.act, Act.STATEMENT)
+        self.assertFalse(c.needs_readback)
 
 
 class ReminderTests(unittest.TestCase):
