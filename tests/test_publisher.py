@@ -123,7 +123,7 @@ class TestGateAtSendTime(unittest.TestCase):
         calls = []
         org.publisher.instagram = InstagramPublisher("1784", "ig-token", client=ig_recorder(calls))
         org.publisher.hold_until = lambda rid: datetime.now(timezone.utc) + timedelta(hours=3)   # a planned slot
-        org.desk.handle_button("asha", f"approve:{req.id}")
+        org.desk.handle_button("asha", f"facesok:{req.id}")           # photos: the face check (ADR-0026)
         self.assertEqual(calls, [])
         return org, req, calls
 
@@ -184,7 +184,7 @@ class TestInstagramShape(unittest.TestCase):
             return httpx.Response(200, json={"id": f"id{len(seen)}"})
         org.publisher.instagram = InstagramPublisher("1784", "ig-token",
                                                      client=httpx.Client(transport=httpx.MockTransport(ig)))
-        org.desk.handle_button("asha", f"approve:{req.id}")
+        org.desk.handle_button("asha", f"facesok:{req.id}")           # photos: the face check (ADR-0026)
         url = urlparse(seen[0]["image_url"][0])
         q = parse_qs(url.query)
         asset = url.path.rsplit("/", 1)[1]

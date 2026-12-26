@@ -1,5 +1,7 @@
 """The week 1 loop, end to end through the real webhook, with a fake AI provider and fake chat senders."""
+import tempfile
 import unittest
+from unittest import mock
 
 import httpx
 from fastapi.testclient import TestClient
@@ -31,11 +33,12 @@ def model_replying(text):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def make(caption):
+def make(caption, tg=None, env=None):
     s = Settings()
-    router = build_router(s, env=ENV, client=model_replying(caption), claude_lane_active=False)
-    tg = FakeSender()
-    org = build_org(s, env=ENV, router=router, senders={"telegram": tg})
+    env = dict(ENV, **(env or {}))
+    router = build_router(s, env=env, client=model_replying(caption), claude_lane_active=False)
+    tg = tg or FakeSender()
+    org = build_org(s, env=env, router=router, senders={"telegram": tg})
     state = AppState(Secrets(TG, None, None), org.dispatcher, outbox=org.outbox, router=org.router, org=org)
     return org, tg, TestClient(create_app(state))
 
@@ -64,12 +67,19 @@ class TestLoop(unittest.TestCase):
     def test_report_confirm_draft_approve(self):
         caption = ("28 students built and raced their first balsa cars today. "
                    "Design, test, improve, repeat.\n#STEMForAll #Anantam")
-        org, tg, c = make(caption)
+        from tests.test_media import PhotoSender, jpeg      # here, not at the top: test_media imports this module
 
-        tg_msg(c, 100, "session ho gaya, about 30 kids, they loved the wind tunnel", photo=True)
-        self.assertIn("Confirm 30 students", tg.sent[-1][1])
+        class AnyPhoto(dict):
+            def __missing__(self, file_id):
+                return jpeg(28)
 
-        tg_msg(c, 100, "28")                                  # founder corrects the number
+        # The photo is really fetched, so the draft carries it and its face check (ADR-0026).
+        org, tg, c = make(caption, tg=PhotoSender(AnyPhoto()), env={"AOS_MEDIA_DIR": tempfile.mkdtemp()})
+
+        with mock.patch("app.media.store.detect_faces", return_value=[]):
+            tg_msg(c, 100, "session ho gaya, about 30 kids, they loved the wind tunnel", photo=True)
+            self.assertIn("Confirm 30 students", tg.sent[-1][1])
+            tg_msg(c, 100, "28")                              # founder corrects the number
         to_founder = [t for to, t, b in tg.sent if to == "100"]
         confirmed = next(i for i, t in enumerate(to_founder) if "Confirmed with 28 students" in t)
         card = next(i for i, t in enumerate(to_founder) if t.startswith("Post for instagram"))
@@ -82,6 +92,8 @@ class TestLoop(unittest.TestCase):
         cards = [(to, t, b) for to, t, b in tg.sent if b]
         self.assertEqual(sorted(to for to, _, _ in cards), ["100", "200"])
         self.assertIn("28 students", cards[0][1])
+        self.assertTrue(org.desk.pending()[0].media)
+        self.assertNotIn("approve:" + org.desk.pending()[0].id, cards[0][2])  # no plain Approve before the look
         approve = [b for b in cards[0][2] if b.startswith("facesok:")][0]      # a photo: the face check (ADR-0026)
 
         tg_msg(c, 300, callback=approve)                      # volunteer can't
