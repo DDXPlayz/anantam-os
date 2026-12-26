@@ -1,4 +1,4 @@
-# ADR-0026: Conversation first, rules as shortcuts
+# ADR-0029: Conversation first, rules as shortcuts
 
 Date: 2026-12-26. Status: proposed (built on branch `claude/prod-convo`; the founder reviews in the pull request).
 Changes ADR-0021 (everyday talk) and the speech-act defaults of Blueprint V2.2 section 8.
