@@ -119,6 +119,17 @@ class Conversations:
             out.pop(0)
         return out
 
+    def redact(self, clean: Callable[[object], object]) -> None:
+        """Run `clean` over everything held (stored turns, rolling summaries, what "it" refers to): an erasure
+        (ADR-0027) takes a participant's name out of the conversation memory too. `clean` may change lists, dicts and
+        turns in place and returns the cleaned value."""
+        with self._lock:
+            for store in (self.turns, self.summaries, self.refs):
+                cleaned = clean(store)
+                if cleaned is not store:
+                    store.clear()
+                    store.update(cleaned)
+
     def people(self) -> list[str]:
         return sorted(set(self.turns) | set(self.summaries) | set(self.refs))
 
