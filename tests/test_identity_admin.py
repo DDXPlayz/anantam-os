@@ -79,9 +79,9 @@ class AdminTests(unittest.TestCase):
         try:
             os.chdir(tmp)
             with mock.patch.dict(os.environ, {}, clear=True), \
-                    mock.patch.object(admin, "SERVER_ENV_FILE", str(tmp / "missing.env")):
-                with self.assertRaises(SystemExit) as stop:
-                    admin.main(["audit"])
+                    mock.patch.object(admin, "SERVER_ENV_FILE", str(tmp / "missing.env")), \
+                    self.assertRaises(SystemExit) as stop:
+                admin.main(["audit"])
             self.assertIn("AOS_DB_PATH", str(stop.exception))
         finally:
             os.chdir(cwd)
