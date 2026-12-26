@@ -74,7 +74,7 @@ while IFS=$'\t' read -r kind name path; do
   mkdir -p "$path"
   # Databases and the backups folder are not in the set; excluded names are also never deleted here.
   rsync -a --delete --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' \
-    --exclude='/backups/' --exclude='/.config/' --exclude='/.cache/' --exclude='*.restoring' \
+    --exclude='/backups/' --exclude='/.config/' --exclude='/.cache/' --exclude='*.restoring' --exclude='*.lock' \
     "$SET/files/$name/" "$path/"
   chown -R "$OWNER" "$path"
   say "    files/$name -> $path"

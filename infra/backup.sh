@@ -55,6 +55,7 @@ EXCLUDES='*.db
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite-journal
+*.lock
 /.config/
 /.cache/'
 if inside "$BACKUP_DIR" "$DATA_TREE"; then EXCLUDES="$EXCLUDES

@@ -60,7 +60,10 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
    aos.env. Passkeys need the real domain over https (PUBLIC_BASE_URL); `localhost` works for testing.
 5. With the domain: set `TELEGRAM_MODE=webhook` and `TELEGRAM_WEBHOOK_SECRET`, restart, then
    `sudo -u aos /opt/anantam/.venv/bin/python -m tools.set_webhook`.
-6. Stop the PC copy so only one PA answers.
+6. Stop the PC copy so only one PA answers: in `desktop\arthur-desktop.json` set `aosUrl` to the server's https
+   address (or set `ARTHUR_SERVER_URL`); the tray app then starts no server on the PC. As a safety net a PC copy
+   in polling mode stops polling by itself when the server's webhook is set or Telegram reports a conflict, and
+   two servers can't run on one machine (a lock file next to the database).
 7. Optional, so the Claude lane runs without your PC: install Claude Code on the server for a normal (non-root)
    user, run `claude login` there yourself, add the `anantam-lane` connector with `AOS_URL=http://127.0.0.1:8000`,
    and add the two cron lines at the top of `tools/run_lane.sh`. Allowed under your plan

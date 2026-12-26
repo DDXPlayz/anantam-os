@@ -27,9 +27,15 @@ def set_commands(token: str, http: httpx.Client) -> bool:
     return r.status_code == 200
 
 
+CONFLICTS_TO_STOP = 2         # 409s in a row before polling stops (one can be a restart race)
+
+
 class TelegramPoller:
-    def __init__(self, token: str, handle, *, client: httpx.Client | None = None) -> None:
+    def __init__(self, token: str, handle, *, client: httpx.Client | None = None, take_over: bool = False) -> None:
         self.token = token
+        self.take_over = take_over              # TELEGRAM_TAKE_OVER=1: remove another copy's webhook and poll
+        self.stopped: str | None = None         # why polling stopped for good (another copy has the bot)
+        self.conflicts = 0
         self.handle = handle                    # callable(InboundMessage) -> None, or a Future when it takes time
         self.http = client or httpx.Client(timeout=40)
         self.offset: int | None = None          # the first update Telegram should still keep for us
@@ -40,8 +46,27 @@ class TelegramPoller:
         self.handler_errors: list[str] = []     # messages our own code could not handle
 
     def start(self) -> bool:
-        """Polling and webhooks are exclusive in Telegram: remove any webhook first; register the menu.
+        """Polling and webhooks are exclusive in Telegram. A webhook that is set belongs to another copy of Arthur
+        (normally the server): stop instead of taking its messages, unless take_over. Then register the menu.
         False when Telegram can't be reached yet (the PC often starts before its network does): try again."""
+        try:
+            info = self.http.post(f"https://api.telegram.org/bot{self.token}/getWebhookInfo", json={})
+        except httpx.HTTPError:
+            self.errors += 1
+            return False
+        if info.status_code != 200:
+            self.errors += 1
+            return False
+        try:
+            result = info.json().get("result")
+        except (ValueError, AttributeError):
+            result = None
+        hook = result.get("url") if isinstance(result, dict) else ""
+        if hook and not self.take_over:
+            self.stopped = ("Telegram polling stopped: this bot has a webhook, so another copy of Arthur (probably the "
+                            "server) receives its messages. Only one copy may run. To move the bot here on purpose, "
+                            "set TELEGRAM_TAKE_OVER=1 and restart.")
+            return False
         try:
             r = self.http.post(f"https://api.telegram.org/bot{self.token}/deleteWebhook", json={})
         except httpx.HTTPError:
@@ -72,9 +97,19 @@ class TelegramPoller:
         except httpx.HTTPError:
             self.errors += 1
             return 0
+        if r.status_code == 409:
+            # Another getUpdates (a second copy of Arthur) or a webhook has the bot. Don't fight over messages.
+            self.conflicts += 1
+            self.errors += 1
+            if self.conflicts >= CONFLICTS_TO_STOP:
+                self.stopped = ("Telegram polling stopped: Telegram says another copy of Arthur is reading this bot "
+                                f"(409 conflict: {r.text[:120]}). Only one copy may run: stop the other one (the PC "
+                                "app or the server), then restart this one.")
+            return 0
         if r.status_code != 200:
             self.errors += 1
             return 0
+        self.conflicts = 0
         try:
             updates = list(r.json().get("result") or [])
         except (ValueError, AttributeError, TypeError):
