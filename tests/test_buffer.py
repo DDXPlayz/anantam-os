@@ -102,7 +102,7 @@ class TestCrossPosting(unittest.TestCase):
         org.events.subscribe("post.queued", lambda e: events.append(e.type))
         org.publisher.buffer = BufferPublisher("k", client=fake_buffer(seen))
         li = [r for r in org.desk.pending() if r.action.channel == "linkedin"][0]
-        org.desk.handle_button("dhruva", f"approve:{li.id}")
+        org.desk.handle_button("dhruva", f"facesok:{li.id}")             # photos: the face check (ADR-0026)
         self.assertIn("mode: addToQueue", seen[-1])
         self.assertEqual(org.publisher.queued[li.id], "linkedin")          # in Buffer's queue, not "published"
         self.assertEqual(events, ["post.queued"])
@@ -111,7 +111,7 @@ class TestCrossPosting(unittest.TestCase):
         exp = int(q["e"][0])
         self.assertGreater(exp, time.time() + BUFFER_LINK_TTL_SECONDS - 60)  # good for Buffer's queue, not 2 hours
         self.assertTrue(check_media_sig("s", url.path.rsplit("/", 1)[1], exp, q["s"][0]))
-        org.desk.handle_button("dhruva", f"approve:{li.id}")                # never sent twice
+        org.desk.handle_button("dhruva", f"facesok:{li.id}")                # never sent twice
         self.assertEqual(sum("createPost" in q for q in seen), 1)
 
 
