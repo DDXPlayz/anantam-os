@@ -378,6 +378,13 @@ class Publisher:
                 continue
             if r.status is ApprovalStatus.PENDING and d["by"]:         # the approval was lost with the rest
                 r.status, r.decided_by, r.action = ApprovalStatus.APPROVED, d["by"], replace(r.action, approver=d["by"])
+                # So was the face check made in the same tap (ADR-0026): a post is only written down here once each
+                # of its photos had a postable (checked) link, so the approver's look is restored with the approval.
+                # Without it, the post that is already up could never be copied to the other platforms.
+                if self.desk.unchecked_faces(r):
+                    self.desk.mark_faces_checked(r, d["by"])
+                    self.desk.audit.record(d["by"], "media.faces_checked", r.id, "restored",
+                                           "the post went out before the face check was saved")
             if d["state"] == "unsure":
                 self._manual(r, caption_of(r.draft), check=True)
             else:
