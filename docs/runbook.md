@@ -190,6 +190,6 @@ keeps no second copy.
 
 ## Every day it just runs
 
-Morning brief 08:17 · outreach 10:37 · reminders 18:43 · inbox every 20 min · photos every 2 min · reels every
+Morning brief 08:17 · outreach (one send, growth_daily) 10:41 · reminders 18:43 · inbox every 20 min · photos every 2 min · reels every
 3 min · weekly: lead scout Tue, opportunity scout Wed, social report Mon, strategy and founder report Sun,
 critic first Saturday of the month. Backups nightly at 03:17 on the server.

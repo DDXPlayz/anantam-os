@@ -223,7 +223,7 @@ def attach_growth(org, env: dict[str, str]) -> None:
                               "you approve. Send 'leads' to see the pipeline.")
 
     sched = org.scheduler
-    sched.add(Job("outreach_send", time(10, 37), run_and_deliver(org.outreach.send_due)))
+    # The morning email send is one step: growth_daily (wiring_engine, 10:41) sets the caps, then sends once.
     sched.add(Job("inbox", time(0, 0), run_and_deliver(org.outreach.read_inbox), every=timedelta(minutes=20)))
     sched.add(Job("handoff_nudges", time(17, 13), run_and_deliver(nudges)))
     sched.add(Job("opportunity_scout", time(11, 23), run_and_deliver(org.opportunities.scout), weekday=2))
