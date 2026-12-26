@@ -229,7 +229,11 @@ class Org:
         media = getattr(self, "media", None)
         paths = [media.assets[m].postable_path for m in request.media
                  if media is not None and m in media.assets and media.assets[m].postable_path]
+        conversation = getattr(self, "conversation", None)
         for person in people:
+            if conversation is not None:          # "make it shorter" / "approve it" can now mean this card
+                conversation.refer(person, "approval", request.id, f"the {action_label(request.action).lower()} "
+                                   f"draft \"{' '.join(request.draft.split())[:60]}\"")
             ids = self.chat_ids(person)
             if ids:
                 channel, chat_id = ids[0]
@@ -329,6 +333,7 @@ def save_conversation(org: Org) -> None:
         "upcoming": {k: activity_record(a) for k, a in d.pending_upcoming.items()},
         "reminded": dict(d.awaiting_reminder),
         "session": {k: [a, at] for k, (a, at) in d.recent_session.items()},
+        "maybe_report": dict(d.maybe_report),
         "notes": dict(desk.awaiting_note),
         "reasons": dict(jobs.awaiting_reason) if jobs is not None else {}})
 
@@ -354,6 +359,7 @@ def restore_conversation(org: Org) -> None:
         d.pending_upcoming.update({k: activity_from(a) for k, a in c.get("upcoming", {}).items()})
         d.awaiting_reminder.update(c.get("reminded", {}))
         d.recent_session.update({k: (a, at) for k, (a, at) in c.get("session", {}).items()})
+        d.maybe_report.update(c.get("maybe_report", {}))
         org.desk.awaiting_note.update({p: r for p, r in c.get("notes", {}).items() if r in org.desk.requests})
         org.handoffs.awaiting_reason.update({p: h for p, h in c.get("reasons", {}).items() if h in org.handoffs.items})
 

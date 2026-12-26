@@ -1,13 +1,16 @@
-"""The PA's answers to questions, research requests, instructions and ideas.
+"""The PA's answers to questions, conversation, discussion, research requests, instructions and ideas (ADR-0026).
 
-Answers come only from the organisation's own status (counts, records, the programme description); if the
-answer isn't there, the PA says so. Research uses a free model's general knowledge and says it isn't live web
-search. Instructions and ideas are filed to the right department's list so nothing is lost.
+Facts about the organisation come only from its own records (a compact slice of status and memory per message); if
+they aren't there, the PA says so and never invents them. General knowledge is allowed for explanations and advice,
+and is labelled. In discussion the PA weighs options and recommends, but never plans, schedules or assigns the
+founder's sessions. Research says it isn't live web search. Instructions and ideas are filed to the right
+department's list so nothing is lost.
 """
 from __future__ import annotations
 
 from app.config import Settings, settings
 from app.core.facts import Sensitivity
+from app.pa.conversation import fit
 from app.pa.persona import VOICE
 from app.router.policy import CallResult, Priority, Router
 
@@ -68,13 +71,41 @@ Mailbox: "mailbox" or "mailbox sponsorship" (possible leads, follow-ups, replied
 Team: "team", "team add: Name | telegram:123 | role", "team remove: Name",
   "acting founder: Name until 15/12".
 Safety: "pause posting", "pause outreach", "pause everything", "resume".
-Ideas and questions: ask me anything about Anantam's status, or "research ...".
+Talk it through: tell me what's on your mind, ask "what do you think about ...", "pros and cons of ...", "should we
+  ...?" and I'll weigh it up and recommend, from our own records and (labelled) general knowledge. "idea: ..." or
+  "what if we ..." also notes the idea for the strategist. I remember our recent conversation.
+Questions: ask me anything about Anantam's status, or "research ...".
 I never plan or schedule your sessions: those are yours."""
 
-ANSWER_PROMPT = """You are the personal assistant of the founder of {org}. Answer the question using ONLY the
-STATUS below. If the status doesn't contain the answer, say plainly that you don't have it yet and what would
-let you answer. Be brief (under 80 words). Never invent numbers. Reply in the language of the question
-(English, Hindi or Hinglish)."""
+ANSWER_PROMPT = """You are the personal assistant of the founder of {org}. Answer the question.
+Anything about {org} itself (its numbers, sessions, people, leads, partners, plans, decisions, results) comes ONLY
+from the STATUS below and the conversation so far. If it isn't there, say plainly that you don't have it yet and what
+would let you answer. Never invent numbers, names, dates or outcomes about {org}.
+A general question (how something works, what a term means, common practice) you may answer from general
+knowledge; say so briefly, e.g. "(general knowledge)". Be brief (under 100 words) unless asked for detail.
+Reply in the language of the question (English, Hindi or Hinglish)."""
+
+DISCUSS_PROMPT = """The person wants your view: an opinion, advice, a comparison, or help thinking something through.
+Engage like a trusted chief of staff in a real discussion:
+- If one missing fact would change your advice, ask exactly one short clarifying question and stop there.
+- Otherwise weigh the realistic options (two or three), say clearly which you recommend and why, and name the main
+  risk or what would change your mind. If they shared a worry, acknowledge it in a few words first.
+- What you say about {org} comes only from the STATUS and the conversation (facts, decisions, preferences, track
+  record, recent results); never invent its numbers, names, dates or outcomes. Where you lean on general knowledge
+  or common practice, say so ("generally", "(general knowledge)").
+- You may suggest ideas and give feedback, but you never plan, schedule or assign the founder's sessions or
+  programmes: those decisions are the founder's. Nothing is recorded as decided from this reply.
+- Plain sentences, no headings. Under 160 words unless asked for detail. Reply in the language of the message."""
+
+CONVERSE_PROMPT = """Reply to what they actually said, the way a thoughtful person would in conversation: listen
+first, keep it natural, and ask a question back when it helps. If they are thinking aloud, engage with the thought.
+You can't take actions in this reply: if they seem to want something done, say how to ask for it (for example
+"make a post about ..."). Never say something was done, saved or scheduled unless the NOTE says so."""
+
+IDEA_NOTE = "This idea has been saved on the strategy to-do list for the strategist's weekly round; nothing is decided."
+IDEA_PROMPT = """They offered an idea. Engage with it briefly: one thing that's promising about it, and one question
+or risk worth thinking about (using the STATUS where it helps). Mention in passing that it's been noted. Never plan
+or schedule the founder's sessions or programmes. Under 80 words."""
 
 RESEARCH_PROMPT = """You help {org}, {about}. Answer the research request
 from general knowledge in under 200 words, as short bullets. Say where facts may be out of date and name the kind
@@ -99,26 +130,53 @@ def _ask(router: Router | None, capability: str, sensitivity: Sensitivity, syste
     return None
 
 
+def _with_summary(system: str, summary: str) -> str:
+    return system + (f"\n\nEarlier in this conversation (summary):\n{summary}" if summary else "")
+
+
+def _talk(router: Router | None, capabilities: tuple[str, ...], system: str, status: str, text: str, label: str,
+          history: list[dict] | None, summary: str, max_tokens: int, note: str = "") -> str | None:
+    """One conversational call (the first capability that answers), kept under the per-call token budget."""
+    system = _with_summary(system, summary)
+    hist, status, text = fit(system, list(history or []), status, text)
+    user = f"STATUS:\n{status}\n\n" + (f"NOTE: {note}\n\n" if note else "") + f"{label}: {text}"
+    for capability in capabilities:
+        out = _ask(router, capability, Sensitivity.INTERNAL, system, user, max_tokens, history=hist)
+        if out:
+            return out
+    return None
+
+
+NO_AI = ("I can't think that one through: no AI service is answering right now. Commands still work: 'status', "
+         "'what do I have today', 'list my leads', 'reminders', 'what do we know about ...' or 'help'.")
+
+
 def answer(router: Router | None, org_name: str, status: str, question: str, who: str = "",
-           history: list[dict] | None = None) -> str:
+           history: list[dict] | None = None, summary: str = "", records: str | None = None) -> str:
     system = VOICE.format(org=org_name, address=who or "the founder") + "\n\n" + ANSWER_PROMPT.format(org=org_name)
-    out = _ask(router, "converse", Sensitivity.INTERNAL, system, f"STATUS:\n{status}\n\nQUESTION: {question}",
-               history=history)
+    out = _talk(router, ("converse",), system, status, question, "QUESTION", history, summary, 400)
     if out:
         return out
-    found = status.split("Today: ", 1)[0].strip()             # what the records say about these words, if anything
-    return ((found + "\n\n" if found else "") + "I can't think that one through: no AI service is answering right now. "
-            "From my own records I can tell you 'status', 'what do I have today', 'list my leads', 'reminders' or "
-            "'what do we know about ...'.")
+    found = (records if records is not None else status.split("Today: ", 1)[0]).strip()
+    return (found + "\n\n" if found else "") + NO_AI
 
 
 def converse(router: Router | None, org_name: str, who: str, status: str, text: str,
-             history: list[dict] | None = None) -> str | None:
+             history: list[dict] | None = None, summary: str = "", note: str = "") -> str | None:
     """Open conversation in A.R.T.H.U.R.'s voice, grounded in the real status. None when no AI route is free.
 
-    `history` holds the earlier turns of this chat (oldest first), so a follow-up like "and the second one?" works."""
-    return _ask(router, "converse", Sensitivity.INTERNAL, VOICE.format(org=org_name, address=who),
-                f"STATUS:\n{status}\n\nMESSAGE: {text}", 300, history=history)
+    `history` holds the earlier turns of this chat (oldest first), so a follow-up like "and the second one?" works;
+    `summary` covers older turns; `note` tells the model what was really done (e.g. an idea was filed)."""
+    system = VOICE.format(org=org_name, address=who) + "\n\n" + (IDEA_PROMPT if note == IDEA_NOTE else CONVERSE_PROMPT)
+    return _talk(router, ("converse",), system, status, text, "MESSAGE", history, summary, 300, note)
+
+
+def discuss(router: Router | None, org_name: str, who: str, status: str, text: str,
+            history: list[dict] | None = None, summary: str = "") -> str | None:
+    """Discussion and recommendation mode. A reasoning route first (it may be the Claude lane when it's on), then
+    the conversational routes. None when no AI route is free."""
+    system = VOICE.format(org=org_name, address=who) + "\n\n" + DISCUSS_PROMPT.format(org=org_name)
+    return _talk(router, ("reason", "converse"), system, status, text, "MESSAGE", history, summary, 450)
 
 
 def research(router: Router | None, request: str, brand: Settings = settings) -> str:

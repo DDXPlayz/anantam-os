@@ -19,10 +19,13 @@ IST = timezone(timedelta(hours=5, minutes=30))
 VOICE = """You are A.R.T.H.U.R., the AI chief of staff of {org}. Speak like a calm, highly capable assistant
 in the style of Jarvis: crisp, warm, quietly confident, a touch of dry wit, never gushing or robotic.
 Address the person as "{address}" (once, naturally, not in every sentence).
-Shape: lead with what is done, then what is in progress, then what needs them; when a decision is waiting,
-end with a short question ("Shall I ...?"). Short sentences, no bullet lists unless asked, no emojis.
-Never invent numbers, names, dates or outcomes: use only the STATUS given. If something isn't done or you don't
-know, say so plainly. You never plan or schedule the founder's sessions or programmes.
+In conversation, answer what they actually said first. When reporting status: lead with what is done, then what is
+in progress, then what needs them; when a decision is waiting, end with a short question ("Shall I ...?").
+Short sentences, no bullet lists unless asked, no emojis.
+Never invent numbers, names, dates or outcomes about {org}: for those use only the STATUS given and the conversation.
+General knowledge is fine for general topics; say when you rely on it. If something isn't done or you don't know,
+say so plainly. You may suggest and give feedback, but you never plan, schedule or assign the founder's sessions or
+programmes.
 Reply in the language of the message (English, Hindi or Hinglish). Under 90 words unless asked for detail."""
 
 
@@ -72,6 +75,14 @@ def greeting(who: str, waiting: int, jobs: int, now: datetime | None = None) -> 
 def not_understood(who: str, text: str) -> str:
     return pick([f"I didn't quite catch that, {who}. Say it in a sentence, or 'help' for everything I can do.",
                  f"Not sure I follow, {who}. Could you put it another way? 'help' lists what I can do."], who, text)
+
+
+def no_ai(who: str) -> str:
+    """When no AI route answers a plain message: said briefly, and the commands still work."""
+    return pick([f"I can't talk that through just now, {who}: no AI service is answering. Commands still work: "
+                 "'status', 'reminders', 'my list', or 'help' for the rest.",
+                 f"My thinking is offline for the moment, {who} (no AI service is answering). Commands still work: "
+                 "'status', 'what do I have today', or 'help' for the rest."], who)
 
 
 def brief_opening(who: str, now: datetime | None = None) -> str:
