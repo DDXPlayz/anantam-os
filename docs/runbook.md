@@ -70,10 +70,20 @@ Moving your PC's data: stop the PC copy, then `scp data\aos.db <server>:~/` and 
 `sudo systemctl stop aos && sudo install -o aos -g aos -m 600 ~/aos.db /var/lib/anantam/aos.db && sudo systemctl start aos`.
 
 Updating the server later: `cd ~/anantam-os && git pull && sudo bash infra/deploy.sh`. It runs the tests first
-(nothing changes if they fail), backs up the database, keeps the running code, restarts, and puts the old code
+(nothing changes if they fail), backs up every state store, keeps the running code, restarts, and puts the old code
 back by itself if `/health` does not answer within a minute. `sudo bash infra/deploy.sh --rollback` goes back
 by hand. Rehearsed on Ubuntu 24.04 (5 Dec): a good update, an update that crashes at start (rolled back), failing
 tests (stopped before any change), and a manual rollback.
+
+Backups and restore (infra/backup.sh, infra/restore.sh). Every night at 03:17 India time (21:47 UTC), and before
+every deploy, `aos-backup` saves one set in `/var/lib/anantam/backups/<stamp>-<label>/`: the main database, the
+accounts database (`identity.sqlite`: passwords, passkeys, face templates, audit), the studio library database
+(consistent copies taken while Arthur runs), and the data folder with media and the photo library (unchanged files
+are shared between sets, so a set costs only what changed). Sets are kept 14 days, never fewer than the newest 3.
+Logs: `journalctl -t aos-backup`. Off-site: install rclone, run `sudo -u aos rclone config` to add a remote, and put
+`BACKUP_REMOTE=<remote>:<bucket>` in the secret file; without it every run warns that backups are on-server only.
+To restore: `sudo aos-restore` lists the sets, `sudo aos-restore <set>` (or `latest`) checks the set, stops Arthur,
+saves what is there now as a `pre-restore` set, puts the set back, starts Arthur and waits for `/health`.
 
 Rehearsed on 5 Dec 2026 in a fresh Ubuntu 24.04 machine without a domain: the script installs everything, the
 service user starts the app, `/health` answers, the nightly backup works, and a hard kill followed by a restart
@@ -192,4 +202,4 @@ keeps no second copy.
 
 Morning brief 08:17 · outreach 10:37 · reminders 18:43 · inbox every 20 min · photos every 2 min · reels every
 3 min · weekly: lead scout Tue, opportunity scout Wed, social report Mon, strategy and founder report Sun,
-critic first Saturday of the month. Backups nightly at 03:17 on the server.
+critic first Saturday of the month. Backups nightly at 03:17 India time (21:47 UTC) on the server.

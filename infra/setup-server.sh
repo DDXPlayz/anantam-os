@@ -31,7 +31,18 @@ chmod 640 "$ENV_FILE"
 
 install -m 644 "$APP_DIR/infra/aos.service" /etc/systemd/system/aos.service
 install -m 755 "$APP_DIR/infra/backup.sh" /usr/local/bin/aos-backup
-echo "17 3 * * * aos /usr/local/bin/aos-backup" > /etc/cron.d/aos-backup
+install -m 755 "$APP_DIR/infra/restore.sh" /usr/local/bin/aos-restore
+# Nightly backup at 03:17 India time. Ubuntu's cron ignores CRON_TZ, so the line uses the server's own clock:
+# 21:47 on a UTC server (Oracle's default) is 03:17 in India (UTC+5:30, no summer time).
+case "$(date +%z)" in
+  +0000) BACKUP_AT="47 21" ;;
+  +0530) BACKUP_AT="17 3" ;;
+  *) BACKUP_AT="47 21"; echo "WARNING: this server's clock is $(date +%Z), not UTC: fix the time in /etc/cron.d/aos-backup" ;;
+esac
+cat > /etc/cron.d/aos-backup <<CRON
+# 03:17 India time (see infra/setup-server.sh). Output goes to the system log: journalctl -t aos-backup
+$BACKUP_AT * * * aos /usr/local/bin/aos-backup 2>&1 | logger -t aos-backup
+CRON
 
 # HTTPS with automatic certificates, only when a domain is ready.
 if [ -n "$DOMAIN" ]; then

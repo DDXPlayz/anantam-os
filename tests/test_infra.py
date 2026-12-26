@@ -5,7 +5,14 @@ the Caddyfile or deliberately kept closed, and the shell scripts must cover ever
 """
 from __future__ import annotations
 
+import gzip
+import os
 import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -83,6 +90,93 @@ class CaddyTests(unittest.TestCase):
         self.assertLess(CADDY.index("handle @upload"), CADDY.index("handle @open"),
                         "the upload limit must be matched before the general one")
         self.assertIn("respond 404", CADDY)
+
+
+class BackupTests(unittest.TestCase):
+    def setUp(self):
+        self.backup = (INFRA / "backup.sh").read_text(encoding="utf-8")
+        self.restore = (INFRA / "restore.sh").read_text(encoding="utf-8")
+        self.deploy = (INFRA / "deploy.sh").read_text(encoding="utf-8")
+        self.setup = (INFRA / "setup-server.sh").read_text(encoding="utf-8")
+
+    def test_every_store_is_backed_up(self):
+        for what in ["aos.db", "identity.sqlite", "STUDIO_DB_PATH", "AOS_MEDIA_DIR", "PHOTO_LIBRARY_DIR"]:
+            self.assertIn(what, self.backup, what)
+        self.assertIn("src.backup(dst)", self.backup, "databases are copied with SQLite's online backup")
+        self.assertIn("BACKUP_REMOTE", self.backup)
+        self.assertIn("rclone", self.backup)
+        self.assertIn("on-server only", self.backup)
+
+    def test_deploy_backs_up_through_the_same_script(self):
+        self.assertIn("backup.sh", self.deploy)
+
+    def test_restore_is_safe(self):
+        for step in ["systemctl stop", "systemctl start", "/health", "pre-restore"]:
+            self.assertIn(step, self.restore, step)
+
+    def test_cron_runs_at_india_time(self):
+        self.assertIn('BACKUP_AT="47 21"', self.setup, "21:47 UTC is 03:17 in India")
+        self.assertIn("$BACKUP_AT * * * aos /usr/local/bin/aos-backup", self.setup)
+        self.assertIn("aos-restore", self.setup)
+
+    @unittest.skipIf(shutil.which("bash") is None, "bash is not installed")
+    def test_scripts_parse(self):
+        for name in ["backup.sh", "restore.sh", "deploy.sh", "setup-server.sh"]:
+            r = subprocess.run(["bash", "-n", str(INFRA / name)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, name + r.stderr)
+
+
+@unittest.skipIf(shutil.which("bash") is None or shutil.which("rsync") is None or shutil.which("curl") is None,
+                 "bash, rsync and curl are needed")
+class BackupRestoreRunTests(unittest.TestCase):
+    """backup.sh then restore.sh against a throwaway data folder (systemd and the aos user stood in for)."""
+
+    def test_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            (data / "photos" / ".studio").mkdir(parents=True)
+            (data / "media").mkdir()
+            (data / ".config" / "rclone").mkdir(parents=True)
+            for db in ["aos.db", "identity.sqlite", "photos/.studio/library.db"]:
+                c = sqlite3.connect(data / db)
+                c.execute("CREATE TABLE t(x)")
+                c.execute("INSERT INTO t VALUES ('before')")
+                c.commit()
+                c.close()
+            (data / "media" / "a.jpg").write_text("img")
+            (data / ".config" / "rclone" / "rclone.conf").write_text("secret")
+            env_file = Path(tmp) / "aos.env"
+            env_file.write_text(f'AOS_DB_PATH="{data / "aos.db"}"\n')
+            env = dict(os.environ, AOS_ENV_FILE=str(env_file), DATA_DIR=str(data), AOS_PYTHON=sys.executable)
+            run = subprocess.run(["bash", str(INFRA / "backup.sh")], env=env, capture_output=True, text=True,
+                                 timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("on-server only", run.stdout)
+            (set_dir,) = [p for p in (data / "backups").iterdir() if p.name.endswith("-nightly")]
+            self.assertEqual(sorted(p.name for p in (set_dir / "db").iterdir()),
+                             ["aos.db.gz", "identity.sqlite.gz", "library.db.gz"])
+            self.assertTrue(gzip.decompress((set_dir / "db" / "identity.sqlite.gz").read_bytes()).startswith(
+                b"SQLite format 3"))
+            self.assertTrue((set_dir / "files" / "data" / "media" / "a.jpg").is_file())
+            self.assertFalse((set_dir / "files" / "data" / ".config").exists(), "rclone credentials stay out")
+            self.assertFalse((set_dir / "files" / "data" / "backups").exists())
+
+            c = sqlite3.connect(data / "aos.db")
+            c.execute("UPDATE t SET x='after'")
+            c.commit()
+            c.close()
+            (data / "media" / "a.jpg").unlink()
+            ids = f"{os.getuid()}:{os.getgid()}"
+            env.update(AOS_STOP="true", AOS_START="true", AOS_OWNER=ids, HEALTH_URL=f"file://{env_file}",
+                       AOS_BACKUP=f"bash {INFRA / 'backup.sh'}")
+            run = subprocess.run(["bash", str(INFRA / "restore.sh"), set_dir.name, "--yes"], env=env,
+                                 capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            c = sqlite3.connect(data / "aos.db")
+            self.assertEqual(c.execute("SELECT x FROM t").fetchone()[0], "before")
+            c.close()
+            self.assertTrue((data / "media" / "a.jpg").is_file())
+            self.assertTrue(any(p.name.endswith("-pre-restore") for p in (data / "backups").iterdir()))
 
 
 if __name__ == "__main__":
