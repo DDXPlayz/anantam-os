@@ -506,19 +506,27 @@ def create_app(state: AppState | None = None) -> FastAPI:
                             headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/m/{asset_id}")
-    def public_media(asset_id: str, e: int = 0, s: str = "") -> FileResponse:
-        """Short-lived signed links for Instagram to fetch images of approved posts (face-safe copies only)."""
+    def public_media(asset_id: str, e: int = 0, s: str = "", f: str = "") -> FileResponse:
+        """Short-lived signed links for Instagram to fetch images of approved posts (face-safe copies only).
+        f=ig serves the Instagram-shaped copy (centre-cropped from the face-safe file) instead."""
         from app.departments.publisher import check_media_sig
         org = state.org
         media = getattr(org, "media", None) if org is not None else None
         asset = media.assets.get(asset_id) if media is not None else None
         approved = org is not None and any(r.status.value == "approved" and asset_id in r.media
                                            for r in org.desk.requests.values())
+        variant = "ig" if f == "ig" else ""
         if (asset is None or not asset.postable_path or not approved
-                or not check_media_sig(getattr(org, "media_link_secret", ""), asset_id, e, s)):
+                or not check_media_sig(getattr(org, "media_link_secret", ""), asset_id, e, s, variant)):
             raise HTTPException(status_code=404)
-        kind = "video/mp4" if str(asset.postable_path).endswith(".mp4") else "image/jpeg"
-        return FileResponse(asset.postable_path, media_type=kind, headers={"Cache-Control": "no-store"})
+        path = asset.postable_path
+        if variant:
+            try:
+                path = media.instagram_copy(asset) or path
+            except OSError:
+                raise HTTPException(status_code=404) from None
+        kind = "video/mp4" if str(path).endswith(".mp4") else "image/jpeg"
+        return FileResponse(path, media_type=kind, headers={"Cache-Control": "no-store"})
 
     @app.get("/dashboard/export/{what}.csv")
     def export_csv(what: str, request: Request) -> PlainTextResponse:

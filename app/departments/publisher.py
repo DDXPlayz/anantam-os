@@ -22,6 +22,7 @@ from app.channels.ledger import SendLedger
 from app.core.events import Event, EventLog
 from app.core.floor import stepping_aside
 from app.departments.buffer import maybe_posted
+from app.departments.post_limits import fit_instagram_caption
 from app.gate.outbound import Gate
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus
 from app.workflows.handoffs import Handoff, HandoffDesk
@@ -29,12 +30,15 @@ from app.workflows.handoffs import Handoff, HandoffDesk
 LINK_TTL_SECONDS = 2 * 3600
 
 
-def sign_media(secret: str, asset_id: str, expires: int) -> str:
-    return hmac.new(secret.encode(), f"{asset_id}|{expires}".encode(), hashlib.sha256).hexdigest()[:40]
+def sign_media(secret: str, asset_id: str, expires: int, variant: str = "") -> str:
+    """variant "ig": the Instagram-shaped copy of the face-safe file (app/departments/post_limits.py)."""
+    msg = f"{asset_id}|{variant}|{expires}" if variant else f"{asset_id}|{expires}"
+    return hmac.new(secret.encode(), msg.encode(), hashlib.sha256).hexdigest()[:40]
 
 
-def check_media_sig(secret: str, asset_id: str, expires: int, sig: str) -> bool:
-    return bool(secret) and expires > _time.time() and hmac.compare_digest(sign_media(secret, asset_id, expires), sig)
+def check_media_sig(secret: str, asset_id: str, expires: int, sig: str, variant: str = "") -> bool:
+    return bool(secret) and expires > _time.time() and hmac.compare_digest(
+        sign_media(secret, asset_id, expires, variant), sig)
 
 
 class InstagramError(Exception):
@@ -57,6 +61,7 @@ class InstagramPublisher:
         self.host = "graph.facebook.com" if login == "facebook" else "graph.instagram.com"
         self.sleep = sleep or _time.sleep
         self._http = client
+        self.notes: list[str] = []                     # changes made so a post fits (shortened caption, ...)
 
     @property
     def audio_ready(self) -> bool:
@@ -85,22 +90,28 @@ class InstagramPublisher:
                      tries: int = 30, wait: float = 10.0) -> str:
         if not self.configured:
             raise InstagramError("instagram not configured")
-        data = {"media_type": "REELS", "video_url": video_url, "caption": caption, "share_to_feed": "true"}
+        self.notes.clear()
+        data = {"media_type": "REELS", "video_url": video_url, "caption": self._caption(caption),
+                "share_to_feed": "true"}
         if audio_id and self.audio_ready:
             data["audio_configuration"] = json.dumps({"audio_id": audio_id, "audio_volume": 100,
                                                       "video_volume": 1})
         creation = self._post(f"{self.user_id}/media", data)["id"]
-        for _ in range(tries):                         # Instagram processes the video before it can publish
+        self._wait_ready(creation, "reel", tries, wait)   # Instagram processes the video before it can publish
+        return self._post(f"{self.user_id}/media_publish", {"creation_id": creation}, posts=True)["id"]
+
+    def _wait_ready(self, creation: str, what: str, tries: int, wait: float) -> None:
+        """Wait, a bounded time, until Instagram says the container is FINISHED; publishing earlier is refused."""
+        for i in range(tries):
             status = self._get(creation, {"fields": "status_code"}).get("status_code")
             if status == "FINISHED":
-                break
+                return
             if status in ("ERROR", "EXPIRED"):
-                raise InstagramError(f"instagram: reel processing {status.lower()}")
-            with stepping_aside():                     # up to five minutes: everyone else goes on
-                self.sleep(wait)
-        else:
-            raise InstagramError("instagram: reel still processing")
-        return self._post(f"{self.user_id}/media_publish", {"creation_id": creation}, posts=True)["id"]
+                raise InstagramError(f"instagram: {what} processing {status.lower()}")
+            if i < tries - 1:
+                with stepping_aside():                 # while it waits, everyone else goes on
+                    self.sleep(wait)
+        raise InstagramError(f"instagram: {what} still processing")
 
     @property
     def http(self) -> httpx.Client:
@@ -122,18 +133,30 @@ class InstagramPublisher:
             raise maybe_posted(InstagramError(f"instagram: HTTP {r.status_code}"), posts, r)      # never echo the token
         return r.json()
 
-    def publish(self, image_urls: list[str], caption: str) -> str:
+    def _caption(self, caption: str) -> str:
+        """Within Instagram's limits (2,200 characters, 30 hashtags); what had to change is noted."""
+        fitted, notes = fit_instagram_caption(caption)
+        self.notes.extend(f"instagram: {n}" for n in notes)
+        return fitted
+
+    def publish(self, image_urls: list[str], caption: str, *, tries: int = 10, wait: float = 3.0) -> str:
         if not self.configured:
             raise InstagramError("instagram not configured")
         if not image_urls:
             raise InstagramError("instagram needs at least one image")
+        self.notes.clear()
+        caption = self._caption(caption)
         if len(image_urls) == 1:
             creation = self._post(f"{self.user_id}/media", {"image_url": image_urls[0], "caption": caption})["id"]
+            self._wait_ready(creation, "photo", tries, wait)
         else:
             children = [self._post(f"{self.user_id}/media", {"image_url": u, "is_carousel_item": "true"})["id"]
                         for u in image_urls[:10]]
+            for child in children:                     # each picture is fetched and checked before the carousel
+                self._wait_ready(child, "carousel photo", tries, wait)
             creation = self._post(f"{self.user_id}/media", {"media_type": "CAROUSEL", "children": ",".join(children),
                                                             "caption": caption})["id"]
+            self._wait_ready(creation, "carousel", tries, wait)
         return self._post(f"{self.user_id}/media_publish", {"creation_id": creation}, posts=True)["id"]
 
 
@@ -168,6 +191,8 @@ class Publisher:
         self.youtube = None                           # app.departments.platforms.YouTubeShorts (reels as Shorts)
         self.reel_audio: dict[str, dict] = {}         # request id -> the trending track chosen for that reel
         self.cross: dict[str, dict[str, str]] = {}    # request id -> platform -> post id
+        # Links to the Instagram-shaped copies of photos (aspect 4:5 to 1.91:1); None: the plain public links.
+        self.instagram_url: Callable[[str], str | None] | None = None
 
     def also_on(self, reel: bool) -> list[str]:
         """Where an approved Instagram post also goes, for the approval card."""
@@ -255,13 +280,15 @@ class Publisher:
                     self.events.publish(Event(type="post.published", source="publisher",
                                               payload={"request": r.id, "channel": r.action.channel,
                                                        "post": post_id}))
+                    self._notes(self.buffer, f"Sent {r.id} to {r.action.channel} through Buffer")
                     return post_id
                 except Exception as exc:  # BufferError or network: fall back to a person
                     self.errors.append(str(exc)[:200])
         audio = self.reel_audio.get(r.id)
         automatic = not is_reel or (audio is not None and self.instagram.audio_ready)   # reels need their sound
         if r.action.channel == "instagram" and self.instagram.configured and r.media and automatic:
-            urls = [u for u in (self.public_url(m) for m in r.media) if u]
+            link = self.public_url if is_reel or self.instagram_url is None else self.instagram_url
+            urls = [u for u in (link(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
                     post_id = self._once(r, "instagram", lambda: (
@@ -275,13 +302,22 @@ class Publisher:
                     self.gate.record_sent(r.action, _today())
                     self.events.publish(Event(type="post.published", source="publisher",
                                               payload={"request": r.id, "channel": "instagram", "post": post_id}))
+                    self._notes(self.instagram, f"Posted {r.id} on Instagram")
                     self._cross(r, caption, is_reel)
                     return post_id
                 except InstagramError as exc:
+                    self.instagram.notes.clear()
                     self.errors.append(str(exc))
         self._manual(r, caption)
         self._cross(r, caption, is_reel)
         return "manual"
+
+    def _notes(self, client, what: str) -> None:
+        """What a platform client changed so the post fits its limits, said plainly."""
+        notes, client.notes[:] = list(getattr(client, "notes", [])), []
+        if notes:
+            self.errors.append(f"{what}, but to fit its limits I {'; '.join(n.split(': ', 1)[-1] for n in notes)}."
+                               [:300])
 
     # -- once, whatever happens (ADR-0023) ---------------------------------------------------------------
     def _once(self, r: ApprovalRequest, platform: str, send: Callable[[], str]) -> str | None:

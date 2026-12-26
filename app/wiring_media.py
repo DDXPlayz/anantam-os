@@ -250,6 +250,21 @@ def attach_media(org, env: dict[str, str]) -> None:
         exp = int(_time.time()) + LINK_TTL_SECONDS
         return f"{base}/m/{asset_id}?e={exp}&s={sign_media(secret, asset_id, exp)}"
 
+    def instagram_url(asset_id: str) -> str | None:
+        """A signed link to the Instagram-shaped copy of a face-safe photo (made now, so the link serves it at once)."""
+        a = org.media.assets.get(asset_id)
+        if not (secret and base.startswith("https://") and a and a.postable_path):
+            return None
+        if a.kind != "image":
+            return public_url(asset_id)
+        try:
+            org.media.instagram_copy(a)
+        except OSError as exc:              # unreadable: no link, so the post goes to a person instead
+            org.publisher.errors.append(f"instagram copy of {asset_id}: {type(exc).__name__}")
+            return None
+        exp = int(_time.time()) + LINK_TTL_SECONDS
+        return f"{base}/m/{asset_id}?e={exp}&f=ig&s={sign_media(secret, asset_id, exp, 'ig')}"
+
     def media_paths(ids: list[str]) -> list[str]:
         return [org.media.assets[i].postable_path for i in ids
                 if i in org.media.assets and org.media.assets[i].postable_path]
@@ -260,6 +275,7 @@ def attach_media(org, env: dict[str, str]) -> None:
                                                            login=(env.get("IG_LOGIN") or "instagram").lower()),
                               media_paths=media_paths, public_url=public_url, notify_handoff=org.notify_handoff,
                               buffer=BufferPublisher(env.get("BUFFER_API_KEY")))
+    org.publisher.instagram_url = instagram_url
     from app.departments.platforms import FacebookPage, YouTubeShorts
     org.publisher.facebook = FacebookPage(env.get("FB_PAGE_ID"), env.get("FB_PAGE_TOKEN"))
     org.publisher.youtube = YouTubeShorts(env.get("YOUTUBE_CLIENT_ID"), env.get("YOUTUBE_CLIENT_SECRET"),

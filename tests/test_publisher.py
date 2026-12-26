@@ -50,9 +50,12 @@ class TestManualFallback(unittest.TestCase):
 
 class TestInstagram(unittest.TestCase):
     def test_carousel_publish_and_signed_links(self):
-        calls = []
+        calls, checked = [], []
 
         def ig(request):
+            if request.method == "GET":                # each container is checked before it is used
+                checked.append(request.url.path.rsplit("/", 1)[1])
+                return httpx.Response(200, json={"status_code": "FINISHED"})
             data = parse_qs(request.content.decode())
             calls.append((request.url.path, data))
             n = len(calls)
@@ -68,11 +71,13 @@ class TestInstagram(unittest.TestCase):
         self.assertEqual(calls[2][1]["media_type"], ["CAROUSEL"])
         self.assertEqual(calls[2][1]["children"], ["id1,id2"])
         self.assertEqual(org.publisher.published[req.id], "id4")
+        self.assertEqual(checked, ["id1", "id2", "id3"])                  # both pictures and the carousel
         self.assertEqual(org.handoffs.active(), [])
 
         # The image links Instagram fetched work, but only while signed and only for approved posts.
         url = calls[0][1]["image_url"][0]
         parsed = urlparse(url)
+        self.assertEqual(parse_qs(parsed.query)["f"], ["ig"])               # the Instagram-shaped copy
         state = AppState(Secrets("t", None, None), org.dispatcher, outbox=org.outbox, org=org)
         c = TestClient(create_app(state), base_url="https://testserver")
         self.assertEqual(c.get(parsed.path + "?" + parsed.query).status_code, 200)
@@ -163,6 +168,34 @@ class TestGateAtSendTime(unittest.TestCase):
         org.gate.caps["post"] = 5
         org.publish_planned(datetime.now(timezone.utc))
         self.assertTrue(calls and calls[-1].endswith("/media_publish"))
+
+
+class TestInstagramShape(unittest.TestCase):
+    def test_instagram_gets_signed_links_to_the_shaped_copy(self):
+        env = {"IG_USER_ID": "1784", "IG_ACCESS_TOKEN": "ig-token", "DASHBOARD_SECRET": "s",
+               "PUBLIC_BASE_URL": "https://os.example.test"}
+        org, tg, req = setup(env)
+        seen = []
+
+        def ig(request):
+            if request.method == "GET":
+                return httpx.Response(200, json={"status_code": "FINISHED"})
+            seen.append(parse_qs(request.content.decode()))
+            return httpx.Response(200, json={"id": f"id{len(seen)}"})
+        org.publisher.instagram = InstagramPublisher("1784", "ig-token",
+                                                     client=httpx.Client(transport=httpx.MockTransport(ig)))
+        org.desk.handle_button("asha", f"approve:{req.id}")
+        url = urlparse(seen[0]["image_url"][0])
+        q = parse_qs(url.query)
+        asset = url.path.rsplit("/", 1)[1]
+        self.assertEqual(q["f"], ["ig"])
+        self.assertTrue(check_media_sig("s", asset, int(q["e"][0]), q["s"][0], "ig"))
+        self.assertFalse(check_media_sig("s", asset, int(q["e"][0]), q["s"][0]))     # not valid for another file
+        from PIL import Image
+
+        from app.departments.post_limits import instagram_ratio_ok
+        with Image.open(org.media.instagram_copy(org.media.assets[asset])) as im:
+            self.assertTrue(instagram_ratio_ok(*im.size))
 
 
 class TestHelpers(unittest.TestCase):
