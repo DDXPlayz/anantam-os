@@ -96,6 +96,20 @@ class MediaStore:
             write_jpeg(blur_faces(img, boxes), safe)
             asset.blurred_path = str(safe)
 
+    def instagram_copy(self, asset: MediaAsset) -> str | None:
+        """The postable (face-safe) file in a shape Instagram accepts: itself, or a centre-cropped copy of it."""
+        src = asset.postable_path
+        if not src or asset.kind != "image":
+            return src
+        from app.departments.post_limits import fit_instagram_image
+        return fit_instagram_image(src, self.root / "safe")
+
+    def _drop_copies(self, *paths: str | None) -> None:
+        from app.departments.post_limits import instagram_copy_path
+        for p in paths:
+            if p:
+                instagram_copy_path(p, self.root / "safe").unlink(missing_ok=True)
+
     def add_reel(self, path: str, activity: str | None) -> MediaAsset:
         """Register a reel we rendered from face-safe photos (so the video itself is face-safe)."""
         data = Path(path).read_bytes()
@@ -112,6 +126,7 @@ class MediaStore:
             if (a.kind == "image" and a.faces and not a.consent_scopes and a.path and a.blurred_path
                     and now - a.created_at > timedelta(days=days) and Path(a.path).exists()):
                 Path(a.path).unlink()
+                self._drop_copies(a.path)              # its Instagram-shaped copy goes with it
                 a.path = ""
                 n += 1
         return n
@@ -123,6 +138,7 @@ class MediaStore:
             for p in (a.path, a.blurred_path):
                 if p and Path(p).exists():
                     Path(p).unlink()
+            self._drop_copies(a.path, a.blurred_path)
             self.assets.pop(a.id)
             removed.append(a.id)
         return removed

@@ -28,6 +28,8 @@ class Platform:
 
     def __call__(self, request):
         path = request.url.path
+        if request.method == "GET":                    # a container's status: ready to publish
+            return httpx.Response(200, json={"status_code": "FINISHED"})
         final = path.endswith(("/media_publish", "/feed"))
         if final and path.endswith(self.on) and isinstance(self.fail, int):
             return httpx.Response(self.fail)

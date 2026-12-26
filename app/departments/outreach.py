@@ -192,7 +192,9 @@ class Outreach:
         self.errors: list[str] = []
         self.ledger = SendLedger()              # with a database: what left, or may have (app/channels/ledger.py)
         self.review_batches = False            # D4: the founder reviews each day's emails as one batch
-        self.cleared: set[str] = set()          # review keys the founder approved in a batch
+        # D4: review key -> the exact email the founder approved in a batch ({"to", "subject", "body"}).
+        # Only these words are sent; a key with no stored words waits for the next batch.
+        self.cleared: dict[str, dict] = {}
         self.department_of: Callable[[Lead], str | None] = lambda lead: AUDIENCE_DEPARTMENT.get(lead.kind)
         # Called for each reply from a lead before it is sorted; one that returns True has dealt with it.
         self.reply_hooks: list[Callable[[Lead, InboundEmail], bool]] = []
@@ -354,7 +356,7 @@ class Outreach:
         self.gate.record_sent(OutboundAction("email", "email", recipient=lead.email), on)
         lead.touches.append({"on": sent["on"], "kind": sent["kind"], "note": sent["note"],
                              "message_id": sent["message_id"], "mailbox": sent["mailbox"]})
-        self.cleared.discard(sent["key"])
+        self.cleared.pop(sent["key"], None)
         if sent["kind"] == "email" and lead.stage is Stage.QUEUED:
             lead.stage, lead.next_on = Stage.CONTACTED, on + timedelta(days=FOLLOW_UP_GAPS[0])
         elif sent["kind"] == "follow_up" and lead.stage is Stage.CONTACTED and lead.follow_ups == sent["n"]:
@@ -393,10 +395,12 @@ class Outreach:
     def review_key(lead: Lead, kind: str) -> str:
         return f"{lead.id}:{kind}:{lead.follow_ups if kind == 'follow_up' else 0}"
 
-    def _due(self, today: date) -> list[tuple[Campaign, Lead, str, str, str]]:
-        """What would go out today, within each campaign's cap: (campaign, lead, kind, subject, body)."""
+    def _due_leads(self, today: date, keep: Callable[[Lead, str], bool] | None = None
+                   ) -> list[tuple[Campaign, Lead, str]]:
+        """Who would get an email today, within each campaign's cap: (campaign, lead, kind). Nothing is written yet.
+        keep, if given, picks which of them count (and so take a place under the cap)."""
         out = []
-        for c in list(self.campaigns.values()):            # why_line waits for a model, and others work meanwhile
+        for c in list(self.campaigns.values()):
             if c.status is not CampaignStatus.APPROVED:
                 continue
             n = 0
@@ -404,21 +408,57 @@ class Outreach:
                 if n >= c.daily_cap:
                     break
                 if lead.stage is Stage.QUEUED:
-                    out.append((c, lead, "email", fill(c.subject, lead, ""), fill(c.body, lead, self.why_line(lead))))
-                    n += 1
+                    kind = "email"
                 elif (lead.stage is Stage.CONTACTED and lead.next_on and lead.next_on <= today
                       and lead.follow_ups < 2):
-                    text = c.follow_up_1 if lead.follow_ups == 0 else c.follow_up_2
-                    out.append((c, lead, "follow_up", "Re: " + fill(c.subject, lead, ""), fill(text, lead, "")))
+                    kind = "follow_up"
+                else:
+                    continue
+                if keep is None or keep(lead, kind):
+                    out.append((c, lead, kind))
                     n += 1
         return out
 
+    def render(self, c: Campaign, lead: Lead, kind: str) -> tuple[str, str]:
+        """The words of one email: (subject, body). A first email asks a free model for the lead's line."""
+        if kind == "email":
+            return fill(c.subject, lead, ""), fill(c.body, lead, self.why_line(lead))
+        text = c.follow_up_1 if lead.follow_ups == 0 else c.follow_up_2
+        return "Re: " + fill(c.subject, lead, ""), fill(text, lead, "")
+
+    def _due(self, today: date) -> list[tuple[Campaign, Lead, str, str, str]]:
+        """What would go out today, within each campaign's cap: (campaign, lead, kind, subject, body)."""
+        return [(c, lead, kind, *self.render(c, lead, kind)) for c, lead, kind in self._due_leads(today)]
+
     def preview_due(self, today: date) -> list[dict]:
-        """Emails that still need the founder's batch review (D4), for the evening batch card."""
-        return [{"key": self.review_key(lead, kind), "campaign": c.id, "lead": lead.id, "org": lead.org,
-                 "to": lead.email, "kind": kind, "subject": subject, "body": body}
-                for c, lead, kind, subject, body in self._due(today)
-                if self.review_key(lead, kind) not in self.cleared]
+        """Emails that still need the founder's batch review (D4), for the evening batch card. Each carries the exact
+        words that will be sent if the batch is approved."""
+        out = []
+        for c, lead, kind in self._due_leads(today):        # why_line waits for a model, and others work meanwhile
+            key = self.review_key(lead, kind)
+            if self.approved_words(lead, kind) is not None:
+                continue                                    # already approved, word for word
+            subject, body = self.render(c, lead, kind)
+            out.append({"key": key, "campaign": c.id, "lead": lead.id, "org": lead.org, "to": lead.email,
+                        "kind": kind, "subject": subject, "body": body})
+        return out
+
+    def clear_batch(self, items: list[dict]) -> None:
+        """The founder approved these emails: remember each one's exact words, which are what will be sent."""
+        for i in items:
+            if i.get("key") and i.get("subject") and i.get("body"):
+                self.cleared[i["key"]] = {"to": i.get("to", ""), "subject": i["subject"], "body": i["body"]}
+
+    def unclear(self, keys) -> None:
+        for k in keys:
+            self.cleared.pop(k, None)
+
+    def approved_words(self, lead: Lead, kind: str) -> tuple[str, str] | None:
+        """The subject and body the founder approved for this email, or None (then it waits for the next batch)."""
+        a = self.cleared.get(self.review_key(lead, kind))
+        if not a or not a.get("subject") or not a.get("body") or (a.get("to") or lead.email) != lead.email:
+            return None
+        return a["subject"], a["body"]
 
     def send_due(self, now: datetime) -> int:
         today = now.date()
@@ -429,13 +469,21 @@ class Outreach:
                 lead.stage = Stage.LOST
                 lead.touches.append({"on": today.isoformat(), "kind": "closed", "note": "no reply"})
         sent = 0
-        for _c, lead, kind, subject, body in self._due(today):
+
+        def approved(lead: Lead, kind: str) -> bool:
+            return self.approved_words(lead, kind) is not None
+
+        for c, lead, kind in self._due_leads(today, approved if self.review_batches else None):
             key = self.review_key(lead, kind)
-            if self.review_batches and key not in self.cleared:
-                continue                                   # waits for the founder's batch review
+            if self.review_batches:
+                words = self.approved_words(lead, kind)    # exactly what the founder approved, never re-written
+                if words is None:
+                    continue                               # waits for the founder's batch review
+            else:
+                words = self.render(c, lead, kind)         # campaign mode: the founder approved the template
             if not self._still_due(lead, kind, key):
                 continue
-            sent += self._send(lead, subject, body, today, kind, lead.first_message_id if kind == "follow_up" else None)
+            sent += self._send(lead, *words, today, kind, lead.first_message_id if kind == "follow_up" else None)
         return sent
 
     # -- inbox ------------------------------------------------------------------------

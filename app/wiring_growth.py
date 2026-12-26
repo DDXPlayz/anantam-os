@@ -223,7 +223,7 @@ def attach_growth(org, env: dict[str, str]) -> None:
                               "you approve. Send 'leads' to see the pipeline.")
 
     sched = org.scheduler
-    sched.add(Job("outreach_send", time(10, 37), run_and_deliver(org.outreach.send_due)))
+    # The morning email send is one step: growth_daily (wiring_engine, 10:41) sets the caps, then sends once.
     sched.add(Job("inbox", time(0, 0), run_and_deliver(org.outreach.read_inbox), every=timedelta(minutes=20)))
     sched.add(Job("handoff_nudges", time(17, 13), run_and_deliver(nudges)))
     sched.add(Job("opportunity_scout", time(11, 23), run_and_deliver(org.opportunities.scout), weekday=2))
@@ -233,6 +233,8 @@ def attach_growth(org, env: dict[str, str]) -> None:
     org.dispatcher.handlers.append(lambda person, msg, text: chat_command(org, person, msg, text))
     from app.wiring_media import attach_media
     attach_media(org, env)
+    from app.wiring_tokens import attach_tokens
+    attach_tokens(org, env)
     from app.wiring_consent import apply_consents, attach_consent
     attach_consent(org)
     org.apply_consents = lambda: apply_consents(org)

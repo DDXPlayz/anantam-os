@@ -279,5 +279,74 @@ class WaitingForAI(unittest.TestCase):
         self.assertEqual(len(seen), 2)
 
 
+
+def wa_refusing(code, status=400):
+    return WhatsAppSender("tok", "555", client=mock_http(lambda r: httpx.Response(
+        status, json={"error": {"message": "x", "type": "OAuthException", "code": code, "fbtrace_id": "f"}})))
+
+
+class WhatsAppErrors(unittest.TestCase):
+    def test_bad_number_and_malformed_are_permanent(self):
+        for code in (131026, 131030, 131009, 100, 132001):
+            with self.assertRaises(SendError) as caught:
+                wa_refusing(code).send("9199", "hi")
+            self.assertTrue(caught.exception.permanent, code)
+            self.assertIn(str(code), str(caught.exception))
+            self.assertNotIn("tok", str(caught.exception))
+
+    def test_window_rate_limits_and_token_are_tried_again(self):
+        for code in (131047, 130429, 131048, 131056, 190, 131000):
+            with self.assertRaises(SendError) as caught:
+                wa_refusing(code).send("9199", "hi")
+            self.assertFalse(caught.exception.permanent, code)
+        s = WhatsAppSender("tok", "555", client=mock_http(lambda r: httpx.Response(502, text="bad gateway")))
+        with self.assertRaises(SendError) as caught:
+            s.send("9199", "hi")
+        self.assertFalse(caught.exception.permanent)
+
+    def test_template_errors_too(self):
+        with self.assertRaises(SendError) as caught:
+            wa_refusing(132001).send_template("9199", "missing_template")
+        self.assertTrue(caught.exception.permanent)
+
+    def test_a_bad_number_is_not_retried_for_ever(self):
+        env = dict(ENV, AOS_NO_ROUTER="1", AOS_DB_PATH=os.path.join(tempfile.mkdtemp(), "a.db"),
+                   TEAM_IDS="whatsapp:919900000001=dhruva", TEAM_ROLES="dhruva=founder")
+        org = build_org(Settings(), env=env, senders={"whatsapp": wa_refusing(131026)})
+        org.message("dhruva", "Brief for today")
+        org.deliver()
+        self.assertEqual(org.outbox.messages, [])                 # shown on the screens instead
+        self.assertIn("Brief for today", str(org.notices.items))
+
+
+class OutboxTrim(unittest.TestCase):
+    def test_more_than_the_saved_limit_is_said(self):
+        from app.wiring import OUTBOX_SAVED
+        from app.wiring_ops import health_issues
+
+        class Down(FakeSender):
+            def send(self, *a, **k):
+                try:
+                    raise httpx.ConnectError("down")
+                except httpx.ConnectError as exc:
+                    raise SendError("no network") from exc
+        env = dict(ENV, AOS_NO_ROUTER="1", AOS_DB_PATH=os.path.join(tempfile.mkdtemp(), "a.db"))
+        org = build_org(Settings(), env=env, senders={"telegram": Down()})
+        for n in range(OUTBOX_SAVED + 5):
+            org.outbox.send("telegram", "100", f"m{n}")
+        org.deliver()
+        self.assertEqual(org.outbox_trimmed, 5)
+        saved = org.journal.records("outbox")[0]["messages"]
+        self.assertEqual(len(saved), OUTBOX_SAVED)
+        self.assertEqual(saved[-1]["text"], f"m{OUTBOX_SAVED + 4}")
+        self.assertIn("past the 200 that survive a restart", org.delivery_errors[-1])
+        issues = health_issues(org, datetime.now(timezone.utc))
+        self.assertIn("outbox_trim", issues)
+        self.assertIn("oldest 5 would be lost", issues["outbox_trim"])
+        n = len(org.delivery_errors)
+        org.deliver()                                             # said once, not on every save
+        self.assertEqual(len([e for e in org.delivery_errors[n:] if e.startswith("outbox:")]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

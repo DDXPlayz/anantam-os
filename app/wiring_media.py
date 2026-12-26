@@ -8,7 +8,8 @@ from datetime import time, timedelta
 from app.channels.senders import SendError
 from app.voice.stt import hear
 from app.departments.buffer import BufferPublisher
-from app.departments.publisher import LINK_TTL_SECONDS, InstagramPublisher, Publisher, sign_media
+from app.departments.publisher import (BUFFER_LINK_TTL_SECONDS, LINK_TTL_SECONDS, InstagramPublisher, Publisher,
+                                       sign_media)
 from app.media.cover import BrandKit, make_cover
 from app.media.store import MediaAsset, MediaStore
 from app.channels.ledger import SendLedger
@@ -243,12 +244,27 @@ def attach_media(org, env: dict[str, str]) -> None:
     secret = env.get("MEDIA_LINK_SECRET") or env.get("DASHBOARD_SECRET") or ""
     base = (env.get("PUBLIC_BASE_URL") or "").rstrip("/")
 
-    def public_url(asset_id: str) -> str | None:
+    def public_url(asset_id: str, ttl: int = LINK_TTL_SECONDS) -> str | None:
         a = org.media.assets.get(asset_id)
         if not (secret and base.startswith("https://") and a and a.postable_path):
             return None
-        exp = int(_time.time()) + LINK_TTL_SECONDS
+        exp = int(_time.time()) + ttl
         return f"{base}/m/{asset_id}?e={exp}&s={sign_media(secret, asset_id, exp)}"
+
+    def instagram_url(asset_id: str) -> str | None:
+        """A signed link to the Instagram-shaped copy of a face-safe photo (made now, so the link serves it at once)."""
+        a = org.media.assets.get(asset_id)
+        if not (secret and base.startswith("https://") and a and a.postable_path):
+            return None
+        if a.kind != "image":
+            return public_url(asset_id)
+        try:
+            org.media.instagram_copy(a)
+        except OSError as exc:              # unreadable: no link, so the post goes to a person instead
+            org.publisher.errors.append(f"instagram copy of {asset_id}: {type(exc).__name__}")
+            return None
+        exp = int(_time.time()) + LINK_TTL_SECONDS
+        return f"{base}/m/{asset_id}?e={exp}&f=ig&s={sign_media(secret, asset_id, exp, 'ig')}"
 
     def media_paths(ids: list[str]) -> list[str]:
         return [org.media.assets[i].postable_path for i in ids
@@ -260,6 +276,9 @@ def attach_media(org, env: dict[str, str]) -> None:
                                                            login=(env.get("IG_LOGIN") or "instagram").lower()),
                               media_paths=media_paths, public_url=public_url, notify_handoff=org.notify_handoff,
                               buffer=BufferPublisher(env.get("BUFFER_API_KEY")))
+    org.publisher.instagram_url = instagram_url
+    buffer_ttl = int(float(env.get("BUFFER_LINK_TTL_HOURS") or 0) * 3600) or BUFFER_LINK_TTL_SECONDS
+    org.publisher.buffer_url = lambda asset_id: public_url(asset_id, ttl=buffer_ttl)
     from app.departments.platforms import FacebookPage, YouTubeShorts
     org.publisher.facebook = FacebookPage(env.get("FB_PAGE_ID"), env.get("FB_PAGE_TOKEN"))
     org.publisher.youtube = YouTubeShorts(env.get("YOUTUBE_CLIENT_ID"), env.get("YOUTUBE_CLIENT_SECRET"),
@@ -273,11 +292,15 @@ def attach_media(org, env: dict[str, str]) -> None:
         for d in org.journal.records("published"):
             org.publisher.published.update(d.get("map", {}))
             org.publisher.held.extend(d.get("held", []))
+            org.publisher.waiting.update(d.get("waiting", {}))
+            org.publisher.queued.update(d.get("queued", {}))
             org.publisher.reel_audio.update(d.get("audio", {}))
             org.publisher.cross.update(d.get("cross", {}))
             org.publisher.uncrossed.extend(d.get("uncrossed", []))
     org.publisher.ledger = SendLedger(org.journal, "post_out")
     org.savers.append(lambda journal: journal.put_record("published", "map", {
-        "map": org.publisher.published, "held": org.publisher.held, "audio": org.publisher.reel_audio,
+        "map": org.publisher.published, "held": org.publisher.held, "waiting": org.publisher.waiting,
+        "queued": org.publisher.queued,
+        "audio": org.publisher.reel_audio,
         "cross": org.publisher.cross, "uncrossed": org.publisher.uncrossed}))
     org.scheduler.add(Job("media_fetch", time(0, 0), lambda now: fetch(), every=timedelta(minutes=2)))
