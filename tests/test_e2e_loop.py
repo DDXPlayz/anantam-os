@@ -82,7 +82,7 @@ class TestLoop(unittest.TestCase):
         cards = [(to, t, b) for to, t, b in tg.sent if b]
         self.assertEqual(sorted(to for to, _, _ in cards), ["100", "200"])
         self.assertIn("28 students", cards[0][1])
-        approve = [b for b in cards[0][2] if b.startswith("approve:")][0]
+        approve = [b for b in cards[0][2] if b.startswith("facesok:")][0]      # a photo: the face check (ADR-0026)
 
         tg_msg(c, 300, callback=approve)                      # volunteer can't
         self.assertIn("can't approve", tg.sent[-1][1])

@@ -219,7 +219,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
         worker = getattr(org, "lane_worker", None) if org is not None else None
         if worker is not None and worker.enabled:
             async def lane_loop() -> None:
-                # Claim and finish on the organisation's thread; the slow AI call runs off it.
+                # Claim and finish on the organisation's thread; the slow AI call runs off it. Several loops run
+                # (CLAUDE_LANE_CONCURRENCY); the worker never hands two of them jobs of the same kind.
                 while True:
                     try:
                         job = await state.run(worker.claim)
@@ -232,7 +233,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
                     except Exception as exc:  # never let one bad job stop the worker
                         org.scheduler.errors.append(f"lane worker: {type(exc).__name__}: {exc}")
                         await asyncio.sleep(60)
-            tasks.append(asyncio.create_task(lane_loop()))
+            tasks += [asyncio.create_task(lane_loop()) for _ in range(worker.concurrency)]
         token = os.environ.get("TELEGRAM_BOT_TOKEN")
         if org is not None and token and os.environ.get("TELEGRAM_MODE") == "polling":
             from app.channels.telegram_poll import TelegramPoller
@@ -414,7 +415,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
     @app.post("/dashboard/approvals/{request_id}/{verb}")
     async def approval_action(request_id: str, verb: str, request: Request) -> RedirectResponse:
         person, _ = await form_action(request)
-        if state.dispatcher.desk is None or verb not in ("approve", "reject"):
+        if state.dispatcher.desk is None or verb not in ("approve", "facesok", "reject"):
             raise HTTPException(status_code=404)
 
         def act():
@@ -513,10 +514,10 @@ def create_app(state: AppState | None = None) -> FastAPI:
         org = state.org
         media = getattr(org, "media", None) if org is not None else None
         asset = media.assets.get(asset_id) if media is not None else None
-        if asset is None or not asset.postable_path or not org.access.can(person, "posts.view"):
-            raise HTTPException(status_code=404)
-        kind = "video/mp4" if str(asset.postable_path).endswith(".mp4") else "image/jpeg"
-        return FileResponse(asset.postable_path, media_type=kind,
+        if asset is None or not asset.review_path or not org.access.can(person, "posts.view"):
+            raise HTTPException(status_code=404)                 # the team reviews; the public never sees unchecked
+        kind = "video/mp4" if str(asset.review_path).endswith(".mp4") else "image/jpeg"
+        return FileResponse(asset.review_path, media_type=kind,
                             headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/m/{asset_id}")

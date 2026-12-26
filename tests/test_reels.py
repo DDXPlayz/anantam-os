@@ -71,7 +71,7 @@ class TestReelLoop(unittest.TestCase):
         reel_req = [r for r in org.desk.pending() if r.draft.startswith("Reel draft")][0]
         self.assertIn("no music yet", reel_req.draft)
         self.assertTrue(tg.videos)                                    # approvers see the actual video
-        org.desk.handle_button("asha", f"approve:{reel_req.id}")
+        org.desk.handle_button("asha", f"facesok:{reel_req.id}")
         org.deliver()
         h = [h for h in org.handoffs.active() if h.source == f"post:{reel_req.id}"][0]
         self.assertEqual(h.title, "Post this reel with a trending sound")
@@ -83,7 +83,7 @@ class TestReelLoop(unittest.TestCase):
                                  "PUBLIC_BASE_URL": "https://os.example.test"})
         org.render_reels(size=(108, 192))
         reel_req = [r for r in org.desk.pending() if r.draft.startswith("Reel draft")][0]
-        org.desk.handle_button("dhruva", f"approve:{reel_req.id}")
+        org.desk.handle_button("dhruva", f"facesok:{reel_req.id}")
         self.assertEqual(org.publisher.published[reel_req.id], "manual")
 
     def test_few_photos_no_reel(self):

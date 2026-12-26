@@ -39,6 +39,22 @@ def health_issues(org, now: datetime) -> dict[str, str]:
         if errors and errors[-1] != org._dept_errors.get(name):
             issues[name] = f"{label} had a problem: {str(errors[-1])[:200]}"
         org._dept_errors[name] = errors[-1] if errors else None
+    media = getattr(org, "media", None)
+    if media is not None and any(a.kind == "image" for a in media.assets.values()):     # photos are being handled
+        from app.media.faces import finder
+        name, why = finder()
+        if name != "yunet":
+            issues["faces"] = ("Photos are searched for faces with the older Haar finder, which misses side-on, small "
+                               f"and covered faces ({why[:160]}). Every photo still needs a person's face check "
+                               "before posting, but install YuNet so blurring catches more: on the server, run "
+                               "python -m app.identity.face_models")
+    worker = getattr(org, "lane_worker", None)
+    stuck = worker.stuck(now) if worker is not None else []
+    if stuck:
+        kinds = ", ".join(sorted({j.kind for j in stuck}))
+        why = worker.why_not_claude() or "Claude hasn't taken them yet"
+        issues["lane_waiting"] = (f"{len(stuck)} job(s) that only Claude can do have waited more than a day "
+                                  f"({kinds}). Why: {why}.")
     router = org.router
     if router is not None:
         live = [r for r in router.routes.values() if r.available and not r.paid

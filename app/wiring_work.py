@@ -399,6 +399,7 @@ def attach_work(org, context) -> None:
             ),
             f"What the founder asked for: {focus or w.title}",
             Sensitivity.INTERNAL,
+            priority=1,                    # a step of an approved goal, ahead of background scouting
         )
         return ai(job, audience=kind)
 

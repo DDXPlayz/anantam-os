@@ -29,7 +29,8 @@ from app.pa.notices import Notice, Notices
 from app.pa.reminders import Activity, ActivityStatus, due_reminders, reminder_text
 from app.pa.undo import UndoBook
 from app.router.policy import Router
-from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus, action_label, card_buttons, card_text
+from app.workflows.approvals import (FACES_NOTE, ApprovalDesk, ApprovalRequest, ApprovalStatus, action_label,
+                                    card_buttons, card_text)
 from app.workflows.lane import ClaudeLane, JobStatus, LaneJob
 from app.workflows.scheduler import Job, Scheduler
 
@@ -48,7 +49,8 @@ def lane_job_from(d: dict) -> LaneJob:
     return LaneJob(kind=d["kind"], instructions=d["instructions"], context=d["context"],
                    sensitivity=Sensitivity(d["sensitivity"]), created_at=d["created_at"],
                    status=JobStatus(d["status"]), claimed_at=d.get("claimed_at"), result=d.get("result"),
-                   id=d["id"], done_by=d.get("done_by", ""), written_by=d.get("written_by", "Claude lane"))
+                   id=d["id"], done_by=d.get("done_by", ""), written_by=d.get("written_by", "Claude lane"),
+                   priority=d.get("priority"), finished_at=d.get("finished_at"))
 
 
 def approval_from(d: dict) -> ApprovalRequest:
@@ -110,6 +112,7 @@ class Org:
     notices: Notices = field(default_factory=Notices)     # for people with no chat linked
     work: object | None = None               # app.workflows.work.WorkBoard
     undo: UndoBook = field(default_factory=UndoBook)      # what each person did last (app/wiring_undo.py)
+    lane_saved_done: set = field(default_factory=set)     # finished lane jobs already written: not re-serialised
 
     def tell_founders(self, text: str) -> None:
         for person in self.founders():
@@ -209,17 +212,23 @@ class Org:
         """Persist the records whose state changes. Facts, audit and events persist as they happen."""
         if self.journal is None:
             return
+        done = []
         with self.journal.together():
             for a in self.dispatcher.activities:
                 self.journal.put_record("activity", a.id, a)
             for r in self.desk.requests.values():
                 self.journal.put_record("approval", r.id, r)
             for j in self.lane.jobs.values():
+                if j.status is JobStatus.DONE:
+                    if j.id in self.lane_saved_done:
+                        continue                  # a finished job doesn't change: written once
+                    done.append(j.id)
                 self.journal.put_record("lane", j.id, j)
             self.journal.put_record("notices", "all", {"items": self.notices.items})
             for saver in self.savers:
                 saver(self.journal)
             save_conversation(self)
+        self.lane_saved_done.update(done)
 
     def chat_ids(self, person: str) -> list[tuple[str, str]]:
         """(channel, id) pairs for a person, Telegram first (cheaper and no 24-hour window)."""
@@ -229,13 +238,15 @@ class Org:
 
     def notify_card(self, request: ApprovalRequest, people: list[str]) -> None:
         media = getattr(self, "media", None)
-        paths = [media.assets[m].postable_path for m in request.media
-                 if media is not None and m in media.assets and media.assets[m].postable_path]
+        paths = [media.assets[m].review_path for m in request.media           # approvers look before the face check
+                 if media is not None and m in media.assets and media.assets[m].review_path]
+        check = bool(self.desk.unchecked_faces(request))
+        text = card_text(request) + (f"\n\n{FACES_NOTE}" if check else "")
         for person in people:
             ids = self.chat_ids(person)
             if ids:
                 channel, chat_id = ids[0]
-                self.outbox.send(channel, chat_id, card_text(request), card_buttons(request), media=paths)
+                self.outbox.send(channel, chat_id, text, card_buttons(request, check_faces=check), media=paths)
 
     def deliver(self) -> int:
         """Move the work board along, save, then send everything waiting through real senders, where configured."""
@@ -439,6 +450,8 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
         for d in journal.records("lane"):
             j = lane_job_from(d)
             org.lane.jobs[j.id] = j
+            if j.status is JobStatus.DONE:
+                org.lane_saved_done.add(j.id)     # already on disk as it is
     org.scheduler.add(Job("morning_brief", time(8, 17), org.morning_brief))
     org.scheduler.add(Job("strategy_weekly", time(19, 7), lambda now: (org.strategist.weekly(now), org.save_state()),
                           weekday=6))
