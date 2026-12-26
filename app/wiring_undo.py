@@ -123,7 +123,7 @@ def attach_undo(org) -> None:
         gone = sum(org.outreach.ledger.get(k) is not None for k in keys)
         if keys and gone == len(keys):
             raise CantUndo("all of those emails have already left.")
-        org.outreach.cleared.difference_update(keys)
+        org.outreach.unclear(keys)
         return f" {gone} of {len(keys)} had already gone out; the rest are held." if gone else ""
 
     @undoer("approval")
