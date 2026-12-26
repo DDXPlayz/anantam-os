@@ -233,6 +233,8 @@ def attach_growth(org, env: dict[str, str]) -> None:
     org.dispatcher.handlers.append(lambda person, msg, text: chat_command(org, person, msg, text))
     from app.wiring_media import attach_media
     attach_media(org, env)
+    from app.wiring_tokens import attach_tokens
+    attach_tokens(org, env)
     from app.wiring_consent import apply_consents, attach_consent
     attach_consent(org)
     org.apply_consents = lambda: apply_consents(org)

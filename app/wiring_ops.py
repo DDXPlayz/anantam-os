@@ -28,7 +28,7 @@ def health_issues(org, now: datetime) -> dict[str, str]:
     if len(media_errors) > seen["media"]:
         issues["media"] = f"Photo processing had a problem: {media_errors[-1][:160]}"
     for name, label in (("pr", "PR"), ("opportunities", "Opportunities"), ("partnerships", "Partnerships"),
-                        ("publisher", "Posting"), ("lane_worker", "The department worker")):
+                        ("publisher", "Posting"), ("lane_worker", "The department worker"), ("tokens", "Token check")):
         errors = getattr(getattr(org, name, None), "errors", None) or []
         if errors and errors[-1] != org._dept_errors.get(name):
             issues[name] = f"{label} had a problem: {str(errors[-1])[:200]}"
