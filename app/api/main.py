@@ -31,8 +31,10 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, field
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
+from app.api.health import Beat
+from app.api.health import check as health_check
 from app.channels import telegram, whatsapp
 from app.channels.model import Outbox
 from app.config import settings
@@ -84,6 +86,7 @@ class AppState:
     # Every change to the organisation runs here, one at a time: messages, scheduled jobs, dashboard actions and lane
     # results never change the records together. While one waits for an AI, the next goes on (app/core/floor.py).
     worker: Floor = field(default_factory=Floor)
+    beat: Beat = field(default_factory=Beat)    # when the scheduler loop last came round, for /health
 
     async def run(self, fn, *args):
         """From async code: run it when it has the floor, without blocking the event loop."""
@@ -201,11 +204,13 @@ def create_app(state: AppState | None = None) -> FastAPI:
         org = state.org
         if org is not None and os.environ.get("AOS_SCHEDULER", "1") == "1":
             async def loop() -> None:
+                state.beat.start()
                 while True:
                     try:
                         await state.run_for("(scheduler)", org.scheduler.tick, datetime.now(timezone.utc))
                     except Exception as exc:  # never let one bad tick stop the scheduler
                         org.scheduler.errors.append(f"tick: {type(exc).__name__}: {exc}")
+                    state.beat.tick()       # a tick that never returns leaves this stale, and /health says so
                     await asyncio.sleep(60)
             tasks.append(asyncio.create_task(loop()))
         worker = getattr(org, "lane_worker", None) if org is not None else None
@@ -270,8 +275,10 @@ def create_app(state: AppState | None = None) -> FastAPI:
         return RedirectResponse("/api/v1/ui", status_code=307)
 
     @app.get("/health")
-    def health() -> dict:
-        return {"ok": True}
+    def health() -> JSONResponse:
+        """Public and quick: the database opens and the scheduler is ticking, else 503 with the reason."""
+        code, body = health_check(state.beat)
+        return JSONResponse(body, status_code=code, headers={"Cache-Control": "no-store"})
 
     @app.post("/webhooks/telegram")
     async def telegram_hook(request: Request) -> dict:
