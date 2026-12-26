@@ -49,7 +49,10 @@ def attach_analyst(org, env: dict[str, str]) -> None:
         if len(picks) < 2 or not org.grid.looks:
             return picks
         def fit(asset) -> float:
-            img = read_image(asset.postable_path)
+            # Only a ranking for the card, so the version approvers see is the one to judge: before the face check
+            # (ADR-0026) a photo has no postable file yet. Nothing is posted from here; that still waits for the check.
+            path = asset.review_path
+            img = read_image(path) if path else None
             return org.grid.fit(look_of(img)) if img is not None else 0.0
         top = picks[:5]
         cover = max(top, key=fit)

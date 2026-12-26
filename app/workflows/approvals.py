@@ -81,9 +81,17 @@ def card_text(r: ApprovalRequest) -> str:
             f"\n\n{r.draft}\n\nDrafted by {r.drafted_by}.")
 
 
-def card_buttons(r: ApprovalRequest) -> list[Button]:
-    return [Button(f"approve:{r.id}", "Approve"), Button(f"changes:{r.id}", "Change"),
-            Button(f"reject:{r.id}", "Reject")]
+FACES_NOTE = ("Face check: look at every photo before approving. If no face shows that isn't covered by a "
+              "signed consent, tap 'Faces checked, approve'. If any face shows, tap Change or Reject.")
+FACES_FIRST = ("These photos haven't been checked for faces yet, and a face-finder can miss side-on, small or "
+               "covered faces. Look at each one; if none shows a face without consent, tap 'Faces checked, "
+               "approve'. Otherwise tap Change or Reject. Nothing was approved.")
+
+
+def card_buttons(r: ApprovalRequest, *, check_faces: bool = False) -> list[Button]:
+    first = (Button(f"facesok:{r.id}", "Faces checked, approve") if check_faces
+             else Button(f"approve:{r.id}", "Approve"))
+    return [first, Button(f"changes:{r.id}", "Change"), Button(f"reject:{r.id}", "Reject")]
 
 
 class ApprovalDesk:
@@ -94,6 +102,9 @@ class ApprovalDesk:
         # Graduated autonomy: given a held request, returns the person whose standing approval covers it
         # (it may also schedule the request), or None to ask as usual.
         self.autopilot: Callable[[ApprovalRequest], str | None] | None = None
+        # Face checks (ADR-0026): the request's media still waiting for a person's look, and how to record that look.
+        self.unchecked_faces: Callable[[ApprovalRequest], list[str]] = lambda r: []
+        self.mark_faces_checked: Callable[[ApprovalRequest, str], None] = lambda r, person: None
 
     def submit(self, action: OutboundAction, draft: str, drafted_by: str,
                today: date | None = None, media: list[str] | None = None) -> SubmitOutcome:
@@ -102,7 +113,7 @@ class ApprovalDesk:
             return SubmitOutcome(d)                       # DENY (fix first) or ALLOW (no approval needed)
         r = ApprovalRequest(action, draft, drafted_by, d.needs, media=list(media or []))
         self.requests[r.id] = r
-        if self.autopilot is not None and self._standing(r, today):
+        if self.autopilot is not None and not self.unchecked_faces(r) and self._standing(r, today):
             return SubmitOutcome(Decision(Result.ALLOW, ["standing approval"]), r, [])
         self.events.publish(Event(type="approval.requested", source="approvals",
                                   payload={"request": r.id, "needs": d.needs}))
@@ -145,7 +156,7 @@ class ApprovalDesk:
     def handle_button(self, person: str, button: str, today: date | None = None) -> str | None:
         """Returns a reply for the person, or None if the button isn't an approval button."""
         verb, _, rid = button.partition(":")
-        if verb not in ("approve", "reject", "changes") or not rid:
+        if verb not in ("approve", "facesok", "reject", "changes") or not rid:
             return None
         r = self.requests.get(rid)
         if r is None:
@@ -165,6 +176,14 @@ class ApprovalDesk:
             return "What should change? Reply with your note."
 
         need_strong("approving")                          # only "yes" lets something out; nothing has changed yet
+        unchecked = self.unchecked_faces(r)
+        if unchecked and verb != "facesok":
+            self.audit.record(person, "approval.approve", r.id, "refused", "photos not checked for faces")
+            return FACES_FIRST
+        if unchecked:
+            self.mark_faces_checked(r, person)
+            self.audit.record(person, "media.faces_checked", r.id, "confirmed",
+                              f"{len(unchecked)} photo(s) looked at on the approval card")
         d = self.gate.check(replace(r.action, approver=person), today, ignore_switches=True)
         r.decided_by = person
         if d.allowed:
@@ -177,8 +196,8 @@ class ApprovalDesk:
         return "Approved, but it can't go out yet: " + "; ".join(d.reasons)
 
     # Named actions for the command center's router (the kit's names); the same checks as the chat buttons.
-    def approve(self, rid: str, person: str) -> str | None:
-        return self.handle_button(person, f"approve:{rid}")
+    def approve(self, rid: str, person: str, *, faces_checked: bool = False) -> str | None:
+        return self.handle_button(person, f"{'facesok' if faces_checked else 'approve'}:{rid}")
 
     def reject(self, rid: str, person: str, reason: str = "") -> str | None:
         reply = self.handle_button(person, f"reject:{rid}")

@@ -22,6 +22,23 @@ WA_BUTTON_TITLE_MAX = 20
 WA_GRAPH_VERSION = os.environ.get("WHATSAPP_GRAPH_VERSION", "v23.0")   # re-check when the number exists
 
 
+# Meta's WhatsApp Cloud API error codes where sending the same message again can never work (the number can't get
+# WhatsApp messages, isn't allowed, or the message itself is malformed). Not here, on purpose: 131047 (outside the
+# 24-hour window: reopens when they write), rate limits (130429, 131048, 131056), 131049 (held back by Meta for now),
+# 190 (our token: fixed by renewing it) and Meta's own faults (1, 2, 131000). Docs: developers.facebook.com/docs/
+# whatsapp/cloud-api/support/error-codes (checked 26 Dec 2026).
+WA_PERMANENT = {
+    100,        # invalid parameter
+    131008,     # required parameter missing
+    131009,     # parameter value not valid (e.g. a malformed phone number)
+    131021,     # recipient is the sender's own number
+    131026,     # message undeliverable: not on WhatsApp, or can't receive it
+    131030,     # recipient not in the allowed list (test number)
+    131050,     # the person stopped marketing messages from us
+    131051,     # unsupported message type
+    132000, 132001, 132005, 132007, 132012, 132015, 132016,    # template missing, paused, disabled or mismatched
+}
+
 MESSAGE_MAX = 4096              # one text message on Telegram and on WhatsApp
 WA_CARD_MAX = 1024              # a WhatsApp message with buttons
 
@@ -156,6 +173,15 @@ class TelegramSender:
         return r.json()
 
 
+def whatsapp_error(r: httpx.Response, what: str) -> SendError:
+    """A refused WhatsApp call, with Meta's error code (never the token), marked permanent when retrying can't help."""
+    code = None
+    with contextlib.suppress(ValueError, AttributeError, TypeError):
+        code = int((r.json().get("error") or {}).get("code"))
+    detail = f"HTTP {r.status_code}" + (f", error {code}" if code is not None else "")
+    return SendError(f"{what}: {detail}", permanent=code in WA_PERMANENT)
+
+
 class WhatsAppSender:
     def __init__(self, token: str | None = None, phone_number_id: str | None = None, *,
                  client: httpx.Client | None = None) -> None:
@@ -192,7 +218,7 @@ class WhatsAppSender:
         except httpx.HTTPError as exc:
             raise SendError(f"whatsapp: {type(exc).__name__}") from exc
         if r.status_code != 200:
-            raise SendError(f"whatsapp template: HTTP {r.status_code}")
+            raise whatsapp_error(r, "whatsapp template")
         return r.json()
 
     def send(self, to: str, text: str, buttons: list[Button] | None = None) -> dict:
@@ -221,5 +247,5 @@ class WhatsAppSender:
         except httpx.HTTPError as exc:
             raise SendError(f"whatsapp: {type(exc).__name__}") from exc
         if r.status_code != 200:
-            raise SendError(f"whatsapp: HTTP {r.status_code}")
+            raise whatsapp_error(r, "whatsapp")
         return r.json()

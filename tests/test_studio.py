@@ -242,7 +242,8 @@ class TestDrafts(Base):
         self.post(f"/drafts/{d['id']}/submit", code=409)
         r = self.org.desk.requests[said["request"]]
         self.assertEqual((r.action.tier, r.action.people_in_media, len(r.media)), (2, [], 1))
-        self.org.desk.handle_button("dhruva", f"approve:{r.id}")
+        self.assertIn("checked for faces", self.org.desk.handle_button("dhruva", f"approve:{r.id}"))
+        self.org.desk.handle_button("dhruva", f"facesok:{r.id}")         # the approver looked at the board (ADR-0026)
         self.assertEqual(self.see(d["id"])["stage"], "to post")           # no account connected: a person posts it
         self.assertEqual({p["used"] for p in self.get("/photos")["photos"]}, {0, 1})
         said = (self.dir / "social-pipeline" / "pipeline" / "said.txt").read_text()
@@ -343,7 +344,7 @@ class TestDrafts(Base):
         self.assertEqual(self.see(d["id"])["stage"], "changes")
         self.post(f"/drafts/{d['id']}", {"caption": "Shorter."})
         rid = self.post(f"/drafts/{d['id']}/submit")["request"]
-        self.org.desk.handle_button("dhruva", f"approve:{rid}")
+        self.org.desk.handle_button("dhruva", f"facesok:{rid}")
         self.assertEqual(self.see(d["id"])["stage"], "planned")
         self.assertNotIn(rid, self.org.publisher.published)
 

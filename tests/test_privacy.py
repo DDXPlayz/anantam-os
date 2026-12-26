@@ -34,7 +34,7 @@ class TestPrivacy(unittest.TestCase):
         self.assertEqual(self.org.media.purge_originals(datetime.now(timezone.utc) + timedelta(days=30), 90), 0)
         self.assertEqual(self.org.media.purge_originals(datetime.now(timezone.utc) + timedelta(days=91), 90), 2)
         self.assertTrue(all(not os.path.exists(p) for p in originals))
-        self.assertTrue(all(a.postable_path and os.path.exists(a.postable_path) for a in assets))
+        self.assertTrue(all(a.review_path and os.path.exists(a.review_path) for a in assets))
 
     def test_consented_originals_kept(self):
         self.say("consent: last session | social")
@@ -56,7 +56,7 @@ class TestPrivacy(unittest.TestCase):
 
     def test_delete_after_posting_creates_takedown_job(self):
         req = self.org.desk.pending()[0]
-        self.org.desk.handle_button("asha", f"approve:{req.id}")
+        self.org.desk.handle_button("asha", f"facesok:{req.id}")         # looked at the photos, then approved
         self.org.deliver()
         r = self.say("delete photos: last session")
         self.assertIn("1 published post(s) used them", r)

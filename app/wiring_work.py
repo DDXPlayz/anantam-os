@@ -166,6 +166,8 @@ def attach_work(org, context) -> None:
     def going_out(r) -> Step:
         """An approved post, until it is out."""
         out = org.publisher.published.get(r.id)
+        if r.id in org.publisher.queued:
+            return Step(S.SCHEDULED, f"in Buffer's queue for {r.action.channel}: Buffer posts it at the next slot")
         if out == "manual":
             return with_handoff(f"post:{r.id}", "Posted by hand") or Step(S.NEEDS_PERSON, "to be posted by hand")
         if out:
@@ -397,6 +399,7 @@ def attach_work(org, context) -> None:
             ),
             f"What the founder asked for: {focus or w.title}",
             Sensitivity.INTERNAL,
+            priority=1,                    # a step of an approved goal, ahead of background scouting
         )
         return ai(job, audience=kind)
 
@@ -713,7 +716,8 @@ def attach_work(org, context) -> None:
             for h in org.handoffs.items.values()
             if h.source.startswith("post:") and h.status.value == "done"
         }
-        out = sum(1 for r in reqs if org.publisher.published.get(r.id) not in (None, "manual") or r.id in by_hand)
+        out = sum(1 for r in reqs if (org.publisher.published.get(r.id) not in (None, "manual")
+                                      and r.id not in org.publisher.queued) or r.id in by_hand)
         f = org.outreach.funnel()
         return {
             "posts drafted": len(reqs),

@@ -22,13 +22,13 @@ def attach_planner(org, context) -> None:
 
     def archive_photo() -> str | None:
         used = {m for r in org.desk.requests.values() for m in r.media}
-        options = [a for a in org.media.assets.values()
-                   if a.kind == "image" and a.postable_path and a.id not in used]
+        options = [a for a in org.media.assets.values()      # unchecked too: the card is where faces are checked
+                   if a.kind == "image" and a.review_path and a.source != "studio" and a.id not in used]
         if not options:
             return None
         if org.grid.looks:
             def fit(a) -> float:
-                img = read_image(a.postable_path)
+                img = read_image(a.review_path)
                 return org.grid.fit(look_of(img)) if img is not None else 0.0
             return max(options[:30], key=fit).id
         return min(options, key=lambda a: a.created_at).id          # the oldest: a real throwback
@@ -51,6 +51,7 @@ def attach_planner(org, context) -> None:
 
     def publish_due(now: datetime) -> int:
         n = org.publisher.finish()                # what a crash interrupted
+        n += org.publisher.retry_waiting()        # what the gate held at send time (a daily cap, a permission)
         for rid in org.planner.due(now):
             r = org.desk.requests.get(rid)
             if r is None or r.status.value in ("rejected", "blocked"):

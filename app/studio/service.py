@@ -571,7 +571,7 @@ class Studio:
         if p["faces"] is None:
             raise StudioError(f"{p['name']} hasn't been checked for faces yet.")
         work, safe = (self.lib.inner / d / f"{p['id']}.jpg" for d in ("work", "safe"))
-        if not p["faces"]:
+        if not p["faces"]:              # drawn as it is; the board can't be posted until its face check (ADR-0026)
             return work, None, False
         key = cleared_by(p, self.lib.event(p["event"]), consents)
         if key:
@@ -639,6 +639,11 @@ class Studio:
             clip = out / "reel.mp4"
             make_reel([str(self.boards / boards[0]), *(str(p["src"]) for p in photos[:7])], str(clip))
             video = clip.relative_to(self.boards).as_posix()
+        unseen = sum(1 for pid in keep if (self.lib.photo(pid) or {}).get("faces") == 0)
+        if unseen:                      # "no face found" isn't "no face": the approver looks first (ADR-0026)
+            checks.append({"level": "look", "about": "faces", "says": f"No face was found in {unseen} photo"
+                           f"{'s' if unseen != 1 else ''}, but a face-finder can miss side-on, small or covered "
+                           "faces. Whoever approves it confirms on the card that no face shows."})
         if blurred:
             checks.append({"level": "ok", "about": "faces", "says": f"Faces are blurred in {blurred} photo"
                            f"{'s' if blurred != 1 else ''}: no signed permission is recorded for "

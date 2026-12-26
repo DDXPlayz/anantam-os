@@ -13,5 +13,9 @@ A tray app that keeps Arthur listening in the background (ADR-0014).
 Settings: `desktop\arthur-desktop.json` (made on first run). `wake.act_at` and `wake.confirm_at` set how sure
 Arthur must be. Logs: tray menu, "Open logs folder".
 
+Arthur on the server: set `aosUrl` to the server's https address (or the environment variable `ARTHUR_SERVER_URL`,
+which wins). The app then only shows Arthur and never starts a second copy on this PC. It starts the local server
+only when `startServer` is true and `aosUrl` is this PC (`http://127.0.0.1:8000`, the default).
+
 Developers: `npm test` here (logic), `python -m unittest tests.test_desktop_wake tests.test_desktop_app`, and
 `node tests/e2e/notch_flow.js` against `python -m tests.e2e.notch_preview 8790 /tmp/notch-cookie`.

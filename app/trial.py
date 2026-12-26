@@ -302,7 +302,7 @@ class Trial:
         s("Lane jobs left over: the free-model fallbacks (as after the timeouts)", lambda: self.fallbacks(now))
         s("Founder approves the rest", self.approve_all)
         s("Outreach sends (to the in-memory mailbox)", lambda: [
-            self.job("email_batch", now), *self.approve_all(), self.job("outreach_send", now),
+            self.job("email_batch", now), *self.approve_all(), self.job("growth_daily", now),
             f"{len(MemorySMTP.sent)} emails captured"])
         s("Replies arrive and are sorted", self.replies)
         s("Founder gives availability; the lead picks a time", self.schedule_call)

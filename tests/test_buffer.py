@@ -79,15 +79,40 @@ class TestCrossPosting(unittest.TestCase):
                               "PUBLIC_BASE_URL": "https://os.example.test"})
         org.publisher.buffer = BufferPublisher("k", client=fake_buffer(seen))
         li = [r for r in org.desk.pending() if r.action.channel == "linkedin"][0]
-        org.desk.handle_button("dhruva", f"approve:{li.id}")
+        org.desk.handle_button("dhruva", f"facesok:{li.id}")
         self.assertEqual(org.publisher.published[li.id], "post-9")
         self.assertIn("/m/", seen[-1])
 
         org2, _ = self.setup({})
         x = [r for r in org2.desk.pending() if r.action.channel == "x"][0]
-        org2.desk.handle_button("dhruva", f"approve:{x.id}")
+        org2.desk.handle_button("dhruva", f"facesok:{x.id}")
         self.assertEqual(org2.publisher.published[x.id], "manual")
         self.assertTrue(any(h.title == "Post this on X" for h in org2.handoffs.active()))
+
+    def test_buffer_post_is_recorded_as_queued_with_long_lived_links(self):
+        import re
+        import time
+        from urllib.parse import parse_qs, urlparse
+
+        from app.departments.publisher import BUFFER_LINK_TTL_SECONDS, check_media_sig
+        seen, events = [], []
+        org, tg = self.setup({"BUFFER_API_KEY": "k", "DASHBOARD_SECRET": "s",
+                              "PUBLIC_BASE_URL": "https://os.example.test"})
+        org.events.subscribe("post.published", lambda e: events.append(e.type))
+        org.events.subscribe("post.queued", lambda e: events.append(e.type))
+        org.publisher.buffer = BufferPublisher("k", client=fake_buffer(seen))
+        li = [r for r in org.desk.pending() if r.action.channel == "linkedin"][0]
+        org.desk.handle_button("dhruva", f"facesok:{li.id}")             # photos: the face check (ADR-0026)
+        self.assertIn("mode: addToQueue", seen[-1])
+        self.assertEqual(org.publisher.queued[li.id], "linkedin")          # in Buffer's queue, not "published"
+        self.assertEqual(events, ["post.queued"])
+        url = urlparse(re.search(r'url: "([^"]+)"', seen[-1]).group(1))
+        q = parse_qs(url.query)
+        exp = int(q["e"][0])
+        self.assertGreater(exp, time.time() + BUFFER_LINK_TTL_SECONDS - 60)  # good for Buffer's queue, not 2 hours
+        self.assertTrue(check_media_sig("s", url.path.rsplit("/", 1)[1], exp, q["s"][0]))
+        org.desk.handle_button("dhruva", f"facesok:{li.id}")                # never sent twice
+        self.assertEqual(sum("createPost" in q for q in seen), 1)
 
 
 if __name__ == "__main__":

@@ -70,7 +70,65 @@ class TestMenu(unittest.TestCase):
             seen.append(req.url.path.rsplit("/", 1)[-1])
             return httpx.Response(200, json={"ok": True})
         TelegramPoller("t", lambda m: None, client=httpx.Client(transport=httpx.MockTransport(handler))).start()
-        self.assertEqual(seen, ["deleteWebhook", "setMyCommands"])
+        self.assertEqual(seen, ["getWebhookInfo", "deleteWebhook", "setMyCommands"])
+
+
+class TestOneCopyOnly(unittest.TestCase):
+    """A second Arthur (the PC while the server runs) must not fight over the bot's messages."""
+
+    @staticmethod
+    def poller(handler, **kw):
+        return TelegramPoller("t", lambda m: None, client=httpx.Client(transport=httpx.MockTransport(handler)), **kw)
+
+    def test_webhook_set_elsewhere_stops_polling_without_deleting_it(self):
+        seen = []
+
+        def handler(req):
+            name = req.url.path.rsplit("/", 1)[-1]
+            seen.append(name)
+            if name == "getWebhookInfo":
+                hook = {"url": "https://os.example.org/webhooks/telegram"}
+                return httpx.Response(200, json={"ok": True, "result": hook})
+            return httpx.Response(200, json={"ok": True})
+        p = self.poller(handler)
+        self.assertFalse(p.start())
+        self.assertIn("webhook", p.stopped)
+        self.assertNotIn("deleteWebhook", seen, "the server's webhook is left alone")
+
+    def test_take_over_on_purpose(self):
+        seen = []
+
+        def handler(req):
+            name = req.url.path.rsplit("/", 1)[-1]
+            seen.append(name)
+            if name == "getWebhookInfo":
+                return httpx.Response(200, json={"ok": True, "result": {"url": "https://old.example.org/hook"}})
+            return httpx.Response(200, json={"ok": True})
+        p = self.poller(handler, take_over=True)
+        self.assertTrue(p.start())
+        self.assertIsNone(p.stopped)
+        self.assertIn("deleteWebhook", seen)
+
+    def test_conflict_409_stops_polling(self):
+        def handler(req):
+            return httpx.Response(409, json={"ok": False, "error_code": 409,
+                                             "description": "Conflict: terminated by other getUpdates request"})
+        p = self.poller(handler)
+        self.assertEqual(p.poll_once(0), 0)
+        self.assertIsNone(p.stopped, "one 409 can be a restart race")
+        self.assertEqual(p.poll_once(0), 0)
+        self.assertIn("another copy", p.stopped)
+
+    def test_a_good_answer_resets_the_conflict_count(self):
+        answers = [409, 200, 409]
+
+        def handler(req):
+            code = answers.pop(0)
+            return httpx.Response(code, json={"ok": code == 200, "result": []})
+        p = self.poller(handler)
+        for _ in range(3):
+            p.poll_once(0)
+        self.assertIsNone(p.stopped)
 
 
 if __name__ == "__main__":

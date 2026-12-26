@@ -1,5 +1,5 @@
 'use strict';
-// Arthur in the Windows tray (ADR-0014). Starts the Arthur server (if it isn't already running) and the wake
+// Arthur in the Windows tray (ADR-0014). Starts the Arthur server (local mode only, if not running) and the wake
 // service, listens to the wake service's events, drops the notch from the top of the screen when Arthur is called,
 // and keeps the command center one click away. Closing a window hides it; Quit is in the tray menu.
 const { app, BrowserWindow, Tray, Menu, nativeImage, globalShortcut, ipcMain, screen, shell, Notification } = require('electron');
@@ -23,9 +23,9 @@ function loadConfig() {
 }
 
 // -- child processes ------------------------------------------------------------------
-function reachable(url) {
+function reachable(url) {           // any answer means a server is there (an unhealthy one answers 503)
   return new Promise(res => {
-    const req = http.get(url + '/health', r => { r.resume(); res(r.statusCode < 500); });
+    const req = http.get(url + '/health', r => { r.resume(); res(true); });
     req.on('error', () => res(false));
     req.setTimeout(1500, () => { req.destroy(); res(false); });
   });
@@ -49,7 +49,8 @@ function keepRunning(name, args, env = {}, attempt = 0) {
 }
 
 async function startServices() {
-  if (cfg.startServer && !(await reachable(cfg.aosUrl))) keepRunning('server', ['-m', 'app.run']);
+  // Only in local mode: with Arthur on the server (aosUrl or ARTHUR_SERVER_URL elsewhere) this PC runs no copy.
+  if (L.shouldStartServer(cfg) && !(await reachable(cfg.aosUrl))) keepRunning('server', ['-m', 'app.run']);
   keepRunning('wake', ['-m', 'app.desktop.service', '--config', CONFIG_PATH, '--exit-with-stdin'], { ARTHUR_WAKE_TOKEN: TOKEN });
   setTimeout(listen, 1500);
 }

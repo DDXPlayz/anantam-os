@@ -43,7 +43,7 @@ def snapshot(state, person: str) -> Snapshot:
     if desk is not None:
         approvals = [{"id": r.id, "kind": r.action.kind, "channel": r.action.channel, "tier": r.action.tier,
                       "draft": r.draft, "needs": r.needs, "can_approve": desk.access.can(person, r.needs),
-                      "media": list(r.media)}
+                      "media": list(r.media), "faces_unchecked": len(desk.unchecked_faces(r))}
                      for r in desk.pending()]
     jobs = []
     if org is not None and org.handoffs is not None:
@@ -262,8 +262,11 @@ def _job(j: dict, csrf: str) -> str:
 
 def _approval(a: dict, csrf: str) -> str:
     aid = a["id"]
+    verb, label = ("facesok", "Faces checked, approve") if a.get("faces_unchecked") else ("approve", "Approve")
+    note = ('<p class="muted">Face check: look at every photo first. Approve only if no face shows that isn\'t '
+            'covered by a signed consent.</p>' if a.get("faces_unchecked") else "")
     buttons = ("" if not a["can_approve"] else
-               f'<div class="row">{_form(f"/dashboard/approvals/{aid}/approve", csrf, "Approve", "primary")}'
+               f'{note}<div class="row">{_form(f"/dashboard/approvals/{aid}/{verb}", csrf, label, "primary")}'
                f'{_form(f"/dashboard/approvals/{aid}/reject", csrf, "Reject")}'
                f'<span class="muted">To ask for changes, use the Change button in chat.</span></div>')
     who = "" if a["can_approve"] else '<span class="tag">waiting for someone else</span>'

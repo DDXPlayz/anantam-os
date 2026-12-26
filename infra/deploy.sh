@@ -3,9 +3,9 @@
 #   cd ~/anantam-os && git pull && sudo bash infra/deploy.sh
 #   sudo bash infra/deploy.sh --rollback        go back to the code that ran before the last deploy
 #
-# Order: tests pass here first -> database backup -> keep the old code -> copy the new code -> restart ->
-# /health must answer within 60 seconds, or the old code is put back and restarted. The database itself is
-# never changed by a rollback (the backup is there if a person decides to restore it).
+# Order: tests pass here first -> backup of every state store (infra/backup.sh) -> keep the old code -> copy the
+# new code -> restart -> /health must answer within 60 seconds, or the old code is put back and restarted. The data
+# itself is never changed by a rollback (the backup set is there if a person decides to restore it: aos-restore).
 set -euo pipefail
 
 APP_DIR=${APP_DIR:-/opt/anantam}
@@ -47,12 +47,14 @@ say "1/5 tests on the new code"
 env -i PATH=/usr/bin:/bin HOME=/tmp "$PY" -m unittest discover -s tests >/tmp/aos-deploy-tests.log 2>&1 \
   || { say "Tests failed; nothing changed. See /tmp/aos-deploy-tests.log"; exit 1; }
 
-say "2/5 database backup"
-STAMP=$(date +%Y%m%d-%H%M%S)
-if [ -f "$DATA_DIR/aos.db" ]; then
-  sqlite3 "$DATA_DIR/aos.db" ".backup '$DATA_DIR/backups/pre-deploy-$STAMP.db'"
-  say "    $DATA_DIR/backups/pre-deploy-$STAMP.db"
+say "2/5 backup of every state store (databases, accounts, studio library, media, photos)"
+if [ -z "${AOS_BACKUP:-}" ]; then        # the scripts from this checkout, so a fixed backup is used at once
+  install -m 755 infra/backup.sh /usr/local/bin/aos-backup
+  install -m 755 infra/restore.sh /usr/local/bin/aos-restore
 fi
+BACKUP=${AOS_BACKUP:-runuser -u aos -- /usr/local/bin/aos-backup}
+export DATA_DIR
+$BACKUP pre-deploy || { say "Backup failed; nothing changed."; exit 1; }
 
 say "3/5 keeping the running code at $PREV_DIR"
 rsync -a --delete --exclude .venv "$APP_DIR/" "$PREV_DIR/"

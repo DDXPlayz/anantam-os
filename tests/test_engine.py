@@ -265,3 +265,44 @@ class TestRenewal(Base):
         self.assertTrue(renewal_check({"sent": 400, "replied": 6, "opted_out": 2}, 0)[0])
         self.assertTrue(renewal_check({"sent": 50, "replied": 0, "opted_out": 0}, 1)[0])
         self.assertFalse(renewal_check({"sent": 50, "replied": 9, "opted_out": 0}, 2)[0])
+
+
+class TestOneMorningSend(unittest.TestCase):
+    """Emails go out from one scheduled step each morning, not two."""
+
+    def test_only_one_scheduled_job_sends_email(self):
+        from unittest import mock
+
+        from app.departments.outreach import Outreach
+        calls = []
+        env = dict(ENV, EMAIL_REVIEW="campaign", AOS_NO_ROUTER="1",
+                   AOS_DB_PATH=os.path.join(tempfile.mkdtemp(), "a.db"), OUTREACH_EMAIL="o@anantam.example",
+                   OUTREACH_APP_PASSWORD="app-pass")
+        with mock.patch.object(Outreach, "send_due", lambda self, now: calls.append(now) or 0):
+            org = build_org(Settings(), env=env, senders={"telegram": FakeSender()})
+            senders = []
+            for job in org.scheduler.jobs:
+                if job.every is not None:
+                    continue
+                before = len(calls)
+                try:
+                    job.run(datetime(2026, 12, 3, 5, 30, tzinfo=timezone.utc))
+                except Exception:  # noqa: S112 - only which jobs send matters here
+                    continue
+                if len(calls) > before:
+                    senders.append(job.name)
+        self.assertEqual(senders, ["growth_daily"])
+
+    def test_a_failed_plan_still_sends_once(self):
+        from unittest import mock
+
+        from app.departments.outreach import Outreach
+        calls = []
+        env = dict(ENV, EMAIL_REVIEW="campaign", AOS_NO_ROUTER="1",
+                   AOS_DB_PATH=os.path.join(tempfile.mkdtemp(), "a.db"))
+        with mock.patch.object(Outreach, "send_due", lambda self, now: calls.append(now) or 0):
+            org = build_org(Settings(), env=env, senders={"telegram": FakeSender()})
+            org.outreach.smtp.capacity = mock.Mock(side_effect=RuntimeError("boom"))
+            org.growth_daily(datetime(2026, 12, 3, 5, 30, tzinfo=timezone.utc))
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any("growth plan: RuntimeError" in e for e in org.outreach.errors))

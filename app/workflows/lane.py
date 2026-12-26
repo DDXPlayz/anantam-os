@@ -41,6 +41,25 @@ class LaneJob:
     id: str = field(default_factory=lambda: secrets.token_hex(6))
     written_by: str = "Claude lane"   # who really wrote the result; anything else is shown on the draft
     done_by: str = ""             # "claude", "free:<route>" (lane worker fallback), or "" (MCP bridge / unknown)
+    priority: int | None = None   # lower goes first; None: by kind (KIND_PRIORITY)
+    finished_at: datetime | None = None
+
+
+# Who goes first when the lane is busy (lower first; the oldest first within a level):
+#   0  a person asked and is waiting (a post asked for in chat, a "Change", a studio draft, a letter, an application)
+#   1  approved campaigns and goals, and a session someone just reported
+#   2  routine work on a schedule (weekly strategy, content plan, critiques, reviews, briefs, stories)
+#   3  background research (trends, opportunity searches, lead scouting)
+KIND_PRIORITY = {
+    "social.post": 0, "social.revise": 0, "social.studio": 0, "outreach.letter": 0, "opportunity.pack": 0,
+    "outreach.campaign": 1, "strategy.plan": 1, "pr.angles": 1, "social.caption": 1,
+    "social.trends": 3, "opportunity.research": 3, "growth.leads": 3,
+}
+ROUTINE = 2
+
+
+def rank(job: LaneJob) -> int:
+    return job.priority if job.priority is not None else KIND_PRIORITY.get(job.kind, ROUTINE)
 
 
 def lane_author(job: LaneJob) -> str:
@@ -65,10 +84,11 @@ class ClaudeLane:
     def on_result(self, kind: str, handler: Callable[[LaneJob], None]) -> None:
         self.handlers[kind] = handler
 
-    def submit(self, kind: str, instructions: str, context: str, sensitivity: Sensitivity) -> LaneJob:
+    def submit(self, kind: str, instructions: str, context: str, sensitivity: Sensitivity, *,
+               priority: int | None = None) -> LaneJob:
         if sensitivity not in ALLOWED:
             raise LaneError(f"{sensitivity.value} data may not enter the Claude lane")
-        job = LaneJob(kind, instructions, context, sensitivity)
+        job = LaneJob(kind, instructions, context, sensitivity, priority=priority)
         self.jobs[job.id] = job
         return job
 
@@ -76,7 +96,8 @@ class ClaudeLane:
         return [j for j in self.jobs.values() if j.status is JobStatus.QUEUED]
 
     def claim_next(self, eligible: Callable[[LaneJob], bool] | None = None) -> LaneJob | None:
-        """The oldest queued job (that `eligible` accepts, if given), marked claimed."""
+        """The most urgent queued job, oldest first within its level (that `eligible` accepts, if given),
+        marked claimed."""
         if self.paused:
             return None
         now = self.clock()
@@ -84,10 +105,20 @@ class ClaudeLane:
             if j.status is JobStatus.CLAIMED and j.claimed_at and now - j.claimed_at > CLAIM_TIMEOUT:
                 j.status, j.claimed_at = JobStatus.QUEUED, None
         nxt = min((j for j in self.queued() if eligible is None or eligible(j)),
-                  key=lambda j: j.created_at, default=None)
+                  key=lambda j: (rank(j), j.created_at), default=None)
         if nxt is not None:
             nxt.status, nxt.claimed_at = JobStatus.CLAIMED, now
         return nxt
+
+    def prune(self, keep_days: int, keep: set[str] | None = None) -> list[str]:
+        """Drop finished jobs older than `keep_days` (by when they finished; by when they were made for jobs saved
+        before that was recorded), except the ids in `keep`. Returns the dropped ids."""
+        cut = self.clock() - timedelta(days=keep_days)
+        old = [j.id for j in self.jobs.values() if j.status is JobStatus.DONE and j.id not in (keep or set())
+               and (j.finished_at or j.created_at) < cut]
+        for jid in old:
+            del self.jobs[jid]
+        return old
 
     def release(self, job_id: str) -> None:
         """Put a claimed job back in the queue (the worker couldn't do it now)."""
@@ -102,6 +133,7 @@ class ClaudeLane:
         if job.status is JobStatus.DONE:
             raise LaneError("job already completed")
         job.status, job.result, job.written_by = JobStatus.DONE, result.strip(), written_by
+        job.finished_at = self.clock()
         handler = self.handlers.get(job.kind)
         if handler is not None:
             handler(job)

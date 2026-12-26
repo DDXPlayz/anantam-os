@@ -239,8 +239,8 @@ def build_adapters(*, client: httpx.Client | None = None,
     if (env if env is not None else os.environ).get("CLAUDE_LANE_DIRECT") == "1":
         # Direct calls to the founder's Claude plan (Agent SDK, capped). Off by default: the claude-lane route
         # outranks the free models, so without this switch Claude work goes through the queued lane only.
-        from app.router.claude_lane_sdk import Budget, claude_lane_adapter
-        adapters["claude_lane"] = claude_lane_adapter(Budget.from_env(env))
+        from app.router.claude_lane_sdk import claude_lane_adapter, shared_budget
+        adapters["claude_lane"] = claude_lane_adapter(shared_budget(env))   # one daily cap with the lane jobs
     return adapters
 
 

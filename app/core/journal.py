@@ -2,6 +2,9 @@
 
 - facts, audit and events are append-only tables: the database itself refuses UPDATE and DELETE.
 - records holds things whose state changes (approvals, activities), keyed by kind and id.
+- One controlled exception (ADR-0027): a recorded erasure (a guardian withdrawing a child's data) may overwrite the
+  rows it names with a tombstone, {"erased": "<erasure id>"}. The database refuses any other change, and erasures
+  and erased_rows are append-only themselves: who asked, when and why stays, the erased content doesn't.
 The PostgreSQL schema in db/migrations follows the same shape; switching later is a data copy.
 """
 from __future__ import annotations
@@ -12,6 +15,7 @@ import enum
 import json
 import sqlite3
 import threading
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Any
 
@@ -24,8 +28,27 @@ CREATE TABLE IF NOT EXISTS audit  (seq INTEGER PRIMARY KEY AUTOINCREMENT, body T
 CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, type TEXT, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL,
                                     PRIMARY KEY (kind, id));
+CREATE TABLE IF NOT EXISTS erasures (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+                                     body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS erased_rows (erasure TEXT NOT NULL, tbl TEXT NOT NULL, row INTEGER NOT NULL,
+                                        PRIMARY KEY (tbl, row));
 """
 APPEND_ONLY = ["facts", "audit", "events"]
+ERASURE_LEDGERS = ["erasures", "erased_rows"]
+KEEP_COLUMNS = {"facts": ("id",), "audit": (), "events": ("id", "type")}
+TOMBSTONE = '{"erased": "'
+
+
+def tombstone(erasure_id: str) -> str:
+    return TOMBSTONE + erasure_id + '"}'
+
+
+def _update_guard(t: str) -> str:
+    """An UPDATE is allowed only to the tombstone of the erasure recorded for that very row."""
+    keep = "".join(f" AND NEW.{c} IS OLD.{c}" for c in KEEP_COLUMNS[t])
+    return (f"CREATE TRIGGER {t}_no_update BEFORE UPDATE ON {t} WHEN NOT (NEW.seq IS OLD.seq{keep} AND NEW.body IS "  # noqa: S608 (fixed table names)
+            f"('{TOMBSTONE}' || (SELECT erasure FROM erased_rows WHERE tbl = '{t}' AND row = OLD.seq) || '\"}}')) "
+            f"BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END")
 
 
 def _default(o: Any) -> Any:
@@ -81,6 +104,16 @@ class Journal:
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript(SCHEMA)
         for t in APPEND_ONLY:
+            self.db.execute(f"CREATE TRIGGER IF NOT EXISTS {t}_no_delete BEFORE DELETE ON {t} "
+                            f"BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END")
+            want = _update_guard(t)
+            have = self.db.execute("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+                                   (f"{t}_no_update",)).fetchone()
+            if have is None or have[0] != want:           # a database made before erasures (ADR-0027): replace it
+                with self.together():
+                    self.db.execute(f"DROP TRIGGER IF EXISTS {t}_no_update")
+                    self.db.execute(want)
+        for t in ERASURE_LEDGERS:
             for op in ("UPDATE", "DELETE"):
                 self.db.execute(f"CREATE TRIGGER IF NOT EXISTS {t}_no_{op.lower()} BEFORE {op} ON {t} "
                                 f"BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END")
@@ -99,14 +132,15 @@ class Journal:
             self.db.execute("INSERT INTO events (id, type, body) VALUES (?, ?, ?)", (e.id, e.type, dumps(e)))
 
     def facts(self) -> list[Fact]:
-        return [fact_from(json.loads(b)) for (b,) in self.db.execute("SELECT body FROM facts ORDER BY seq")]
+        return [fact_from(json.loads(b)) for (b,) in self.db.execute(
+            "SELECT body FROM facts WHERE body NOT LIKE ? ORDER BY seq", (TOMBSTONE + "%",))]
 
     def audit(self) -> list[AuditEntry]:
-        return [audit_from(json.loads(b)) for (b,) in self.db.execute("SELECT body FROM audit ORDER BY seq")]
+        return [audit_from(json.loads(b)) for (b,) in self.db.execute(
+            "SELECT body FROM audit WHERE body NOT LIKE ? ORDER BY seq", (TOMBSTONE + "%",))]
 
     def events(self, limit: int | None = None) -> list[Event]:
-        q = "SELECT body FROM events ORDER BY seq"
-        rows = list(self.db.execute(q))
+        rows = list(self.db.execute("SELECT body FROM events WHERE body NOT LIKE ? ORDER BY seq", (TOMBSTONE + "%",)))
         if limit is not None:
             rows = rows[-limit:]
         return [event_from(json.loads(b)) for (b,) in rows]
@@ -147,6 +181,46 @@ class Journal:
     def records(self, kind: str) -> list[dict]:
         return [json.loads(b, object_hook=lambda d: _dt(d) if "__dt__" in d else d)
                 for (b,) in self.db.execute("SELECT body FROM records WHERE kind = ? ORDER BY rowid", (kind,))]
+
+    # -- erasure (ADR-0027) -----------------------------------------------------
+    def erase(self, erasure_id: str, record: dict, matches: Callable[[str], bool],
+              redact: Callable[[Any], Any]) -> dict[str, int]:
+        """In one write: record the erasure, tombstone every ledger row `matches` finds, and redact matching mutable
+        records (`redact` takes the decoded record and returns it cleaned). `record` must hold no erased content.
+        Returns how many rows of each kind were changed."""
+        counts: dict[str, int] = {}
+        with self.together():
+            self.db.execute("INSERT INTO erasures (id, body) VALUES (?, ?)", (erasure_id, dumps(record)))
+            for t in APPEND_ONLY:
+                hit = [seq for seq, body in self.db.execute(f"SELECT seq, body FROM {t} WHERE body NOT LIKE ?",  # noqa: S608
+                                                            (TOMBSTONE + "%",)) if matches(body)]
+                for seq in hit:
+                    self.db.execute("INSERT INTO erased_rows (erasure, tbl, row) VALUES (?, ?, ?)",
+                                    (erasure_id, t, seq))
+                    self.db.execute(f"UPDATE {t} SET body = ? WHERE seq = ?",  # noqa: S608 (APPEND_ONLY names)
+                                    (tombstone(erasure_id), seq))
+                counts[t] = len(hit)
+            n = 0
+            for kind, rid, body in list(self.db.execute("SELECT kind, id, body FROM records")):
+                if not matches(body):
+                    continue
+                clean = dumps(redact(json.loads(body, object_hook=lambda d: _dt(d) if "__dt__" in d else d)))
+                self.db.execute("UPDATE records SET body = ? WHERE kind = ? AND id = ?", (clean, kind, rid))
+                self._saved[(kind, rid)] = clean          # the cache of what was written mustn't keep it either
+                n += 1
+            counts["records"] = n
+        return counts
+
+    def still_mentioning(self, matches: Callable[[str], bool]) -> list[str]:
+        """Where anything that `matches` is still stored: "facts", "records:<kind>", ... (for the erasure report)."""
+        out = [t for t in APPEND_ONLY
+               if any(matches(b) for (b,) in self.db.execute(f"SELECT body FROM {t}"))]  # noqa: S608 (fixed names)
+        out += sorted({f"records:{k}" for k, b in self.db.execute("SELECT kind, body FROM records") if matches(b)})
+        return out
+
+    def erasures(self) -> list[dict]:
+        return [json.loads(b, object_hook=lambda d: _dt(d) if "__dt__" in d else d)
+                for (b,) in self.db.execute("SELECT body FROM erasures ORDER BY seq")]
 
     def backup_to(self, path: str) -> None:
         """Consistent copy while running (for the nightly backup job)."""

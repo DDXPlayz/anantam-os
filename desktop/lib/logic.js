@@ -8,9 +8,12 @@ const DEFAULTS = {
   wake: { phrase: 'arthur', port: 8765, mic_on: true, act_at: 0.8, confirm_at: 0.55 },
 };
 
-function mergeConfig(raw, appDir) {
+// ARTHUR_SERVER_URL (environment) wins over aosUrl in the settings file: point it at the Oracle server and this PC
+// only shows Arthur, it never runs a second copy (two copies would both poll Telegram and send every brief twice).
+function mergeConfig(raw, appDir, env = process.env) {
   const cfg = Object.assign({}, DEFAULTS, raw || {});
   cfg.wake = Object.assign({}, DEFAULTS.wake, (raw && raw.wake) || {});
+  if (env && env.ARTHUR_SERVER_URL) cfg.aosUrl = env.ARTHUR_SERVER_URL;
   cfg.aosUrl = String(cfg.aosUrl).replace(/\/+$/, '');
   const u = new URL(cfg.aosUrl);                       // throws on a bad address: better at start than later
   if (!['http:', 'https:'].includes(u.protocol)) throw new Error('aosUrl must be http or https');
@@ -18,6 +21,13 @@ function mergeConfig(raw, appDir) {
   if (!cfg.python) cfg.python = pythonIn(cfg.repoDir, process.platform);
   return cfg;
 }
+
+// Local mode only: a server is started on this PC when the settings ask for it AND Arthur's address is this PC.
+function isLocalUrl(url) {
+  try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname); } catch (_) { return false; }
+}
+
+function shouldStartServer(cfg) { return Boolean(cfg.startServer) && isLocalUrl(cfg.aosUrl); }
 
 function pythonIn(repoDir, platform) {
   return platform === 'win32' ? path.join(repoDir, '.venv', 'Scripts', 'python.exe')
@@ -59,4 +69,4 @@ function sameOrigin(url, aosUrl) {
   try { return new URL(url).origin === new URL(aosUrl).origin; } catch (_) { return false; }
 }
 
-module.exports = { DEFAULTS, mergeConfig, pythonIn, SSEParser, notchBounds, trayState, backoff, sameOrigin };
+module.exports = { DEFAULTS, mergeConfig, isLocalUrl, shouldStartServer, pythonIn, SSEParser, notchBounds, trayState, backoff, sameOrigin };

@@ -9,6 +9,8 @@ import json
 
 import httpx
 
+from app.departments.post_limits import fit_x
+
 ENDPOINT = "https://api.buffer.com"
 
 
@@ -31,6 +33,7 @@ class BufferPublisher:
         self.api_key = api_key
         self._http = client
         self._channels: dict[str, str] | None = None
+        self.notes: list[str] = []               # changes made so a post fits (X's 280 characters)
 
     @property
     def configured(self) -> bool:
@@ -71,6 +74,9 @@ class BufferPublisher:
     def publish(self, channel: str, text: str, image_urls: list[str] | None = None) -> str:
         if not self.configured:
             raise BufferError("buffer not configured")
+        self.notes = []
+        if channel == "x":                       # X refuses a post over 280 characters (a link counts as 23)
+            text, self.notes = fit_x(text)
         service = {"x": "twitter"}.get(channel, channel)
         cid = self.channels().get(service) or self.channels().get(channel)
         if not cid:

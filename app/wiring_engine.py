@@ -249,27 +249,32 @@ def attach_engine(org, env: dict[str, str], context) -> None:
                           f"{f['meetings']} meetings, {f['won']} won. Not renewed: {reason}. "
                           "The weekly growth review will suggest what's next.")
 
-    def daily(now: datetime) -> None:
+    def plan_today(now: datetime, today: date) -> None:
         starters()
-        today = now.astimezone(IST).date()
         cap = today_capacity(today)
         active = [m for m in mandates.values() if m.status == "active"]
         for m in active:
             renewal(m, now, today)
         active = [m for m in active if m.status == "active"]
         share = cap // len(active) if active else 0
-        total = 0
         for m in active:
             c = org.outreach.campaigns.get(m.campaign_id or "")
             if c is not None and c.status is CampaignStatus.APPROVED:
                 c.daily_cap = min(m.daily, share)
-                total += c.daily_cap
             ready = sum(1 for ld in org.outreach.leads.values()
                         if ld.kind == m.audience and ld.stage in (Stage.FOUND, Stage.QUEUED))
             if ready < m.lead_target:
                 request_leads(m, min(60, m.lead_target - ready))
         # The gate's daily ceiling is the mailbox's safe capacity; mandates share it, manual campaigns fit inside.
         org.gate.caps["email"] = cap if active else org.settings.outreach_daily_cap
+
+    def daily(now: datetime) -> None:
+        """The one morning email step: share out today's capacity, then send what is due (once)."""
+        today = now.astimezone(IST).date()
+        try:
+            plan_today(now, today)
+        except Exception as exc:  # planning failed: the gate's caps from before still hold, and today's emails go
+            org.outreach.errors.append(f"growth plan: {type(exc).__name__}: {exc}"[:200])
         sent = org.outreach.send_due(now)
         if sent and state["first_send"] is None:
             state["first_send"] = today

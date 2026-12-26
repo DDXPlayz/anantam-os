@@ -47,6 +47,10 @@ def apply_consents(org) -> None:
         org.gate.consents[class_id(activity_id)] = ConsentRecord(class_id(activity_id), scopes, is_minor=True)
         for a in org.media.for_activity(f.subject):
             a.consent_scopes = sorted(scopes)
+    for a in org.media.assets.values():      # studio boards: unblurred only while every consent they show is current
+        if a.consent_keys:
+            held = [set(getattr(org.gate.consents.get(k), "scopes", ()) or ()) for k in a.consent_keys]
+            a.consent_scopes = sorted(set.intersection(*held)) if all(held) else []
 
 
 def attach_consent(org) -> None:

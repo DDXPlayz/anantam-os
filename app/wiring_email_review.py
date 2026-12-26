@@ -1,7 +1,8 @@
 """Founder decision D4: every email is reviewed at first, as one batch a day, until trust is earned.
 
 Every evening, tomorrow's emails (first emails and follow-ups, within the caps) become one approval card:
-- Approve: exactly those emails are cleared to send the next morning.
+- Approve: exactly those emails, word for word as on the card, are cleared to send the next morning. Nothing is
+  re-written at send time; an email with no approved words waits for the next batch.
 - Change: the note goes to Claude, who rewrites the campaigns in the batch. The rewritten campaign comes back
   for approval, and the next batch uses it.
 - Reject: nothing in the batch is sent; those leads come up again in the next batch.
@@ -58,9 +59,11 @@ def attach_email_review(org, env: dict[str, str]) -> None:
     if org.journal is not None:
         for d in org.journal.records("email_review"):
             batches.update(d.get("batches", {}))
-            out.cleared.update(d.get("cleared", []))
+            saved = d.get("cleared") or {}
+            if isinstance(saved, dict):            # an older save kept only keys, without the approved words:
+                out.cleared.update(saved)          # those emails wait for the next batch instead
     org.savers.append(lambda journal: journal.put_record(
-        "email_review", "state", {"batches": batches, "cleared": sorted(out.cleared)}))
+        "email_review", "state", {"batches": batches, "cleared": dict(sorted(out.cleared.items()))}))
 
     def pending_batch() -> bool:
         return any(r.action.kind == "email_batch" and r.status is ApprovalStatus.PENDING
@@ -83,7 +86,7 @@ def attach_email_review(org, env: dict[str, str]) -> None:
             return None
         batches[r.id] = items
         if r.status is ApprovalStatus.APPROVED:            # a standing approval approved it inside submit
-            out.cleared.update(i["key"] for i in items)
+            out.clear_batch(items)
         if r.status is ApprovalStatus.PENDING:
             for person in res.notify:
                 org.message(person, chat_card(items, day), card_buttons(r))
@@ -93,18 +96,18 @@ def attach_email_review(org, env: dict[str, str]) -> None:
 
     org.build_email_batch = build
 
-    def keys(e: Event) -> list[str]:
+    def items_of(e: Event) -> list[dict]:
         r = org.desk.requests.get(e.payload.get("request"))
         if r is None or r.action.kind != "email_batch":
             return []
-        return [i["key"] for i in batches.get(r.id, [])]
+        return batches.get(r.id, [])
 
     def on_approved(e: Event) -> None:
-        out.cleared.update(keys(e))
+        out.clear_batch(items_of(e))           # the exact words on the card are what will be sent
         org.save_state()
 
     def on_vetoed(e: Event) -> None:
-        out.cleared.difference_update(keys(e))
+        out.unclear(i["key"] for i in items_of(e))
         org.save_state()
 
     def on_changes(e: Event) -> None:
@@ -151,5 +154,5 @@ def attach_email_review(org, env: dict[str, str]) -> None:
         return chat_summary(mailbox_view(dept), dept)
 
     org.dispatcher.handlers.append(mailbox_handler)
-    # Evening, after the day's replies are in; the batch sends with the 10:37 outreach run.
+    # Evening, after the day's replies are in; the batch sends with the morning outreach run (wiring_engine).
     org.scheduler.add(Job("email_batch", time(19, 23), lambda now: build(now)))

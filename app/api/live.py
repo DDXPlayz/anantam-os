@@ -101,7 +101,7 @@ def build_live_router(state, talk) -> APIRouter:
     async def approval(request_id: str, verb: str, request: Request) -> dict:
         person = checked(request)
         desk = state.dispatcher.desk
-        if desk is None or verb not in ("approve", "reject") or request_id not in desk.requests:
+        if desk is None or verb not in ("approve", "facesok", "reject") or request_id not in desk.requests:
             raise HTTPException(status_code=404)
 
         def act():

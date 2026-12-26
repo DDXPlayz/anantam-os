@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import hmac
 import json
+import logging
 import os
 import threading
 import time
@@ -31,8 +32,10 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, field
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
+from app.api.health import Beat
+from app.api.health import check as health_check
 from app.channels import telegram, whatsapp
 from app.channels.model import Outbox
 from app.config import settings
@@ -44,6 +47,8 @@ from app.identity.assurance import NeedsConfirm, need_strong
 from app.media.pages import MAX_BYTES as MAX_PAGE_FILE
 from app.pa.dispatcher import Dispatcher
 from app.voice.stt import hear as hear_recording
+
+log = logging.getLogger(__name__)
 
 
 def parse_team(raw: str | None) -> dict[str, str]:
@@ -84,6 +89,7 @@ class AppState:
     # Every change to the organisation runs here, one at a time: messages, scheduled jobs, dashboard actions and lane
     # results never change the records together. While one waits for an AI, the next goes on (app/core/floor.py).
     worker: Floor = field(default_factory=Floor)
+    beat: Beat = field(default_factory=Beat)    # when the scheduler loop last came round, for /health
 
     async def run(self, fn, *args):
         """From async code: run it when it has the floor, without blocking the event loop."""
@@ -201,17 +207,20 @@ def create_app(state: AppState | None = None) -> FastAPI:
         org = state.org
         if org is not None and os.environ.get("AOS_SCHEDULER", "1") == "1":
             async def loop() -> None:
+                state.beat.start()
                 while True:
                     try:
                         await state.run_for("(scheduler)", org.scheduler.tick, datetime.now(timezone.utc))
                     except Exception as exc:  # never let one bad tick stop the scheduler
                         org.scheduler.errors.append(f"tick: {type(exc).__name__}: {exc}")
+                    state.beat.tick()       # a tick that never returns leaves this stale, and /health says so
                     await asyncio.sleep(60)
             tasks.append(asyncio.create_task(loop()))
         worker = getattr(org, "lane_worker", None) if org is not None else None
         if worker is not None and worker.enabled:
             async def lane_loop() -> None:
-                # Claim and finish on the organisation's thread; the slow AI call runs off it.
+                # Claim and finish on the organisation's thread; the slow AI call runs off it. Several loops run
+                # (CLAUDE_LANE_CONCURRENCY); the worker never hands two of them jobs of the same kind.
                 while True:
                     try:
                         job = await state.run(worker.claim)
@@ -224,11 +233,11 @@ def create_app(state: AppState | None = None) -> FastAPI:
                     except Exception as exc:  # never let one bad job stop the worker
                         org.scheduler.errors.append(f"lane worker: {type(exc).__name__}: {exc}")
                         await asyncio.sleep(60)
-            tasks.append(asyncio.create_task(lane_loop()))
+            tasks += [asyncio.create_task(lane_loop()) for _ in range(worker.concurrency)]
         token = os.environ.get("TELEGRAM_BOT_TOKEN")
         if org is not None and token and os.environ.get("TELEGRAM_MODE") == "polling":
             from app.channels.telegram_poll import TelegramPoller
-            poller = TelegramPoller(token, state.take)
+            poller = TelegramPoller(token, state.take, take_over=os.environ.get("TELEGRAM_TAKE_OVER") == "1")
 
             async def poll() -> None:
                 started = False
@@ -243,6 +252,10 @@ def create_app(state: AppState | None = None) -> FastAPI:
                     except Exception as exc:  # never let one bad answer make A.R.T.H.U.R. deaf until a restart
                         poller.errors += 1
                         org.scheduler.errors.append(f"telegram: {type(exc).__name__}: {exc}"[:300])
+                    if poller.stopped:          # another copy has the bot: say so loudly, and stop for good
+                        log.error("%s", poller.stopped)
+                        org.scheduler.errors.append(poller.stopped[:300])
+                        return
                     if poller.pause_seconds:
                         await asyncio.sleep(poller.pause_seconds)
             tasks.append(asyncio.create_task(poll()))
@@ -270,8 +283,10 @@ def create_app(state: AppState | None = None) -> FastAPI:
         return RedirectResponse("/api/v1/ui", status_code=307)
 
     @app.get("/health")
-    def health() -> dict:
-        return {"ok": True}
+    def health() -> JSONResponse:
+        """Public and quick: the database opens and the scheduler is ticking, else 503 with the reason."""
+        code, body = health_check(state.beat)
+        return JSONResponse(body, status_code=code, headers={"Cache-Control": "no-store"})
 
     @app.post("/webhooks/telegram")
     async def telegram_hook(request: Request) -> dict:
@@ -400,7 +415,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
     @app.post("/dashboard/approvals/{request_id}/{verb}")
     async def approval_action(request_id: str, verb: str, request: Request) -> RedirectResponse:
         person, _ = await form_action(request)
-        if state.dispatcher.desk is None or verb not in ("approve", "reject"):
+        if state.dispatcher.desk is None or verb not in ("approve", "facesok", "reject"):
             raise HTTPException(status_code=404)
 
         def act():
@@ -499,26 +514,34 @@ def create_app(state: AppState | None = None) -> FastAPI:
         org = state.org
         media = getattr(org, "media", None) if org is not None else None
         asset = media.assets.get(asset_id) if media is not None else None
-        if asset is None or not asset.postable_path or not org.access.can(person, "posts.view"):
-            raise HTTPException(status_code=404)
-        kind = "video/mp4" if str(asset.postable_path).endswith(".mp4") else "image/jpeg"
-        return FileResponse(asset.postable_path, media_type=kind,
+        if asset is None or not asset.review_path or not org.access.can(person, "posts.view"):
+            raise HTTPException(status_code=404)                 # the team reviews; the public never sees unchecked
+        kind = "video/mp4" if str(asset.review_path).endswith(".mp4") else "image/jpeg"
+        return FileResponse(asset.review_path, media_type=kind,
                             headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/m/{asset_id}")
-    def public_media(asset_id: str, e: int = 0, s: str = "") -> FileResponse:
-        """Short-lived signed links for Instagram to fetch images of approved posts (face-safe copies only)."""
+    def public_media(asset_id: str, e: int = 0, s: str = "", f: str = "") -> FileResponse:
+        """Short-lived signed links for Instagram to fetch images of approved posts (face-safe copies only).
+        f=ig serves the Instagram-shaped copy (centre-cropped from the face-safe file) instead."""
         from app.departments.publisher import check_media_sig
         org = state.org
         media = getattr(org, "media", None) if org is not None else None
         asset = media.assets.get(asset_id) if media is not None else None
         approved = org is not None and any(r.status.value == "approved" and asset_id in r.media
                                            for r in org.desk.requests.values())
+        variant = "ig" if f == "ig" else ""
         if (asset is None or not asset.postable_path or not approved
-                or not check_media_sig(getattr(org, "media_link_secret", ""), asset_id, e, s)):
+                or not check_media_sig(getattr(org, "media_link_secret", ""), asset_id, e, s, variant)):
             raise HTTPException(status_code=404)
-        kind = "video/mp4" if str(asset.postable_path).endswith(".mp4") else "image/jpeg"
-        return FileResponse(asset.postable_path, media_type=kind, headers={"Cache-Control": "no-store"})
+        path = asset.postable_path
+        if variant:
+            try:
+                path = media.instagram_copy(asset) or path
+            except OSError:
+                raise HTTPException(status_code=404) from None
+        kind = "video/mp4" if str(path).endswith(".mp4") else "image/jpeg"
+        return FileResponse(path, media_type=kind, headers={"Cache-Control": "no-store"})
 
     @app.get("/dashboard/export/{what}.csv")
     def export_csv(what: str, request: Request) -> PlainTextResponse:

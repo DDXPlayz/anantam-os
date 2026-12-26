@@ -66,6 +66,13 @@ class EventLog:
     def all(self) -> list[Event]:
         return list(self._events)
 
+    def erase(self, gone: Callable[[Event], bool]) -> int:
+        """Erasure only (ADR-0027): drop matching events from memory."""
+        before = len(self._events)
+        self._events = [e for e in self._events if not gone(e)]
+        self.dropped_for_depth = [e for e in self.dropped_for_depth if not gone(e)]
+        return before - len(self._events)
+
 
 @dataclass(frozen=True)
 class AuditEntry:
@@ -94,3 +101,9 @@ class AuditLog:
 
     def entries(self) -> list[AuditEntry]:
         return list(self._entries)
+
+    def erase(self, gone: Callable[[AuditEntry], bool]) -> int:
+        """Erasure only (ADR-0027): drop matching entries from memory. The erasure's own entry is written after."""
+        before = len(self._entries)
+        self._entries = [a for a in self._entries if not gone(a)]
+        return before - len(self._entries)

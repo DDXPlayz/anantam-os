@@ -19,6 +19,7 @@ from app.core.events import Event
 from app.core.facts import ClaimLevel, Fact, Sensitivity
 from app.gate.outbound import OutboundAction
 from app.media.cover import BrandKit
+from app.media.store import NEEDED
 from app.router.policy import CallResult, Priority
 from app.studio.intake import Intake
 from app.studio.library import Library
@@ -173,8 +174,13 @@ class StudioDesk:
             src = self.studio.boards / rel
             dst = folder / f"studio-{d['id']}-{d['rev']}-{i}{src.suffix}"
             shutil.copyfile(src, dst)
-            asset = store.add_reel(str(dst), None) if src.suffix == ".mp4" else store.add_cover(str(dst), None)
+            # Boards showing consented faces say whose consent, so they're only served while it covers them
+            # (ADR-0026); a board with photos needs the approver's face check, like the photos it was made from.
+            add = store.add_reel if src.suffix == ".mp4" else store.add_cover
+            asset = add(str(dst), None, face_check=NEEDED if d["photos"] or d["faces"] else "", source="studio",
+                        consent_keys=sorted(d["faces"]))
             out.append(asset.id)
+        apply_consents(self.org)
         return out
 
     def _forget_media(self, mid: str) -> None:
@@ -260,6 +266,8 @@ class StudioDesk:
             return {"stage": d["status"], "note": d["problem"], "by": "", "request": "", "can_edit": True}
         out = {"note": r.note or "", "by": r.decided_by or "", "request": r.id, "can_edit": False}
         published = self.org.publisher.published.get(r.id)
+        if r.id in getattr(self.org.publisher, "queued", {}):
+            return dict(out, stage="queued", note="In Buffer's queue: Buffer posts it at the channel's next slot.")
         if published is not None:
             job = published == "manual"
             return dict(out, stage="to post" if job else "posted",

@@ -63,14 +63,40 @@ class TestStore(unittest.TestCase):
         b = self.store.add(jpeg(3), "image", activity="activity:1")
         self.assertIs(a, b)
         self.assertEqual(a.faces, 0)
-        self.assertEqual(a.postable_path, a.path)
+        # No face found is not proof of no face (ADR-0026): approvers see it, nobody can publish it yet.
+        self.assertTrue(a.needs_face_check)
+        self.assertEqual(a.review_path, a.path)
+        self.assertIsNone(a.postable_path)
+        a.mark_faces_checked("dhruva")
+        self.assertEqual((a.postable_path, a.face_checked_by), (a.path, "dhruva"))
 
     def test_face_means_only_blurred_copy_is_postable(self):
         with mock.patch("app.media.store.detect_faces", return_value=[(50, 50, 60, 60)]):
             a = self.store.add(jpeg(4), "image", activity="activity:1")
         self.assertEqual(a.faces, 1)
+        self.assertEqual(a.review_path, a.blurred_path)          # the card shows the blurred copy, never the original
+        self.assertIsNone(a.postable_path)                        # a second face may have been missed
+        a.mark_faces_checked("dhruva")
         self.assertNotEqual(a.postable_path, a.path)
         self.assertTrue(os.path.exists(a.postable_path))
+
+    def test_class_consent_for_social_covers_a_missed_face(self):
+        a = self.store.add(jpeg(6), "image", activity="activity:1")
+        a.consent_scopes = ["social"]
+        self.assertFalse(a.needs_face_check)
+        self.assertEqual(a.postable_path, a.path)
+        a.consent_scopes = ["website"]
+        self.assertIsNone(a.postable_path)
+
+    def test_covers_and_reels_inherit_the_check(self):
+        a = self.store.add(jpeg(7), "image", activity="activity:1")
+        path = os.path.join(self.store.root, "safe", "cover.jpg")
+        with open(path, "wb") as fh:
+            fh.write(jpeg(8))
+        cover = self.store.add_cover(path, "activity:1", face_check="needed")
+        self.assertTrue(cover.needs_face_check)
+        self.assertIsNone(cover.postable_path)
+        self.assertEqual(self.store.pick_for_dump("activity:1"), [a])   # unchecked photos still reach the card
 
     def test_unreadable_is_never_postable(self):
         a = self.store.add(b"not an image", "image")
