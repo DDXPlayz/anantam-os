@@ -3,7 +3,7 @@
 A fast rule layer runs first (English, Hindi and Hinglish). A model may refine later, but the
 rules below already enforce the two safety properties:
   1. ambiguity resolves downward (a plain statement before an idea, an idea before a proposal, a proposal before a
-     decision); anything the rules can't place is a STATEMENT and gets a conversational reply (ADR-0026);
+     decision); anything the rules can't place is a STATEMENT and gets a conversational reply (ADR-0029);
   2. requests that would make the AOS plan or schedule the founder's programmes are flagged.
 
 Rules that start a workflow (a session report, a decision read-back) need clear wording. When they are only fairly

@@ -82,11 +82,14 @@ class Gate:
         self._sent: dict[tuple[str, date], int] = defaultdict(int)
 
     # ---------------------------------------------------------------
-    def check(self, a: OutboundAction, today: date | None = None, *, ignore_switches: bool = False) -> Decision:
+    def check(self, a: OutboundAction, today: date | None = None, *, ignore_switches: bool = False,
+              ignore_caps: bool = False) -> Decision:
         """ignore_switches=True answers 'could this go out, and who must approve?' while paused, so drafts and
-        approvals keep collecting; the actual send always checks the switches."""
+        approvals keep collecting; the actual send always checks the switches. ignore_caps=True is for a second copy
+        of something already counted (the same post cross-posted to another platform)."""
         today = today or datetime.now(timezone.utc).date()
-        d = self._check(a, today, frozenset() if ignore_switches else frozenset(self.kill_switches))
+        d = self._check(a, today, frozenset() if ignore_switches else frozenset(self.kill_switches),
+                        ignore_caps=ignore_caps)
         self.audit.record(a.approver or "policy", f"gate.{a.kind}", a.channel, d.result.value,
                           "; ".join(d.reasons))
         return d
@@ -104,7 +107,8 @@ class Gate:
             self._sent[(kind, date.fromisoformat(day))] = int(n)
 
     # ---------------------------------------------------------------
-    def _check(self, a: OutboundAction, today: date, switches: frozenset[str] = frozenset()) -> Decision:
+    def _check(self, a: OutboundAction, today: date, switches: frozenset[str] = frozenset(), *,
+               ignore_caps: bool = False) -> Decision:
         if "all_outbound" in switches:
             return Decision(Result.HOLD, ["kill switch: all outbound paused"])
         if a.kind == "post" and "publishing" in switches:
@@ -130,7 +134,7 @@ class Gate:
         if approval is not None:
             return approval
 
-        cap = self.caps.get(a.kind)
+        cap = None if ignore_caps else self.caps.get(a.kind)
         if cap is not None and self._sent[(a.kind, today)] >= cap:
             return Decision(Result.HOLD, [f"daily cap of {cap} {a.kind}s reached"])
 

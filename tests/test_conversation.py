@@ -1,4 +1,4 @@
-"""Conversation is the default and rules are the shortcuts (ADR-0026).
+"""Conversation is the default and rules are the shortcuts (ADR-0029).
 
 Unclear messages get a real reply, asks for a view get a discussion and a recommendation, only clearly offered ideas
 are filed, workflows start only on clear wording, and without any AI the commands still work."""

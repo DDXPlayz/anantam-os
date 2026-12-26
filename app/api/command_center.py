@@ -30,7 +30,7 @@ from app.identity.assurance import need_strong
 
 
 class ApprovalActionPayload(BaseModel):
-    action: Literal["approve", "reject", "changes"]
+    action: Literal["approve", "approve_faces_checked", "reject", "changes"]
     note: str = Field(default="", max_length=1000)
 
 
@@ -130,8 +130,8 @@ def build_command_center_router(state: Any, talk: Any, ui_html_path: Path | None
             raise HTTPException(status_code=404, detail="No such request")
 
         def _mutate() -> dict[str, Any]:
-            if body.action == "approve":
-                reply = desk.approve(request_id, person)
+            if body.action in ("approve", "approve_faces_checked"):
+                reply = desk.approve(request_id, person, faces_checked=body.action == "approve_faces_checked")
             elif body.action == "reject":
                 reply = desk.reject(request_id, person, reason=body.note)
             else:

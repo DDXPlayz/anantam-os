@@ -71,7 +71,7 @@ class TestPlanner(unittest.TestCase):
         monday = [r for r in org.desk.pending() if "Mon 07 Dec" in r.draft][0]
         with mock.patch("app.departments.publisher.datetime", wraps=datetime) as clock:      # approved on 2 Dec
             clock.now.return_value = NOW
-            org.desk.handle_button("asha", f"approve:{monday.id}")
+            org.desk.handle_button("asha", f"facesok:{monday.id}")
         self.assertNotIn(monday.id, org.publisher.published)       # not yet
         self.assertEqual(org.publish_planned(datetime(2026, 12, 7, 12, tzinfo=timezone.utc)), 0)  # 17:30 IST
         self.assertEqual(org.publish_planned(datetime(2026, 12, 7, 13, 5, tzinfo=timezone.utc)), 1)
@@ -86,7 +86,7 @@ class TestPlanner(unittest.TestCase):
         org.lane.complete(job.id, PLAN)
         monday = [r for r in org.desk.pending() if "Mon 07 Dec" in r.draft][0]
         org.planner.schedule[monday.id] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-        org.desk.handle_button("asha", f"approve:{monday.id}")
+        org.desk.handle_button("asha", f"facesok:{monday.id}")
         self.assertIn(monday.id, org.publisher.published)
         org.save_state()
         org2 = build_org(Settings(), env=env, senders={"telegram": PhotoSender({})})

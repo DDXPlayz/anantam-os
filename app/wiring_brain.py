@@ -1,5 +1,5 @@
 """Wires the PA's brain: conversation by default, discussion and recommendations, record-grounded answers, research,
-filing instructions and ideas, conversation memory, and help (ADR-0026)."""
+filing instructions and ideas, conversation memory, and help (ADR-0029)."""
 from __future__ import annotations
 
 import re

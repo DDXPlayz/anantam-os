@@ -1,4 +1,4 @@
-"""A.R.T.H.U.R. holds a conversation (ADR-0026): every turn (a model's reply or a command's) is kept per person in the
+"""A.R.T.H.U.R. holds a conversation (ADR-0029): every turn (a model's reply or a command's) is kept per person in the
 server's database, the model sees the recent turns plus a summary of older ones, and only a compact, relevant slice
 of the records goes with each message. Sensitive turns never reach a model as words. All calls go through the
 router."""

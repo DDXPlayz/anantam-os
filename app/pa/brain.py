@@ -1,4 +1,4 @@
-"""The PA's answers to questions, conversation, discussion, research requests, instructions and ideas (ADR-0026).
+"""The PA's answers to questions, conversation, discussion, research requests, instructions and ideas (ADR-0029).
 
 Facts about the organisation come only from its own records (a compact slice of status and memory per message); if
 they aren't there, the PA says so and never invents them. General knowledge is allowed for explanations and advice,

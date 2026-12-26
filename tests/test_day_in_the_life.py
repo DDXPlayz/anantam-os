@@ -125,8 +125,8 @@ class TestDayInTheLife(unittest.TestCase):
         reel = [r for r in org.desk.pending() if r.draft.startswith("Reel draft")][0]
 
         # The social lead approves both; nothing posts automatically (no Instagram keys), so guided jobs.
-        self.tg_send(200, button=f"approve:{dump.id}")
-        self.tg_send(200, button=f"approve:{reel.id}")
+        self.tg_send(200, button=f"facesok:{dump.id}")      # looked at the photos (ADR-0026)
+        self.tg_send(200, button=f"facesok:{reel.id}")
         jobs = {h.title for h in org.handoffs.active()}
         self.assertIn("Post this on Instagram", jobs)
         self.assertIn("Post this reel with a trending sound", jobs)

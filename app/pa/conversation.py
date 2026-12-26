@@ -1,4 +1,4 @@
-"""A.R.T.H.U.R.'s conversation memory, per person, kept in the server's own database (ADR-0026).
+"""A.R.T.H.U.R.'s conversation memory, per person, kept in the server's own database (ADR-0029).
 
 Every exchange is kept in short form: what the person said and what Arthur replied, whether a model wrote the reply
 or a command did. A conversational model call then sees:

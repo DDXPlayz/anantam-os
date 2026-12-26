@@ -22,19 +22,26 @@ from app.channels.ledger import SendLedger
 from app.core.events import Event, EventLog
 from app.core.floor import stepping_aside
 from app.departments.buffer import maybe_posted
+from app.departments.post_limits import fit_instagram_caption
 from app.gate.outbound import Gate
 from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus
 from app.workflows.handoffs import Handoff, HandoffDesk
 
 LINK_TTL_SECONDS = 2 * 3600
+# Buffer adds a post to its queue and posts it at the channel's next slot, which can be days away: its image links
+# must still work then. Override with BUFFER_LINK_TTL_HOURS.
+BUFFER_LINK_TTL_SECONDS = 7 * 24 * 3600
 
 
-def sign_media(secret: str, asset_id: str, expires: int) -> str:
-    return hmac.new(secret.encode(), f"{asset_id}|{expires}".encode(), hashlib.sha256).hexdigest()[:40]
+def sign_media(secret: str, asset_id: str, expires: int, variant: str = "") -> str:
+    """variant "ig": the Instagram-shaped copy of the face-safe file (app/departments/post_limits.py)."""
+    msg = f"{asset_id}|{variant}|{expires}" if variant else f"{asset_id}|{expires}"
+    return hmac.new(secret.encode(), msg.encode(), hashlib.sha256).hexdigest()[:40]
 
 
-def check_media_sig(secret: str, asset_id: str, expires: int, sig: str) -> bool:
-    return bool(secret) and expires > _time.time() and hmac.compare_digest(sign_media(secret, asset_id, expires), sig)
+def check_media_sig(secret: str, asset_id: str, expires: int, sig: str, variant: str = "") -> bool:
+    return bool(secret) and expires > _time.time() and hmac.compare_digest(
+        sign_media(secret, asset_id, expires, variant), sig)
 
 
 class InstagramError(Exception):
@@ -57,6 +64,7 @@ class InstagramPublisher:
         self.host = "graph.facebook.com" if login == "facebook" else "graph.instagram.com"
         self.sleep = sleep or _time.sleep
         self._http = client
+        self.notes: list[str] = []                     # changes made so a post fits (shortened caption, ...)
 
     @property
     def audio_ready(self) -> bool:
@@ -85,22 +93,28 @@ class InstagramPublisher:
                      tries: int = 30, wait: float = 10.0) -> str:
         if not self.configured:
             raise InstagramError("instagram not configured")
-        data = {"media_type": "REELS", "video_url": video_url, "caption": caption, "share_to_feed": "true"}
+        self.notes.clear()
+        data = {"media_type": "REELS", "video_url": video_url, "caption": self._caption(caption),
+                "share_to_feed": "true"}
         if audio_id and self.audio_ready:
             data["audio_configuration"] = json.dumps({"audio_id": audio_id, "audio_volume": 100,
                                                       "video_volume": 1})
         creation = self._post(f"{self.user_id}/media", data)["id"]
-        for _ in range(tries):                         # Instagram processes the video before it can publish
+        self._wait_ready(creation, "reel", tries, wait)   # Instagram processes the video before it can publish
+        return self._post(f"{self.user_id}/media_publish", {"creation_id": creation}, posts=True)["id"]
+
+    def _wait_ready(self, creation: str, what: str, tries: int, wait: float) -> None:
+        """Wait, a bounded time, until Instagram says the container is FINISHED; publishing earlier is refused."""
+        for i in range(tries):
             status = self._get(creation, {"fields": "status_code"}).get("status_code")
             if status == "FINISHED":
-                break
+                return
             if status in ("ERROR", "EXPIRED"):
-                raise InstagramError(f"instagram: reel processing {status.lower()}")
-            with stepping_aside():                     # up to five minutes: everyone else goes on
-                self.sleep(wait)
-        else:
-            raise InstagramError("instagram: reel still processing")
-        return self._post(f"{self.user_id}/media_publish", {"creation_id": creation}, posts=True)["id"]
+                raise InstagramError(f"instagram: {what} processing {status.lower()}")
+            if i < tries - 1:
+                with stepping_aside():                 # while it waits, everyone else goes on
+                    self.sleep(wait)
+        raise InstagramError(f"instagram: {what} still processing")
 
     @property
     def http(self) -> httpx.Client:
@@ -122,18 +136,30 @@ class InstagramPublisher:
             raise maybe_posted(InstagramError(f"instagram: HTTP {r.status_code}"), posts, r)      # never echo the token
         return r.json()
 
-    def publish(self, image_urls: list[str], caption: str) -> str:
+    def _caption(self, caption: str) -> str:
+        """Within Instagram's limits (2,200 characters, 30 hashtags); what had to change is noted."""
+        fitted, notes = fit_instagram_caption(caption)
+        self.notes.extend(f"instagram: {n}" for n in notes)
+        return fitted
+
+    def publish(self, image_urls: list[str], caption: str, *, tries: int = 10, wait: float = 3.0) -> str:
         if not self.configured:
             raise InstagramError("instagram not configured")
         if not image_urls:
             raise InstagramError("instagram needs at least one image")
+        self.notes.clear()
+        caption = self._caption(caption)
         if len(image_urls) == 1:
             creation = self._post(f"{self.user_id}/media", {"image_url": image_urls[0], "caption": caption})["id"]
+            self._wait_ready(creation, "photo", tries, wait)
         else:
             children = [self._post(f"{self.user_id}/media", {"image_url": u, "is_carousel_item": "true"})["id"]
                         for u in image_urls[:10]]
+            for child in children:                     # each picture is fetched and checked before the carousel
+                self._wait_ready(child, "carousel photo", tries, wait)
             creation = self._post(f"{self.user_id}/media", {"media_type": "CAROUSEL", "children": ",".join(children),
                                                             "caption": caption})["id"]
+            self._wait_ready(creation, "carousel", tries, wait)
         return self._post(f"{self.user_id}/media_publish", {"creation_id": creation}, posts=True)["id"]
 
 
@@ -155,6 +181,7 @@ class Publisher:
         self.buffer = buffer                          # app.departments.buffer.BufferPublisher, for LinkedIn and X
         self.hold_until: Callable[[str], datetime | None] | None = None   # planned posts wait for their slot
         self.held: list[str] = []                     # approved while paused
+        self.waiting: dict[str, str] = {}             # approved, but the gate said not now at send time: id -> why
         self.ledger = SendLedger(kind="post_out")     # with a database: what was posted, or may have been
         self.uncrossed: list[str] = []                # posted just before a crash: its other platforms still to do
         self.going: set[str] = set()                  # being published right now
@@ -167,6 +194,10 @@ class Publisher:
         self.youtube = None                           # app.departments.platforms.YouTubeShorts (reels as Shorts)
         self.reel_audio: dict[str, dict] = {}         # request id -> the trending track chosen for that reel
         self.cross: dict[str, dict[str, str]] = {}    # request id -> platform -> post id
+        # Links to the Instagram-shaped copies of photos (aspect 4:5 to 1.91:1); None: the plain public links.
+        self.instagram_url: Callable[[str], str | None] | None = None
+        self.buffer_url: Callable[[str], str | None] | None = None      # longer-lived links for Buffer's queue
+        self.queued: dict[str, str] = {}              # request id -> channel: in Buffer's queue, not yet confirmed up
 
     def also_on(self, reel: bool) -> list[str]:
         """Where an approved Instagram post also goes, for the approval card."""
@@ -206,15 +237,43 @@ class Publisher:
         finally:
             self.going.discard(r.id)
 
+    def _cleared(self, r: ApprovalRequest) -> bool:
+        """The gate again, at the moment of sending: approval was checked earlier, but caps, facts, consent and
+        do-not-contact can change in between. Not cleared: it stays queued with the reason, and is tried again."""
+        d = self.gate.check(r.action, _today())
+        if d.allowed:
+            self.waiting.pop(r.id, None)
+            return True
+        why = "; ".join(d.reasons) or d.result.value
+        if self.waiting.get(r.id) != why:             # say it once per reason, not on every retry
+            self.errors.append(f"Post for {r.action.channel} ({r.id}) not sent: {why}. It stays queued and goes out "
+                               "once that is fixed."[:300])
+        self.waiting[r.id] = why
+        return False
+
+    def retry_waiting(self) -> int:
+        """Posts the gate held at send time (a daily cap, an expired permission...): try each again."""
+        n = 0
+        for rid in list(self.waiting):
+            r = self.desk.requests.get(rid)
+            if r is None or r.status is not ApprovalStatus.APPROVED or rid in self.published:
+                self.waiting.pop(rid, None)
+                continue
+            n += self.publish(r) not in ("held", "publishing")
+        return n
+
     def _publish(self, r: ApprovalRequest) -> str:
         if self.paused():
             if r.id not in self.held:
                 self.held.append(r.id)               # approved, waiting for 'resume'
             return "held"
+        if not self._cleared(r):
+            return "held"
         caption = caption_of(r.draft)
         is_reel = any(p.endswith(".mp4") for p in self.media_paths(r.media))
         if r.action.channel in ("linkedin", "x") and self.buffer is not None and self.buffer.configured:
-            urls = [u for u in (self.public_url(m) for m in r.media) if u]
+            link = self.buffer_url or self.public_url
+            urls = [u for u in (link(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
                     post_id = self._once(r, r.action.channel,
@@ -222,18 +281,23 @@ class Publisher:
                     if post_id is None:
                         self._manual(r, caption, check=True)
                         return "manual"
+                    # Buffer took it into its queue (mode addToQueue): it goes up at the channel's next slot, so it
+                    # is recorded as queued, not as published. Never sent again either way.
                     self.published[r.id] = post_id
+                    self.queued[r.id] = r.action.channel
                     self.gate.record_sent(r.action, _today())
-                    self.events.publish(Event(type="post.published", source="publisher",
+                    self.events.publish(Event(type="post.queued", source="publisher",
                                               payload={"request": r.id, "channel": r.action.channel,
-                                                       "post": post_id}))
+                                                       "post": post_id, "via": "buffer"}))
+                    self._notes(self.buffer, f"Sent {r.id} to {r.action.channel} through Buffer")
                     return post_id
                 except Exception as exc:  # BufferError or network: fall back to a person
                     self.errors.append(str(exc)[:200])
         audio = self.reel_audio.get(r.id)
         automatic = not is_reel or (audio is not None and self.instagram.audio_ready)   # reels need their sound
         if r.action.channel == "instagram" and self.instagram.configured and r.media and automatic:
-            urls = [u for u in (self.public_url(m) for m in r.media) if u]
+            link = self.public_url if is_reel or self.instagram_url is None else self.instagram_url
+            urls = [u for u in (link(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
                     post_id = self._once(r, "instagram", lambda: (
@@ -247,13 +311,22 @@ class Publisher:
                     self.gate.record_sent(r.action, _today())
                     self.events.publish(Event(type="post.published", source="publisher",
                                               payload={"request": r.id, "channel": "instagram", "post": post_id}))
+                    self._notes(self.instagram, f"Posted {r.id} on Instagram")
                     self._cross(r, caption, is_reel)
                     return post_id
                 except InstagramError as exc:
+                    self.instagram.notes.clear()
                     self.errors.append(str(exc))
         self._manual(r, caption)
         self._cross(r, caption, is_reel)
         return "manual"
+
+    def _notes(self, client, what: str) -> None:
+        """What a platform client changed so the post fits its limits, said plainly."""
+        notes, client.notes[:] = list(getattr(client, "notes", [])), []
+        if notes:
+            self.errors.append(f"{what}, but to fit its limits I {'; '.join(n.split(': ', 1)[-1] for n in notes)}."
+                               [:300])
 
     # -- once, whatever happens (ADR-0023) ---------------------------------------------------------------
     def _once(self, r: ApprovalRequest, platform: str, send: Callable[[], str]) -> str | None:
@@ -313,6 +386,13 @@ class Publisher:
             self.uncrossed.append(r.id)
         return n
 
+    def _cross_cleared(self, r: ApprovalRequest, platform: str) -> bool:
+        """A cross-post is the same post, already counted: every check again but the daily cap."""
+        d = self.gate.check(replace(r.action, channel=platform), _today(), ignore_caps=True)
+        if not d.allowed:
+            self.errors.append(f"Post {r.id} not copied to {platform}: {'; '.join(d.reasons)}"[:300])
+        return d.allowed
+
     def finish(self) -> int:
         """The other platforms of a post that a crash interrupted."""
         todo, self.uncrossed = self.uncrossed, []
@@ -342,7 +422,7 @@ class Publisher:
         from app.departments.platforms import PlatformError
         done = self.cross.setdefault(r.id, {})
         fb = self.facebook
-        if fb is not None and fb.configured and "facebook" not in done:
+        if fb is not None and fb.configured and "facebook" not in done and self._cross_cleared(r, "facebook"):
             urls = [u for u in (self.public_url(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
@@ -353,7 +433,7 @@ class Publisher:
                 except PlatformError as exc:
                     self.errors.append(str(exc))
         yt = self.youtube
-        if is_reel and yt is not None and yt.configured and "youtube" not in done:
+        if is_reel and yt is not None and yt.configured and "youtube" not in done and self._cross_cleared(r, "youtube"):
             path = next((p for p in self.media_paths(r.media) if p.endswith(".mp4")), None)
             try:
                 if path:

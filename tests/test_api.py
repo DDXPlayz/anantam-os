@@ -36,7 +36,18 @@ def sign(raw: bytes, secret=WA_APP_SECRET):
 class TestHealth(unittest.TestCase):
     def test_health(self):
         c = TestClient(create_app(make_state()))
-        self.assertEqual(c.get("/health").json(), {"ok": True})
+        r = c.get("/health")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"ok": True})
+
+    def test_health_fails_when_the_scheduler_stops(self):
+        state = make_state()
+        state.beat.start(now=-1e6)
+        state.beat.tick(now=-1e6)       # long before now on the monotonic clock
+        r = TestClient(create_app(state)).get("/health")
+        self.assertEqual(r.status_code, 503)
+        self.assertFalse(r.json()["ok"])
+        self.assertTrue(r.json()["problems"][0].startswith("scheduler:"))
 
 
 class TestTelegram(unittest.TestCase):
