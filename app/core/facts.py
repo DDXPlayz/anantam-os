@@ -99,6 +99,14 @@ class FactStore:
         if fact.supersedes:
             self._replaced.add(fact.supersedes)
 
+    def erase(self, ids: set[str]) -> int:
+        """Erasure only (ADR-0027): drop rows from memory. Chains stay intact: what they replaced stays replaced."""
+        gone = [f for f in self._rows if f.id in ids]
+        self._rows = [f for f in self._rows if f.id not in ids]
+        for f in gone:
+            self._by_id.pop(f.id, None)
+        return len(gone)
+
     def load(self, facts: list[Fact]) -> None:
         """Restore rows from storage at start-up (no listeners)."""
         for f in facts:

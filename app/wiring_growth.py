@@ -235,6 +235,8 @@ def attach_growth(org, env: dict[str, str]) -> None:
     attach_media(org, env)
     from app.wiring_consent import apply_consents, attach_consent
     attach_consent(org)
+    from app.wiring_erasure import attach_erasure
+    attach_erasure(org)                # a guardian's withdrawal: erase everything about one participant (ADR-0027)
     org.apply_consents = lambda: apply_consents(org)
     from app.wiring_context import attach_context
     attach_context(org)
