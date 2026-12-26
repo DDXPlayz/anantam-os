@@ -4,21 +4,36 @@ from __future__ import annotations
 import os
 import time as _time
 from datetime import time, timedelta
+from pathlib import Path
 
 from app.channels.senders import SendError
 from app.voice.stt import hear
 from app.departments.buffer import BufferPublisher
 from app.departments.publisher import LINK_TTL_SECONDS, InstagramPublisher, Publisher, sign_media
 from app.media.cover import BrandKit, make_cover
-from app.media.store import MediaAsset, MediaStore
+from app.media.store import NEEDED, MediaAsset, MediaStore
 from app.channels.ledger import SendLedger
 from app.workflows.scheduler import Job
 
 
+def legacy_face_check(d: dict) -> str:
+    """Saved before face checks existed (ADR-0026): every photo, reel and board made before then needs the check,
+    except the text-only announcements (post-*.jpg, win-*.jpg), which hold no photo."""
+    if d.get("source") == "cover" and Path(d.get("path") or "").name.startswith(("post-", "win-")):
+        return ""
+    return NEEDED if d["kind"] in ("image", "video") else ""
+
+
 def media_from(d: dict) -> MediaAsset:
+    source = d.get("source", "")
+    if source == "cover" and Path(d.get("path") or "").name.startswith("studio-"):
+        source = "studio"                                   # boards adopted before they had their own source
     return MediaAsset(sha256=d["sha256"], kind=d["kind"], path=d["path"], activity=d.get("activity"),
                       faces=d.get("faces"), blurred_path=d.get("blurred_path"), sharpness=d.get("sharpness", 0.0),
-                      width=d.get("width", 0), height=d.get("height", 0), source=d.get("source", ""),
+                      width=d.get("width", 0), height=d.get("height", 0), source=source,
+                      consent_keys=list(d.get("consent_keys") or []),
+                      face_check=d["face_check"] if "face_check" in d else legacy_face_check(d),
+                      face_checked_by=d.get("face_checked_by", ""),
                       created_at=d["created_at"], id=d["id"])   # consent is re-applied from the ledger, not stored
 
 
@@ -28,6 +43,17 @@ def attach_media(org, env: dict[str, str]) -> None:
     org.media = MediaStore(root)
     org.media_pending = []           # [{"activity", "channel", "id", "kind"}]
     org.media_errors = []
+
+    # Face checks (ADR-0026): a card's photos can't be published until an approver says they looked.
+    def unchecked_faces(r) -> list[str]:
+        return [m for m in r.media if m in org.media.assets and org.media.assets[m].needs_face_check]
+
+    def mark_faces_checked(r, person: str) -> None:
+        for m in unchecked_faces(r):
+            org.media.assets[m].mark_faces_checked(person)
+
+    org.desk.unchecked_faces = unchecked_faces
+    org.desk.mark_faces_checked = mark_faces_checked
 
     if org.journal is not None:
         for d in org.journal.records("media"):
@@ -151,8 +177,8 @@ def attach_media(org, env: dict[str, str]) -> None:
     kit = BrandKit.from_env(env)
 
     def cover_for(subject: str, photo: MediaAsset, title: str):
-        src = photo.blurred_path if photo.faces else photo.path
-        if not src:
+        src = photo.blurred_path if photo.faces else photo.path          # never an unblurred face on a cover
+        if not src or not photo.review_path:
             return None
         act = org.dispatcher.activities
         on = next((a.on for a in act if f"activity:{a.id}" == subject), None)
@@ -163,7 +189,7 @@ def attach_media(org, env: dict[str, str]) -> None:
         except (OSError, ValueError) as exc:
             org.media_errors.append(f"cover: {exc}")
             return None
-        return org.media.add_cover(out, subject)
+        return org.media.add_cover(out, subject, face_check=NEEDED if photo.needs_face_check else "")
 
     if env.get("BRAND_COVERS", "1") == "1":
         org.social.make_cover = cover_for
@@ -184,6 +210,9 @@ def attach_media(org, env: dict[str, str]) -> None:
         fit = [t for t in tracks if t.get("audio_id") and int(t.get("duration_in_ms") or 0) >= need]
         return (fit or [t for t in tracks if t.get("audio_id")] or [None])[0]
 
+    def face_safe(p: MediaAsset) -> str | None:
+        return p.blurred_path if p.faces else p.path
+
     def render_reels(now=None, *, size=(1080, 1920)) -> int:
         from app.core.facts import ClaimLevel
         from app.gate.outbound import OutboundAction
@@ -191,15 +220,17 @@ def attach_media(org, env: dict[str, str]) -> None:
         made = 0
         while org.reel_queue:
             item = org.reel_queue.pop(0)
-            paths = [org.media.assets[i].postable_path for i in item["photos"]
-                     if i in org.media.assets and org.media.assets[i].postable_path]
+            photos = [org.media.assets[i] for i in item["photos"] if i in org.media.assets
+                      and org.media.assets[i].review_path and face_safe(org.media.assets[i])]
+            paths = [face_safe(p) for p in photos]                        # a reel never shows an unblurred face
             out = os.path.join(str(org.media.root), "safe", f"reel-{item['photos'][0]}.mp4")
             try:
                 make_reel(paths, out, width=size[0], height=size[1])
             except (ValueError, RuntimeError, OSError) as exc:
                 org.media_errors.append(f"reel: {exc}")
                 continue
-            reel = org.media.add_reel(out, item["activity"])
+            reel = org.media.add_reel(out, item["activity"],
+                                      face_check=NEEDED if any(p.needs_face_check for p in photos) else "")
             action = OutboundAction("post", "instagram", tier=1,
                                     fact_claims={k: ClaimLevel(v) for k, v in item["claims"].items()})
             track = pick_track(len(paths))

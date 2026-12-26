@@ -79,13 +79,13 @@ class TestCrossPosting(unittest.TestCase):
                               "PUBLIC_BASE_URL": "https://os.example.test"})
         org.publisher.buffer = BufferPublisher("k", client=fake_buffer(seen))
         li = [r for r in org.desk.pending() if r.action.channel == "linkedin"][0]
-        org.desk.handle_button("dhruva", f"approve:{li.id}")
+        org.desk.handle_button("dhruva", f"facesok:{li.id}")
         self.assertEqual(org.publisher.published[li.id], "post-9")
         self.assertIn("/m/", seen[-1])
 
         org2, _ = self.setup({})
         x = [r for r in org2.desk.pending() if r.action.channel == "x"][0]
-        org2.desk.handle_button("dhruva", f"approve:{x.id}")
+        org2.desk.handle_button("dhruva", f"facesok:{x.id}")
         self.assertEqual(org2.publisher.published[x.id], "manual")
         self.assertTrue(any(h.title == "Post this on X" for h in org2.handoffs.active()))
 

@@ -50,7 +50,7 @@ class Base(unittest.TestCase):
         self.org.publisher.facebook = FacebookPage("9", "tok", client=client) if facebook else None
 
     def approve(self):
-        self.org.desk.handle_button("dhruva", f"approve:{self.r.id}")
+        self.org.desk.handle_button("dhruva", f"facesok:{self.r.id}")
 
     def cut_after_posting(self):
         """It is on Instagram, and the power goes before anything else is saved."""

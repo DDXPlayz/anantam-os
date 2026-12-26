@@ -36,7 +36,7 @@ def setup(extra_env=None):
 class TestManualFallback(unittest.TestCase):
     def test_approved_post_becomes_a_guided_job_for_the_social_lead(self):
         org, tg, req = setup()
-        org.desk.handle_button("asha", f"approve:{req.id}")
+        org.desk.handle_button("asha", f"facesok:{req.id}")
         org.deliver()
         h = org.handoffs.active()[0]
         self.assertEqual(h.title, "Post this on Instagram")
@@ -61,7 +61,7 @@ class TestInstagram(unittest.TestCase):
         org, tg, req = setup(env)
         org.publisher.instagram = InstagramPublisher("1784", "ig-token",
                                                      client=httpx.Client(transport=httpx.MockTransport(ig)))
-        org.desk.handle_button("asha", f"approve:{req.id}")
+        org.desk.handle_button("asha", f"facesok:{req.id}")
         self.assertEqual([c[0] for c in calls], ["/v23.0/1784/media", "/v23.0/1784/media", "/v23.0/1784/media",
                                                  "/v23.0/1784/media_publish"])
         self.assertEqual(calls[2][1]["media_type"], ["CAROUSEL"])
@@ -84,7 +84,7 @@ class TestInstagram(unittest.TestCase):
         org, tg, req = setup(env)
         org.publisher.instagram = InstagramPublisher(
             "1784", "ig-token", client=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(400))))
-        org.desk.handle_button("dhruva", f"approve:{req.id}")
+        org.desk.handle_button("dhruva", f"facesok:{req.id}")
         self.assertEqual(org.publisher.published[req.id], "manual")
         self.assertNotIn("ig-token", " ".join(org.publisher.errors))
 

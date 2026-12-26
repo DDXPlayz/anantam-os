@@ -29,7 +29,8 @@ from app.pa.notices import Notice, Notices
 from app.pa.reminders import Activity, ActivityStatus, due_reminders, reminder_text
 from app.pa.undo import UndoBook
 from app.router.policy import Router
-from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatus, action_label, card_buttons, card_text
+from app.workflows.approvals import (FACES_NOTE, ApprovalDesk, ApprovalRequest, ApprovalStatus, action_label,
+                                    card_buttons, card_text)
 from app.workflows.lane import ClaudeLane, JobStatus, LaneJob
 from app.workflows.scheduler import Job, Scheduler
 
@@ -227,13 +228,15 @@ class Org:
 
     def notify_card(self, request: ApprovalRequest, people: list[str]) -> None:
         media = getattr(self, "media", None)
-        paths = [media.assets[m].postable_path for m in request.media
-                 if media is not None and m in media.assets and media.assets[m].postable_path]
+        paths = [media.assets[m].review_path for m in request.media           # approvers look before the face check
+                 if media is not None and m in media.assets and media.assets[m].review_path]
+        check = bool(self.desk.unchecked_faces(request))
+        text = card_text(request) + (f"\n\n{FACES_NOTE}" if check else "")
         for person in people:
             ids = self.chat_ids(person)
             if ids:
                 channel, chat_id = ids[0]
-                self.outbox.send(channel, chat_id, card_text(request), card_buttons(request), media=paths)
+                self.outbox.send(channel, chat_id, text, card_buttons(request, check_faces=check), media=paths)
 
     def deliver(self) -> int:
         """Move the work board along, save, then send everything waiting through real senders, where configured."""

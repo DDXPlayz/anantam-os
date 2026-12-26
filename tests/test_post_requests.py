@@ -74,13 +74,13 @@ class TestFreeModelWrites(Base):
         self.assertIn("#STEMForAll", card.draft)
         self.assertTrue(card.drafted_by.startswith("ai:social (model:"))
         self.assertEqual(len(card.media), 1)
-        self.assertTrue(os.path.exists(self.org.media.assets[card.media[0]].postable_path))
+        self.assertTrue(os.path.exists(self.org.media.assets[card.media[0]].review_path))
         self.assertTrue(any("Approve" in str(b) or b for _, _, b in self.tg.sent))
 
     def test_approving_never_posts_without_accounts(self):
         self.say(100, "make a post about our robotics club building line-following robots")
         card = self.post_cards()[0]
-        self.say(100, button=f"approve:{card.id}")
+        self.say(100, button=f"facesok:{card.id}")
         jobs = [h.title for h in self.org.handoffs.active()]
         self.assertTrue(any("Post this on Instagram" in t for t in jobs), jobs)
 

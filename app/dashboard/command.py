@@ -156,6 +156,7 @@ def _requests(state, person: str) -> list[dict]:
         out.append({"id": r.id, "kind": r.action.kind, "channel": r.action.channel, "tier": r.action.tier,
                     "status": r.status.value, "needs": r.needs, "drafted_by": r.drafted_by,
                     "decided_by": r.decided_by, "note": r.note, "media": list(r.media),
+                    "faces_unchecked": len(desk.unchecked_faces(r)),     # approve with "approve_faces_checked"
                     "created_at": r.created_at.isoformat(), "can_approve": desk.access.can(person, r.needs),
                     # A post that went out: "posted" through the platform, "by_hand" when it became a job for a person.
                     "published": (None if r.id not in published else
