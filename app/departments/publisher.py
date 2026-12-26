@@ -28,6 +28,9 @@ from app.workflows.approvals import ApprovalDesk, ApprovalRequest, ApprovalStatu
 from app.workflows.handoffs import Handoff, HandoffDesk
 
 LINK_TTL_SECONDS = 2 * 3600
+# Buffer adds a post to its queue and posts it at the channel's next slot, which can be days away: its image links
+# must still work then. Override with BUFFER_LINK_TTL_HOURS.
+BUFFER_LINK_TTL_SECONDS = 7 * 24 * 3600
 
 
 def sign_media(secret: str, asset_id: str, expires: int, variant: str = "") -> str:
@@ -193,6 +196,8 @@ class Publisher:
         self.cross: dict[str, dict[str, str]] = {}    # request id -> platform -> post id
         # Links to the Instagram-shaped copies of photos (aspect 4:5 to 1.91:1); None: the plain public links.
         self.instagram_url: Callable[[str], str | None] | None = None
+        self.buffer_url: Callable[[str], str | None] | None = None      # longer-lived links for Buffer's queue
+        self.queued: dict[str, str] = {}              # request id -> channel: in Buffer's queue, not yet confirmed up
 
     def also_on(self, reel: bool) -> list[str]:
         """Where an approved Instagram post also goes, for the approval card."""
@@ -267,7 +272,8 @@ class Publisher:
         caption = caption_of(r.draft)
         is_reel = any(p.endswith(".mp4") for p in self.media_paths(r.media))
         if r.action.channel in ("linkedin", "x") and self.buffer is not None and self.buffer.configured:
-            urls = [u for u in (self.public_url(m) for m in r.media) if u]
+            link = self.buffer_url or self.public_url
+            urls = [u for u in (link(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
                     post_id = self._once(r, r.action.channel,
@@ -275,11 +281,14 @@ class Publisher:
                     if post_id is None:
                         self._manual(r, caption, check=True)
                         return "manual"
+                    # Buffer took it into its queue (mode addToQueue): it goes up at the channel's next slot, so it
+                    # is recorded as queued, not as published. Never sent again either way.
                     self.published[r.id] = post_id
+                    self.queued[r.id] = r.action.channel
                     self.gate.record_sent(r.action, _today())
-                    self.events.publish(Event(type="post.published", source="publisher",
+                    self.events.publish(Event(type="post.queued", source="publisher",
                                               payload={"request": r.id, "channel": r.action.channel,
-                                                       "post": post_id}))
+                                                       "post": post_id, "via": "buffer"}))
                     self._notes(self.buffer, f"Sent {r.id} to {r.action.channel} through Buffer")
                     return post_id
                 except Exception as exc:  # BufferError or network: fall back to a person

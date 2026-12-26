@@ -260,6 +260,8 @@ class StudioDesk:
             return {"stage": d["status"], "note": d["problem"], "by": "", "request": "", "can_edit": True}
         out = {"note": r.note or "", "by": r.decided_by or "", "request": r.id, "can_edit": False}
         published = self.org.publisher.published.get(r.id)
+        if r.id in getattr(self.org.publisher, "queued", {}):
+            return dict(out, stage="queued", note="In Buffer's queue: Buffer posts it at the channel's next slot.")
         if published is not None:
             job = published == "manual"
             return dict(out, stage="to post" if job else "posted",
