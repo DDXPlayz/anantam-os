@@ -155,6 +155,7 @@ class Publisher:
         self.buffer = buffer                          # app.departments.buffer.BufferPublisher, for LinkedIn and X
         self.hold_until: Callable[[str], datetime | None] | None = None   # planned posts wait for their slot
         self.held: list[str] = []                     # approved while paused
+        self.waiting: dict[str, str] = {}             # approved, but the gate said not now at send time: id -> why
         self.ledger = SendLedger(kind="post_out")     # with a database: what was posted, or may have been
         self.uncrossed: list[str] = []                # posted just before a crash: its other platforms still to do
         self.going: set[str] = set()                  # being published right now
@@ -206,10 +207,37 @@ class Publisher:
         finally:
             self.going.discard(r.id)
 
+    def _cleared(self, r: ApprovalRequest) -> bool:
+        """The gate again, at the moment of sending: approval was checked earlier, but caps, facts, consent and
+        do-not-contact can change in between. Not cleared: it stays queued with the reason, and is tried again."""
+        d = self.gate.check(r.action, _today())
+        if d.allowed:
+            self.waiting.pop(r.id, None)
+            return True
+        why = "; ".join(d.reasons) or d.result.value
+        if self.waiting.get(r.id) != why:             # say it once per reason, not on every retry
+            self.errors.append(f"Post for {r.action.channel} ({r.id}) not sent: {why}. It stays queued and goes out "
+                               "once that is fixed."[:300])
+        self.waiting[r.id] = why
+        return False
+
+    def retry_waiting(self) -> int:
+        """Posts the gate held at send time (a daily cap, an expired permission...): try each again."""
+        n = 0
+        for rid in list(self.waiting):
+            r = self.desk.requests.get(rid)
+            if r is None or r.status is not ApprovalStatus.APPROVED or rid in self.published:
+                self.waiting.pop(rid, None)
+                continue
+            n += self.publish(r) not in ("held", "publishing")
+        return n
+
     def _publish(self, r: ApprovalRequest) -> str:
         if self.paused():
             if r.id not in self.held:
                 self.held.append(r.id)               # approved, waiting for 'resume'
+            return "held"
+        if not self._cleared(r):
             return "held"
         caption = caption_of(r.draft)
         is_reel = any(p.endswith(".mp4") for p in self.media_paths(r.media))
@@ -313,6 +341,13 @@ class Publisher:
             self.uncrossed.append(r.id)
         return n
 
+    def _cross_cleared(self, r: ApprovalRequest, platform: str) -> bool:
+        """A cross-post is the same post, already counted: every check again but the daily cap."""
+        d = self.gate.check(replace(r.action, channel=platform), _today(), ignore_caps=True)
+        if not d.allowed:
+            self.errors.append(f"Post {r.id} not copied to {platform}: {'; '.join(d.reasons)}"[:300])
+        return d.allowed
+
     def finish(self) -> int:
         """The other platforms of a post that a crash interrupted."""
         todo, self.uncrossed = self.uncrossed, []
@@ -342,7 +377,7 @@ class Publisher:
         from app.departments.platforms import PlatformError
         done = self.cross.setdefault(r.id, {})
         fb = self.facebook
-        if fb is not None and fb.configured and "facebook" not in done:
+        if fb is not None and fb.configured and "facebook" not in done and self._cross_cleared(r, "facebook"):
             urls = [u for u in (self.public_url(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
@@ -353,7 +388,7 @@ class Publisher:
                 except PlatformError as exc:
                     self.errors.append(str(exc))
         yt = self.youtube
-        if is_reel and yt is not None and yt.configured and "youtube" not in done:
+        if is_reel and yt is not None and yt.configured and "youtube" not in done and self._cross_cleared(r, "youtube"):
             path = next((p for p in self.media_paths(r.media) if p.endswith(".mp4")), None)
             try:
                 if path:

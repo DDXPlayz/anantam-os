@@ -273,11 +273,13 @@ def attach_media(org, env: dict[str, str]) -> None:
         for d in org.journal.records("published"):
             org.publisher.published.update(d.get("map", {}))
             org.publisher.held.extend(d.get("held", []))
+            org.publisher.waiting.update(d.get("waiting", {}))
             org.publisher.reel_audio.update(d.get("audio", {}))
             org.publisher.cross.update(d.get("cross", {}))
             org.publisher.uncrossed.extend(d.get("uncrossed", []))
     org.publisher.ledger = SendLedger(org.journal, "post_out")
     org.savers.append(lambda journal: journal.put_record("published", "map", {
-        "map": org.publisher.published, "held": org.publisher.held, "audio": org.publisher.reel_audio,
+        "map": org.publisher.published, "held": org.publisher.held, "waiting": org.publisher.waiting,
+        "audio": org.publisher.reel_audio,
         "cross": org.publisher.cross, "uncrossed": org.publisher.uncrossed}))
     org.scheduler.add(Job("media_fetch", time(0, 0), lambda now: fetch(), every=timedelta(minutes=2)))

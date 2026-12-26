@@ -96,6 +96,7 @@ def attach_undo(org) -> None:
             raise CantUndo("it is already posted. Delete it on the platform if it must come down.")
         if r.id in pub.held:
             pub.held.remove(r.id)
+        pub.waiting.pop(r.id, None)
 
     def pull_back_campaign(r) -> str:
         o = org.outreach

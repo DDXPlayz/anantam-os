@@ -51,6 +51,7 @@ def attach_planner(org, context) -> None:
 
     def publish_due(now: datetime) -> int:
         n = org.publisher.finish()                # what a crash interrupted
+        n += org.publisher.retry_waiting()        # what the gate held at send time (a daily cap, a permission)
         for rid in org.planner.due(now):
             r = org.desk.requests.get(rid)
             if r is None or r.status.value in ("rejected", "blocked"):

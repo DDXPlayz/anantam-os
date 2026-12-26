@@ -3,6 +3,7 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -96,6 +97,72 @@ class TestInstagram(unittest.TestCase):
         state = AppState(Secrets("t", None, None), org.dispatcher, outbox=org.outbox, org=org)
         c = TestClient(create_app(state), base_url="https://testserver")
         self.assertEqual(c.get(f"/m/{asset}?e={exp}&s={sign_media('s', asset, exp)}").status_code, 404)
+
+
+def ig_recorder(calls):
+    def ig(request):
+        calls.append(request.url.path)
+        if request.method == "GET":
+            return httpx.Response(200, json={"status_code": "FINISHED"})
+        return httpx.Response(200, json={"id": f"id{len(calls)}"})
+    return httpx.Client(transport=httpx.MockTransport(ig))
+
+
+class TestGateAtSendTime(unittest.TestCase):
+    """The gate runs again at the moment of posting, not only at approval."""
+
+    def approved_for_later(self):
+        env = {"IG_USER_ID": "1784", "IG_ACCESS_TOKEN": "ig-token", "DASHBOARD_SECRET": "s",
+               "PUBLIC_BASE_URL": "https://os.example.test"}
+        org, tg, req = setup(env)
+        calls = []
+        org.publisher.instagram = InstagramPublisher("1784", "ig-token", client=ig_recorder(calls))
+        org.publisher.hold_until = lambda rid: datetime.now(timezone.utc) + timedelta(hours=3)   # a planned slot
+        org.desk.handle_button("asha", f"approve:{req.id}")
+        self.assertEqual(calls, [])
+        return org, req, calls
+
+    def test_daily_cap_at_send_time_keeps_it_queued_then_it_goes(self):
+        org, req, calls = self.approved_for_later()
+        org.gate.caps["post"] = 0                              # the day's posts went out meanwhile
+        self.assertEqual(org.publisher.publish(req), "held")
+        self.assertEqual(calls, [])
+        self.assertNotIn(req.id, org.publisher.published)
+        self.assertIn("daily cap", org.publisher.waiting[req.id])
+        self.assertIn("stays queued", org.publisher.errors[-1])
+        n = len(org.publisher.errors)
+        org.publisher.retry_waiting()                          # same reason: said once, not on every retry
+        self.assertEqual(len(org.publisher.errors), n)
+        self.assertEqual(calls, [])
+        org.gate.caps["post"] = 5                              # the next day
+        self.assertEqual(org.publisher.retry_waiting(), 1)
+        self.assertTrue(calls and calls[-1].endswith("/media_publish"))
+        self.assertNotIn(req.id, org.publisher.waiting)
+        self.assertNotEqual(org.publisher.published.get(req.id), "manual")
+
+    def test_retracted_fact_blocks_the_post_and_no_hand_off(self):
+        org, req, calls = self.approved_for_later()
+        fact_id = next(iter(req.action.fact_claims))
+        org.facts.retract(fact_id, "dhruva")
+        self.assertEqual(org.publisher.publish(req), "held")
+        self.assertEqual(calls, [])
+        self.assertEqual(org.handoffs.active(), [])            # nor handed to a person to post by hand
+        self.assertIn("superseded", org.publisher.waiting[req.id])
+
+    def test_publishing_paused_after_approval_holds_it(self):
+        org, req, calls = self.approved_for_later()
+        org.gate.kill_switches.add("publishing")
+        self.assertEqual(org.publisher.publish(req), "held")
+        self.assertEqual(calls, [])
+        self.assertIn(req.id, org.publisher.held)
+
+    def test_planned_posts_job_retries_the_waiting(self):
+        org, req, calls = self.approved_for_later()
+        org.gate.caps["post"] = 0
+        org.publisher.publish(req)
+        org.gate.caps["post"] = 5
+        org.publish_planned(datetime.now(timezone.utc))
+        self.assertTrue(calls and calls[-1].endswith("/media_publish"))
 
 
 class TestHelpers(unittest.TestCase):
