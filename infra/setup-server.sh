@@ -32,7 +32,7 @@ chmod 640 "$ENV_FILE"
 install -m 644 "$APP_DIR/infra/aos.service" /etc/systemd/system/aos.service
 install -m 755 "$APP_DIR/infra/backup.sh" /usr/local/bin/aos-backup
 install -m 755 "$APP_DIR/infra/restore.sh" /usr/local/bin/aos-restore
-# Nightly backup at 03:17 India time. Ubuntu's cron ignores CRON_TZ, so the line uses the server's own clock:
+# Nightly backup at 03:17 India time. Debian/Ubuntu cron can't be relied on for CRON_TZ, so use the server's clock:
 # 21:47 on a UTC server (Oracle's default) is 03:17 in India (UTC+5:30, no summer time).
 case "$(date +%z)" in
   +0000) BACKUP_AT="47 21" ;;
