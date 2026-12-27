@@ -1,12 +1,13 @@
 <#
   Sets up Arthur as a tray app on this PC (ADR-0014). Run Install-Arthur.cmd, or:
-    powershell -ExecutionPolicy Bypass -File scripts\desktop\setup-arthur-desktop.ps1 [-NoLaunch]
+    powershell -ExecutionPolicy Bypass -File scripts\desktop\setup-arthur-desktop.ps1 [-Server https://address] [-NoLaunch]
+  -Server: Arthur already runs on another computer; this PC shows it and listens for it, with the same data (ADR-0030).
   Everything goes inside the repo folder (D:\Projects\anantam-os): the Python packages in .venv, the wake model in
   models\, Electron in desktop\node_modules, and the npm and Electron download caches in .cache\. Nothing on C:
   except the Start menu shortcut and the Windows "start at sign-in" entry the app itself adds.
   Safe to run again: it only fills in what is missing and updates packages.
 #>
-param([switch]$NoLaunch)
+param([string]$Server = '', [switch]$NoLaunch)
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $Desk = Join-Path $Repo 'desktop'
@@ -70,6 +71,7 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
 }
 Push-Location $Desk
 npm install --no-fund --no-audit --loglevel=error
+node node_modules\electron\install.js      # Electron no longer downloads itself during npm install
 Pop-Location
 $Electron = Join-Path $Desk 'node_modules\electron\dist\electron.exe'
 if (-not (Test-Path $Electron)) { throw "Electron did not install. Run this again; if it repeats, delete desktop\node_modules first." }
@@ -81,6 +83,11 @@ $Cfg = Join-Path $Desk 'arthur-desktop.json'
 if (-not (Test-Path $Cfg)) { Copy-Item (Join-Path $Desk 'arthur-desktop.example.json') $Cfg }
 $json = Get-Content $Cfg -Raw | ConvertFrom-Json
 $json.python = (Join-Path $Repo '.venv\Scripts\python.exe')
+if ($Server) {
+  $u = $null
+  if (-not [Uri]::TryCreate($Server, [UriKind]::Absolute, [ref]$u) -or ($u.Scheme -ne 'https' -and -not $u.IsLoopback)) { throw "-Server needs an address that starts with https://" }
+  $json.aosUrl = $u.GetLeftPart([UriPartial]::Authority)
+}
 if ($Model -and -not $json.wake.vosk_model) { $json.wake.vosk_model = $Model }
 [IO.File]::WriteAllText($Cfg, ($json | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))   # no BOM
 Ok "saved $Cfg"

@@ -19,6 +19,18 @@ def lock_path(db_path: str | os.PathLike) -> Path:
     return p.with_name(p.name + ".lock")
 
 
+def moved_path(db_path: str | os.PathLike) -> Path:
+    return Path(db_path).with_name("moved-away.txt")
+
+
+def moved_away(db_path: str | os.PathLike) -> str | None:
+    """What to say when tools/move_home.py packed this computer's data for another one, else None."""
+    try:
+        return moved_path(db_path).read_text(encoding="utf-8").strip() or "Arthur's data was moved to another computer."
+    except OSError:
+        return None
+
+
 def _holder(p: Path) -> str:
     try:
         return p.read_text(encoding="utf-8").strip() or "pid unknown"

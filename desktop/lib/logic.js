@@ -4,6 +4,7 @@ const path = require('path');
 
 const DEFAULTS = {
   aosUrl: 'http://127.0.0.1:8000', repoDir: '..', python: '', startServer: true, startOnLogin: true,
+  shareUrl: '', keepAwake: false,        // set by `python -m tools.share_home` on the computer that runs Arthur
   hotkey: 'Control+Alt+A', micHotkey: 'Control+Alt+M',
   wake: { phrase: 'arthur', port: 8765, mic_on: true, act_at: 0.8, confirm_at: 0.55 },
 };
@@ -33,6 +34,57 @@ function pythonIn(repoDir, platform) {
   return platform === 'win32' ? path.join(repoDir, '.venv', 'Scripts', 'python.exe')
                               : path.join(repoDir, '.venv', 'bin', 'python');
 }
+
+// The address of the Arthur this computer should show, as a person types or pastes it. https, or this computer:
+// a sign-in and a microphone recording must not cross a network in the clear (and browsers refuse the mic there).
+function homeAddress(typed) {
+  let t = String(typed || '').trim();
+  if (!t) throw new Error('Paste the address first.');
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) t = (isLocalUrl('http://' + t) ? 'http://' : 'https://') + t;
+  let u;
+  try { u = new URL(t); } catch (_) { throw new Error('That is not a web address.'); }
+  if (u.username || u.password) throw new Error('Leave the name and password out of the address.');
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocalUrl(u.origin))) throw new Error('The address must start with https://.');
+  return u.origin;
+}
+
+// macOS: the hotkeys as people there know them.
+function hotkeyLabel(hotkey, platform) {
+  return platform === 'darwin' ? hotkey.replace('CommandOrControl', 'Cmd').replace('Command', 'Cmd').replace('Alt', 'Option')
+                               : hotkey.replace('CommandOrControl', 'Ctrl').replace('Control', 'Ctrl');
+}
+
+// An app opened from the Dock or at sign-in gets a bare PATH on a Mac: Homebrew's tools, Claude Code and Tailscale
+// would not be found by the server it starts.
+function childPath(platform, current, home) {
+  if (platform !== 'darwin') return current;
+  const have = String(current || '').split(':').filter(Boolean);
+  const more = ['/opt/homebrew/bin', '/usr/local/bin', home + '/.local/bin', home + '/.claude/local'];
+  return have.concat(more.filter(p => !have.includes(p))).join(':');
+}
+
+// "/Users/x/Applications/Arthur.app/Contents/MacOS/Arthur" -> the .app folder ('' when not running from one).
+function appBundle(execPath) {
+  const i = execPath.indexOf('.app/Contents/MacOS/');
+  return i < 0 ? '' : execPath.slice(0, i + 4);
+}
+
+// Start at sign-in on a Mac: a LaunchAgent that opens the app. `open` makes macOS treat Arthur as the app asking for
+// the microphone.
+function launchAgent(bundle) {
+  const x = bundle.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.anantam.arthur</string>
+  <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>${x}</string></array>
+  <key>RunAtLoad</key><true/>
+</dict></plist>
+`;
+}
+
+// app.run's exit code when this computer's data was moved to another one (tools/move_home.py): don't restart it.
+const MOVED = 78;
 
 // Server-sent events from the wake service, fed in whatever chunks the socket delivers.
 class SSEParser {
@@ -69,4 +121,5 @@ function sameOrigin(url, aosUrl) {
   try { return new URL(url).origin === new URL(aosUrl).origin; } catch (_) { return false; }
 }
 
-module.exports = { DEFAULTS, mergeConfig, isLocalUrl, shouldStartServer, pythonIn, SSEParser, notchBounds, trayState, backoff, sameOrigin };
+module.exports = { DEFAULTS, MOVED, mergeConfig, isLocalUrl, shouldStartServer, homeAddress, hotkeyLabel, childPath,
+  appBundle, launchAgent, pythonIn, SSEParser, notchBounds, trayState, backoff, sameOrigin };

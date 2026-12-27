@@ -245,6 +245,7 @@ def picture(state, person: str) -> dict:
         "departments": org.department_status(person) if org is not None and hasattr(org, "department_status") else [],
         "work": org.work_view(person) if org is not None and hasattr(org, "work_view") else None,
         "notices": _notices(org, person),
+        "chat": org.screen_chat.of(person) if getattr(org, "screen_chat", None) is not None else [],
         "claude": _claude(org),
         "team": _team(org, person),
         "requests": _requests(state, person),

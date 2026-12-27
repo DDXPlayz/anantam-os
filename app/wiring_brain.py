@@ -10,6 +10,7 @@ from app.departments.notes import BacklogItem
 from app.departments.outreach import REPLY_LABEL, funnel_words
 from app.pa import brain, persona
 from app.pa.conversation import Conversations, tokens
+from app.pa.screen_chat import attach as attach_screen_chat
 from app.pa.recall import decisions, preference_lines, search
 from app.pa.speech_acts import Act
 from app.router.policy import CallResult, Priority
@@ -181,6 +182,7 @@ def attach_brain(org) -> None:
         return res.output.strip() if isinstance(res, CallResult) and isinstance(res.output, str) else None
 
     org.conversation = Conversations(summarise)
+    attach_screen_chat(org)                      # the same conversation on every device (ADR-0030)
     journal = getattr(org, "journal", None)
     if journal is not None:
         for d in journal.records("chat"):

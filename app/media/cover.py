@@ -15,7 +15,8 @@ SIZE = (1080, 1350)          # Instagram portrait 4:5
 
 FONT_CANDIDATES = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                    "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
-                   r"C:\Windows\Fonts\segoeuib.ttf", r"C:\Windows\Fonts\arialbd.ttf"]
+                   r"C:\Windows\Fonts\segoeuib.ttf", r"C:\Windows\Fonts\arialbd.ttf",
+                   "/System/Library/Fonts/Supplemental/Arial Bold.ttf"]
 
 
 @dataclass

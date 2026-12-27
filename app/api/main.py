@@ -46,6 +46,7 @@ from app.dashboard.talk import MAX_AUDIO, PAGES_PER_MINUTE, TEXT_PER_MINUTE, VOI
 from app.identity.assurance import NeedsConfirm, need_strong
 from app.media.pages import MAX_BYTES as MAX_PAGE_FILE
 from app.pa.dispatcher import Dispatcher
+from app.pa.screen_chat import recorded
 from app.voice.stt import hear as hear_recording
 
 log = logging.getLogger(__name__)
@@ -467,13 +468,16 @@ def create_app(state: AppState | None = None) -> FastAPI:
         try:
             body = json.loads(await read_limited(request, 16000))
             text, button = str(body.get("text") or "")[:2000].strip(), str(body.get("button") or "")[:100]
+            mid, source = str(body.get("mid") or ""), str(body.get("source") or "text")
         except (ValueError, AttributeError):
             raise HTTPException(status_code=400) from None
         if button:
-            return await state.run_for(person, talk.button, state, person, button)
+            return await state.run_for(person, recorded, state, person, "", "text", "", None,
+                                       talk.button, state, person, button)
         if not text:
             raise HTTPException(status_code=400, detail="Say something first.")
-        return await state.run_for(person, talk.handle, state, person, text)
+        return await state.run_for(person, recorded, state, person, text, source, mid, None,
+                                   talk.handle, state, person, text)
 
     @app.post("/dashboard/talk/voice")
     async def talk_voice(request: Request) -> dict:
@@ -490,10 +494,14 @@ def create_app(state: AppState | None = None) -> FastAPI:
         said, problem = await asyncio.to_thread(hear_recording, state.router, audio, f"voice.{ext}")
         if not said:
             return {"messages": [problem], "buttons": [], "panel": None, "review": person in talk.reviews}
-        return {**await state.run_for(person, talk.handle, state, person, said[:2000]), "heard": said[:2000]}
+        said = said[:2000]
+        out = await state.run_for(person, recorded, state, person, said, "voice", "", None,
+                                  talk.handle, state, person, said)
+        return {**out, "heard": said}
 
     @app.post("/dashboard/talk/page")
-    async def talk_page(request: Request, name: str = Query("", max_length=200)) -> dict:
+    async def talk_page(request: Request, name: str = Query("", max_length=200),
+                        mid: str = Query("", max_length=40)) -> dict:
         """A photographed page, a scan or a PDF, as the raw body: read on this computer, never kept unless asked."""
         person = talker(request, "page", PAGES_PER_MINUTE)
         org = state.org
@@ -505,8 +513,14 @@ def create_app(state: AppState | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="The file was empty.")
         # Reading takes seconds: on its own thread, so nobody else's message waits for it.
         page = await asyncio.to_thread(org.page_reader, data, name, state.router)
-        reply = await state.run_for(person, org.page_taken, person, page, name)
-        return {"messages": [reply], "buttons": [], "panel": None, "review": person in talk.reviews}
+
+        def taken() -> dict:
+            return {"messages": [org.page_taken(person, page, name)], "buttons": [], "panel": None,
+                    "review": person in talk.reviews}
+        # The page's own words stay on the screen that sent it: a page is never kept unless asked.
+        return await state.run_for(person, recorded, state, person, f"Read this page: {name or 'a page'}", "page", mid,
+                                   "I read that page on the device you sent it from. I don't keep pages, so the words "
+                                   "are only there.", taken)
 
     @app.get("/dashboard/media/{asset_id}")
     def dashboard_media(asset_id: str, request: Request) -> FileResponse:

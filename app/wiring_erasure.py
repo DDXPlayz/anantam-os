@@ -185,6 +185,9 @@ class Erasure:
         conversation = getattr(o, "conversation", None)          # Arthur's memory of each chat (ADR-0029)
         if conversation is not None:
             conversation.redact(lambda v: clean(v, pat))         # turns, rolling summaries, what "it" refers to
+        screen_chat = getattr(o, "screen_chat", None)            # and what the screens show of it (ADR-0030)
+        if screen_chat is not None:
+            screen_chat.redact(lambda v: clean(v, pat))
         record = {"id": eid, "at": datetime.now(timezone.utc), "by": by, "what": "participant",
                   "why": pat.sub("[participant]", self.reason)[:300] or "not given",
                   "counts": {k: v for k, v in out.items() if k != "already_posted"}}

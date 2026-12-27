@@ -28,6 +28,35 @@ replies privately.
 Works now: reports, confirmations, reminders, decisions, notes, ideas, jobs, the morning brief, photos with
 face blurring. Drafts use templates until AI keys are added.
 
+## Your phone, Mac and PC: one Arthur (ADR-0030)
+
+One computer is Arthur's home and holds the data. The others connect to it, so all show the same thing at once.
+Commands are for Windows; on a Mac write `.venv/bin/python` instead of `.venv\Scripts\python`.
+
+1. On the home computer: install Arthur, install [Tailscale](https://tailscale.com/download) and sign in to it (free).
+2. There, with Arthur running: `.venv\Scripts\python -m tools.share_home`. It prints Arthur's private address. The first
+   time, Tailscale may ask you to switch https on: open the link it prints, allow it, run the command again.
+3. Phone: install Tailscale, sign in with the same account, open `<address>/mobile`, sign in to Arthur, and use the
+   browser's "Add to Home Screen".
+4. Mac: install Tailscale the same way, get this repository (`git clone`), then double-click
+   `scripts/desktop/Install-Arthur.command` and paste the address when it asks. If macOS refuses the double-click, run
+   `bash scripts/desktop/setup-arthur-mac.sh` in Terminal. Choose **Allow** when macOS asks about the microphone.
+   A second Windows PC: `scripts\desktop\Install-Arthur.cmd -Server <address>`.
+5. Already installed? Use **Connect to an Arthur on another computer** in the tray or menu bar menu.
+
+The home computer must be on; Arthur keeps it awake while it shares. `tools.share_home stop` ends sharing.
+
+**Moving Arthur's home** (say, from the PC to the Mac). Quit Arthur on both, then:
+
+1. Old computer: `.venv\Scripts\python -m tools.move_home pack arthur-data.zip`. Arthur won't start there any more.
+2. Copy that file and `.env` to the new computer's repository folder. The file is not encrypted and holds participants'
+   photos: use your own drive or network.
+3. New computer: `.venv/bin/python -m tools.move_home unpack arthur-data.zip`, fix any setting it names, start Arthur, sign
+   in with your password, run `tools.share_home` there, and connect the old computer to the new address.
+4. When all is well, delete the zip. Changed your mind? `tools.move_home stay` on the old computer.
+
+Moving to the server works the same way, run there as the `aos` user with Arthur stopped (stage 4).
+
 ## Stage 2: free AI keys (20 minutes)
 
 Add any of `GROQ_API_KEY`, `GEMINI_API_KEY`, `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`,
@@ -69,8 +98,10 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
    and add the two cron lines at the top of `tools/run_lane.sh`. Allowed under your plan
    (docs/research/2026-12-05-claude-lane-on-server.md); it shares your plan's limits, so each run is capped.
 
-Moving your PC's data: stop the PC copy, then `scp data\aos.db <server>:~/` and on the server
-`sudo systemctl stop aos && sudo install -o aos -g aos -m 600 ~/aos.db /var/lib/anantam/aos.db && sudo systemctl start aos`.
+Moving your PC's data: quit Arthur on the PC, `.venv\Scripts\python -m tools.move_home pack arthur-data.zip`, `scp` it to the
+server as `/tmp/arthur-data.zip`, and there: `sudo systemctl stop aos && sudo chown aos /tmp/arthur-data.zip`, then in
+`/opt/anantam`: `sudo -u aos .venv/bin/python -m tools.move_home unpack /tmp/arthur-data.zip && sudo systemctl start aos`.
+That carries accounts, photos and media as well as the main database. Delete the zip on both sides afterwards.
 
 Updating the server later: `cd ~/anantam-os && git pull && sudo bash infra/deploy.sh`. It runs the tests first
 (nothing changes if they fail), backs up every state store, keeps the running code, restarts, and puts the old code

@@ -1,0 +1,80 @@
+name: mac
+
+# Arthur on a real Mac (ADR-0030): the setup script, the app it makes, and the whole test suite. Only when something
+# that could behave differently there changes.
+on:
+  pull_request:
+    paths: ["desktop/**", "scripts/desktop/**", "scripts/voice/**", "app/desktop/**", "app/voice/**", "app/process_lock.py", "app/run.py",
+            "tools/**", "requirements*.txt", ".github/workflows/mac.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests
+
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up, as a double-click does
+        run: scripts/desktop/setup-arthur-mac.sh --here --no-launch
+      - name: Set up again changes nothing
+        run: scripts/desktop/setup-arthur-mac.sh --no-launch | tee /tmp/again.txt && grep -q "up to date" /tmp/again.txt
+      - name: The app is Arthur and its signature holds
+        run: |
+          app="$HOME/Applications/Arthur.app"
+          codesign --verify --deep --strict "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = org.anantam.arthur
+          (cd desktop && npm test)
+      - name: The listening part alone, as on a Mac that only connects
+        run: |
+          python -m venv /tmp/light
+          /tmp/light/bin/pip install -q -r requirements-desktop.txt
+          model=$(ls -d models/vosk-model-small-* | head -1)
+          say -o /tmp/name.aiff "Arthur, what is waiting for me?" && afconvert -f WAVE -d LEI16@16000 -c 1 /tmp/name.aiff /tmp/name.wav
+          /tmp/light/bin/python -m tools.wake_file "$model" /tmp/name.wav
+      - name: Start it, the way Finder does
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("desktop/arthur-desktop.json"); d = json.loads(p.read_text())
+          assert d["aosUrl"] == "http://127.0.0.1:8000" and d["wake"]["vosk_model"], d
+          PY
+          open "$HOME/Applications/Arthur.app"
+          for i in $(seq 1 45); do curl -fsS http://127.0.0.1:8000/health && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8000/health
+          sleep 6
+          pgrep -fl "app.run"
+          plutil -lint "$HOME/Library/LaunchAgents/org.anantam.arthur.plist"
+          open "$HOME/Applications/Arthur.app"      # opened again: the command center
+          sleep 6
+          mkdir -p /tmp/shots && screencapture -x /tmp/shots/mac.png
+      - name: Quitting stops the server too
+        run: |
+          osascript -e 'tell application id "org.anantam.arthur" to quit' || pkill -f "Arthur.app/Contents/MacOS"
+          sleep 5
+          ! pgrep -fl "app.run"
+      - name: Logs
+        if: always()
+        run: tail -n 40 "$HOME/Library/Application Support/Arthur/"*.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-screen
+          path: /tmp/shots

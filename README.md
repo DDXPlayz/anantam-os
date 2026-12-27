@@ -63,7 +63,8 @@ Data is kept in `data\aos.db` (ignored by git). Add AI keys to `.env` whenever t
 | Channels (`app/channels/`) | Telegram webhook or polling, WhatsApp webhook with signature check, real senders with buttons |
 | Command center (`/api/v1/ui`) | The main screen on live data: approvals, posts, leads, calls, team, autonomy, talking to Arthur (ADR-0009) |
 | Phone app (`/api/v1/mobile/`) | The same, installable on a phone (ADR-0011) |
-| Windows tray app (`desktop/`) | Arthur always listening on your PC: wake word, notch pop-up, Ctrl+Alt+A to talk (ADR-0014). Set up with `scripts\desktop\Install-Arthur.cmd` |
+| Desktop app (`desktop/`) | Arthur always listening on a Windows PC or a Mac: wake word, notch pop-up, a hotkey to talk (ADR-0014, ADR-0030). Set up with `scripts\desktop\Install-Arthur.cmd` (Windows) or `scripts/desktop/Install-Arthur.command` (Mac) |
+| The same Arthur on every device (`tools/share_home.py`, `tools/move_home.py`) | One computer holds the data; phones and other computers connect to it privately. See "Your phone, Mac and PC" in the runbook |
 | Wake word (`app/voice/`) | Checks its confidence before acting: acts, asks "Did you call me?", or ignores (ADR-0013) |
 | Sign-in (`app/identity/`) | Password, passkeys, opt-in face sign-in, recovery codes, invites, audit (ADR-0012) |
 | Away mode (`app/pa/away.py`) | "I'm away until Sunday": only urgent things reach you, a daily digest, an acting founder (ADR-0008) |

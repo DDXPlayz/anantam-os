@@ -411,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         save_mic(args.config, on)
         try:
             mic.start() if on else mic.stop()
-        except Exception as exc:  # noqa: BLE001 - no microphone, or Windows privacy settings block it
+        except Exception as exc:  # noqa: BLE001 - no microphone, or privacy settings block it
             svc.emit("error", message=f"Microphone: {exc}")
     svc.on_mic = on_mic
     serve(svc, token, int(cfg["port"]))
@@ -431,10 +431,17 @@ def main(argv: list[str] | None = None) -> int:
         while not stop.is_set():
             time.sleep(0.25)
             svc.tick()
+            if svc.mic_on:
+                mic.revive()
     except KeyboardInterrupt:
         pass
     mic.stop()
     return 0
+
+
+def _mic_help() -> str:
+    return ("Check System Settings > Privacy & Security > Microphone." if sys.platform == "darwin"
+            else "Check Settings > Privacy & security > Microphone.")
 
 
 def _check(cfg: dict, engine: str) -> int:
@@ -444,7 +451,7 @@ def _check(cfg: dict, engine: str) -> int:
         dev = sd.query_devices(cfg.get("device"), "input")
         print(f"microphone: {dev['name']}")
     except Exception as exc:  # noqa: BLE001
-        print(f"microphone: NOT AVAILABLE ({exc}). Check Settings > Privacy & security > Microphone.")
+        print(f"microphone: NOT AVAILABLE ({exc}). {_mic_help()}")
         return 2
     return 0 if engine != "none" else 1
 

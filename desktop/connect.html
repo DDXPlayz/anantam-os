@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'" />
+<title>Connect to Arthur</title>
+<style>
+  body { margin: 0; padding: 26px 28px; background: #000; color: #E8E8EA; font: 14px/1.5 system-ui, 'Segoe UI', sans-serif; }
+  h1 { font-size: 17px; margin: 0 0 8px; }
+  p { margin: 0 0 14px; color: #A6A6AC; }
+  label { display: block; margin-bottom: 6px; }
+  input { width: 100%; box-sizing: border-box; padding: 10px 12px; font: inherit; color: #fff; background: #0E0E10; border: 1px solid #3A3A40; border-radius: 6px; }
+  input:focus { outline: 2px solid #FF1F2D; outline-offset: 1px; }
+  #said { min-height: 42px; margin: 10px 0; color: #FF8A8E; }
+  button { font: inherit; color: #fff; background: #1A1A1E; border: 1px solid #3A3A40; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+  button.go { background: #D00018; border-color: #D00018; }
+  button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+<h1>Use the Arthur on another computer</h1>
+<p id="about">This computer then shows and hears for that Arthur, so everything is the same on both. Its own data stays on this disk, unused.</p>
+<form id="form">
+  <label for="address">Address (from "Copy the address for my other devices" on that computer)</label>
+  <input id="address" type="text" placeholder="https://my-pc.tail1234.ts.net" autocomplete="off" spellcheck="false" autofocus />
+  <div id="said" role="status"></div>
+  <button class="go" id="go" type="submit">Connect</button>
+  <button id="here" type="button">Run Arthur on this computer instead</button>
+</form>
+<script src="connect.js"></script>
+</body>
+</html>

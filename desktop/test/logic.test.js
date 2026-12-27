@@ -59,3 +59,23 @@ test('a local server starts only in local mode', () => {
   assert.ok(!L.isLocalUrl('http://127.0.0.1.evil.example'));
   assert.throws(() => L.mergeConfig({}, '.', { ARTHUR_SERVER_URL: 'ftp://x' }));
 });
+
+test('the address of another Arthur: https, or this computer', () => {
+  assert.strictEqual(L.homeAddress(' my-pc.tail1234.ts.net/api/v1/ui '), 'https://my-pc.tail1234.ts.net');
+  assert.strictEqual(L.homeAddress('https://os.example.org/mobile?x=1'), 'https://os.example.org');
+  assert.strictEqual(L.homeAddress('localhost:8000'), 'http://localhost:8000');
+  for (const bad of ['', 'http://192.168.1.4:8000', 'ftp://x', 'https://me:pw@os.example.org', 'file:///etc/passwd', 'http://127.0.0.1.evil.example']) {
+    assert.throws(() => L.homeAddress(bad), Error, bad);
+  }
+});
+
+test('Mac: hotkeys, PATH, the app folder and start at sign-in', () => {
+  assert.strictEqual(L.hotkeyLabel('Control+Alt+A', 'darwin'), 'Control+Option+A');
+  assert.strictEqual(L.hotkeyLabel('Control+Alt+A', 'win32'), 'Ctrl+Alt+A');
+  const p = L.childPath('darwin', '/usr/bin:/bin', '/Users/x').split(':');
+  assert.deepStrictEqual(p.slice(0, 3), ['/usr/bin', '/bin', '/opt/homebrew/bin']);
+  assert.strictEqual(L.childPath('win32', 'C:\\x;D:\\y', 'C:\\u'), 'C:\\x;D:\\y');
+  assert.strictEqual(L.appBundle('/Users/x/Applications/Arthur.app/Contents/MacOS/Electron'), '/Users/x/Applications/Arthur.app');
+  assert.strictEqual(L.appBundle('/repo/node_modules/electron/dist/electron'), '');
+  assert.match(L.launchAgent('/Users/a&b/Arthur.app'), /<string>\/Users\/a&amp;b\/Arthur\.app<\/string>/);
+});

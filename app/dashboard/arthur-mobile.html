@@ -361,9 +361,10 @@
         state.team = (p.team || []).slice().sort((a, b) => (b.name === p.person) - (a.name === p.person))
           .map(m => ({ id: m.name, name: cap(m.name), role: m.founder ? 'FOUNDER' : 'MEMBER', grants: m.permissions.length }));
         if (!state.team.length) state.team = [{ id: p.person, name: state.operator.name, role: state.operator.role, grants: state.grants.length }];
-        if (!state.messages.length) {
-          let saved = []; try { saved = JSON.parse(sessionStorage.getItem('arthur_mobile_conv') || '[]'); } catch (_) {}
-          state.messages = saved.length ? saved : [{ role: 'arthur', time: nowIst(), text: p.brief ? p.brief.text : `Arthur Mobile online. ${state.approvals.filter(a => a.status === 'PENDING').length} approvals waiting.` }];
+        const first = !state.messages.length, kept = p.chat || [];
+        state.messages = mergeChat(kept, state.messages);
+        if (first && quietChat(kept)) {
+          state.messages.push(localMessage(state.messages, { id: 'm-brief', role: 'arthur', time: nowIst(), text: p.brief ? p.brief.text : `Arthur Mobile online. ${state.approvals.filter(a => a.status === 'PENDING').length} approvals waiting.` }));
         }
         state.killSwitch = (p.kill_switches || []).length > 0;
         const op = document.getElementById('mob-operator');
@@ -381,9 +382,32 @@
         else if (!state.killSwitch && state.orbState === 'ERROR') setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK');
       }
 
-      function saveConversation() {
-        try { sessionStorage.setItem('arthur_mobile_conv', JSON.stringify(state.messages.slice(-60))); } catch (_) {}
+      // --- the same conversation on every device (ADR-0030): the server keeps it, the picture brings it ---
+      const CHAT_WORDS = {};      // words this device shows in full that the server doesn't keep (a page it read)
+      function chatTime(at) {
+        const d = new Date(at), zone = { timeZone: 'Asia/Kolkata' };
+        const day = x => x.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...zone });
+        const time = d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, ...zone }) + ' IST';
+        return day(d) === day(new Date()) ? time : day(d) + ', ' + time;
       }
+      function chatId() { return 'u-' + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join(''); }
+      // A message only this device has so far keeps its place after the last one the server had (`after`).
+      function localMessage(shown, m) {
+        const last = shown.filter(x => !x.local).pop();
+        return { local: true, after: last ? last.id : '', ...m };
+      }
+      function mergeChat(kept, shown) {
+        const have = new Set(kept.map(m => m.id));
+        const mine = shown.filter(m => m.local && !have.has(m.id));
+        const out = mine.filter(m => !have.has(m.after));
+        for (const m of kept) {
+          out.push({ ...m, time: chatTime(m.at), text: CHAT_WORDS[m.id] || m.text });
+          out.push(...mine.filter(x => x.after === m.id));
+        }
+        return out;
+      }
+      function quietChat(kept) { return !kept.length || Date.now() - new Date(kept[kept.length - 1].at) > 6 * 3600e3; }
+      // --- end of the shared conversation code ---
 
       // Voice settings are kept per person on the server (the same ones the command center uses).
       const ENGINE_LABELS = [['chatterbox-turbo', 'Chatterbox Turbo (Expressive MIT)'], ['kokoro-82m', 'Kokoro-82M (Fast CPU)'], ['browser-neural', 'Phone voice (always available)']];
@@ -849,14 +873,15 @@
           if (classifyDuringSpeech(text, text.length * 45) === 'BACKCHANNEL') return;
           cancelSpeech();
         }
-        state.messages.push({ role: 'user', time: nowIst(), text, source });
+        const mid = chatId();
+        state.messages.push(localMessage(state.messages, { id: mid, role: 'user', time: nowIst(), text, source }));
         setOrb('PROCESSING', 'ROUTING TO ANANTAM DISPATCHER...');
-        saveConversation(); updateSheetReply();
+        updateSheetReply();
         if (state.tab === 'chat') renderView();
         const before = new Set(state.approvals.filter(a => a.status === 'PENDING').map(a => a.id));
-        liveTalk({ text }).then(j => afterReply(j, before)).catch(err => {
-          state.messages.push({ role: 'arthur', time: nowIst(), text: err.message });
-          setOrb('ERROR', 'COULD NOT REACH THE SERVER'); saveConversation(); updateSheetReply(); renderView();
+        liveTalk({ text, mid, source }).then(j => afterReply(j, before)).catch(err => {
+          state.messages.push(localMessage(state.messages, { id: 'a-' + chatId(), role: 'arthur', time: nowIst(), text: err.message }));
+          setOrb('ERROR', 'COULD NOT REACH THE SERVER'); updateSheetReply(); renderView();
           setTimeout(() => { if (state.orbState === 'ERROR' && !state.killSwitch) setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); }, 2500);
         });
       }
@@ -864,35 +889,43 @@
       const pageInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,.heic,.heif,.pdf,application/pdf' });
       document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-page-pick]')) pageInput.click(); });
       pageInput.addEventListener('change', () => { const f = pageInput.files[0]; pageInput.value = ''; if (f) sendPage(f); });
-      async function postPage(file) {
-        const r = await fetch('/dashboard/talk/page?name=' + encodeURIComponent(file.name.slice(0, 200)), { method: 'POST', credentials: 'same-origin',
+      async function postPage(file, mid) {
+        const r = await fetch('/dashboard/talk/page?mid=' + mid + '&name=' + encodeURIComponent(file.name.slice(0, 200)), { method: 'POST', credentials: 'same-origin',
           headers: { 'Content-Type': 'application/octet-stream', 'X-CSRF': LIVE.csrf }, body: file });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.detail || 'That page did not go through.');
-        return (j.messages || []).join('\n\n') || 'Done.';
+        return { reply: (j.messages || []).join('\n\n') || 'Done.', id: (j.chat || []).slice(-1)[0] || 'a-' + chatId() };
       }
       function sendPage(file) {
         if (state.killSwitch) { showToast('Blocked: Kill switch is active.'); return; }
         if (!state.connected) { showToast('Offline: could not reach Arthur.'); return; }
         cancelSpeech();
-        state.messages.push({ role: 'user', time: nowIst(), text: 'Read this page: ' + file.name, source: 'text' });
-        setOrb('PROCESSING', 'READING THE PAGE...'); saveConversation(); updateSheetReply();
+        const mid = chatId();
+        state.messages.push(localMessage(state.messages, { id: mid, role: 'user', time: nowIst(), text: 'Read this page: ' + file.name, source: 'page' }));
+        setOrb('PROCESSING', 'READING THE PAGE...'); updateSheetReply();
         if (state.tab === 'chat') renderView();
-        const show = text => { state.messages.push({ role: 'arthur', time: nowIst(), text }); saveConversation(); updateSheetReply(); renderView(); };
-        postPage(file).then(reply => { show(reply); speakArthur(reply); }).catch(err => {
-          show(err.message); setOrb('ERROR', 'THE PAGE WAS NOT READ');
+        const show = (id, text) => {
+          CHAT_WORDS[id] = text;
+          const shown = state.messages.find(m => m.id === id);     // the live update may have brought it already
+          if (shown) shown.text = text;
+          else state.messages.push(localMessage(state.messages, { id, role: 'arthur', time: nowIst(), text }));
+          updateSheetReply(); renderView();
+        };
+        postPage(file, mid).then(({ reply, id }) => { show(id, reply); speakArthur(reply); }).catch(err => {
+          show('a-' + chatId(), err.message); setOrb('ERROR', 'THE PAGE WAS NOT READ');
           setTimeout(() => { if (state.orbState === 'ERROR' && !state.killSwitch) setOrb('IDLE', 'STANDING BY · TAP CORE TO TALK'); }, 2500);
         });
       }
       async function afterReply(j, before) {
         const msgs = j.messages || [];
         const reply = msgs.join('\n\n') || 'Done.';
-        if (j.heard) state.messages.push({ role: 'user', time: nowIst(), text: j.heard, source: 'voice' });
+        const ids = j.chat || [], add = m => { if (!state.messages.some(x => x.id === m.id)) state.messages.push(localMessage(state.messages, m)); };
         await refreshLive();
+        if (j.heard) add({ id: ids[0] || chatId(), role: 'user', time: nowIst(), text: j.heard, source: 'voice' });
         // A request that produced something to approve shows its card right in the conversation.
         const fresh = state.approvals.filter(a => a.status === 'PENDING' && !before.has(a.id)).map(a => a.id);
-        state.messages.push({ role: 'arthur', time: nowIst(), text: reply, approvals: fresh });
-        saveConversation(); updateSheetReply();
+        add({ id: ids[ids.length - 1] || 'a-' + chatId(), role: 'arthur', time: nowIst(), text: reply, approvals: fresh });
+        updateSheetReply();
         if (state.tab === 'chat' || state.tab === 'core') renderView();
         let say = msgs[0] || reply;
         if (fresh.length && !/approv/i.test(say)) say += ' It is waiting for your approval.';
