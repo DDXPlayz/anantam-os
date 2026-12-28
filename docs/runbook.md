@@ -141,6 +141,10 @@ those jobs simply wait. To run them:
 - PC (faster): run Ollama on your PC, `ollama pull qwen2.5:7b`, and set `WORKER_URL` to your PC's Tailscale
   address, e.g. `http://100.x.y.z:11434/v1` (Tailscale keeps it private). It's used only while your PC is on.
 Public addresses are refused by the code.
+- Memory by meaning (ADR-0030): on the same Ollama, `ollama pull nomic-embed-text` (about 270 MB). Arthur then
+  finds records by what they mean, not only by their words, and session reports are indexed on your own machine
+  only. Nothing else to set: `EMBED_MODEL_CORE_CPU` changes the model (everything is indexed again). Say
+  "memory status" to see how many records are indexed and what waits. Without it, recall uses words only.
 - Voice notes: with Whisper running on the PC (`WHISPER_URL=http://127.0.0.1:8001`), set `VOICE_NOTES_LOCAL=1` and
   recordings never go to a cloud provider. When the PC is off, Arthur asks people to type.
 
