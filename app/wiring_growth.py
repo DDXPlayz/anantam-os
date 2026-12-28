@@ -59,8 +59,10 @@ def opportunity_from(d: dict) -> Opportunity:
                        pack=[list(x) for x in d.get("pack", [])], id=d["id"])
 
 
-def org_context(org) -> str:
-    """What every department may say about Anantam: settings plus verified facts only."""
+def org_context(org, department: str | None = None) -> str:
+    """What every department may say about Anantam: settings plus verified facts only, then what the departments learn
+    from (ADR-0031): the founder's approved rules for this department, the latest numbers, acknowledged critic notes,
+    goal outcomes and recent meeting notes, within a token budget."""
     facts = [f for f in org.facts.all() if org.facts.is_current(f.id) and f.status is Status.VERIFIED
              and f.sensitivity in (Sensitivity.PUBLIC, Sensitivity.INTERNAL)]
     counts = [f for f in facts if f.kind == "participant_count"]
@@ -80,14 +82,19 @@ def org_context(org) -> str:
     report = getattr(org, "latest_social_report", None)
     if report:
         lines.append("Latest social media report:\n" + report)
+    if getattr(org, "learning", None) is not None:
+        from app.wiring_learning import learning_context
+        learned = learning_context(org, department)
+        if learned:
+            lines.append(learned)
     return "\n".join(lines)
 
 
-def pitch_context(org) -> str:
+def pitch_context(org, department: str | None = None) -> str:
     """org_context plus the confirmed track record: for stories, pitches, applications and advice. Captions about
     one session don't get it, so an old number can't slip into today's post."""
     past = org.track_record.context()
-    return org_context(org) + (f"\n\n{past}" if past else "")
+    return org_context(org, department) + (f"\n\n{past}" if past else "")
 
 
 def attach_growth(org, env: dict[str, str]) -> None:
@@ -141,7 +148,7 @@ def attach_growth(org, env: dict[str, str]) -> None:
                             org_name=org.settings.org_name, brand=org.settings)
     org.opportunities = Opportunities(
         router=org.router, lane=org.lane, desk=org.desk, handoffs=org.handoffs, events=org.events,
-        notify_card=org.notify_card, notify_handoff=notify_handoff, context=lambda: pitch_context(org),
+        notify_card=org.notify_card, notify_handoff=notify_handoff, context=lambda: pitch_context(org, "opportunities"),
         org_name=org.settings.org_name, brand=org.settings, registered=env.get("ANANTAM_REGISTERED") == "1",
         sources=[u.strip() for u in (env.get("OPPORTUNITY_SOURCES") or "").split(",") if u.strip()])
     org.lead_sources = [u.strip() for u in (env.get("LEAD_SOURCES") or "").split(",") if u.strip()]
@@ -245,7 +252,7 @@ def attach_growth(org, env: dict[str, str]) -> None:
     from app.wiring_analyst import attach_analyst
     attach_analyst(org, env)
     from app.wiring_dev import attach_dev
-    attach_dev(org, lambda: pitch_context(org))
+    attach_dev(org, lambda: pitch_context(org, "critic"))
     from app.pa.persona import address, parse_addresses
     org.addresses = parse_addresses(env.get("PA_ADDRESS"))
     # How A.R.T.H.U.R. addresses people: PA_ADDRESS, else "sir" for founders (founder's wish), else first name.
@@ -268,13 +275,13 @@ def attach_growth(org, env: dict[str, str]) -> None:
     from app.wiring_personal import attach_personal
     attach_personal(org)
     from app.wiring_engine import attach_engine
-    attach_engine(org, env, lambda: pitch_context(org))
+    attach_engine(org, env, lambda: pitch_context(org, "outreach"))
     from app.wiring_partnerships import attach_partnerships
-    attach_partnerships(org, lambda: pitch_context(org))
+    attach_partnerships(org, lambda: pitch_context(org, "partnerships"))
     from app.wiring_calls import attach_calls
     attach_calls(org)
     from app.wiring_trends import attach_trends
-    social_context = attach_trends(org, lambda: org_context(org))
+    social_context = attach_trends(org, lambda: org_context(org, "social"))
     from app.wiring_planner import attach_planner
     attach_planner(org, social_context)
     from app.wiring_autonomy import attach_autonomy
@@ -301,8 +308,12 @@ def attach_growth(org, env: dict[str, str]) -> None:
 
         org.scheduler.add(Job("caption_timeout", time(0, 0), caption_timeouts, every=timedelta(hours=1)))
     from app.wiring_post_requests import attach_post_requests
-    attach_post_requests(org, env, lambda: pitch_context(org))
-    org.strategist.context_extra = lambda: pitch_context(org)
+    attach_post_requests(org, env, lambda: pitch_context(org, "social"))
+    # Every free-model path follows the founder's preferences and learned rules too, not only Claude's (ADR-0031).
+    from app.wiring_learning import guidance
+    org.social.guidance = lambda: guidance(org, "social")
+    org.strategist.context_extra = lambda: pitch_context(org, "strategist")
+    org.strategist.results = lambda now: strategist_results(org, now)
     org.strategist.backlog = lambda: [f"[{b.department}] {b.text}" for b in org.open_backlog()
                                       if b.department in ("strategy", "social", "outreach", "partnerships",
                                                           "opportunities")]
@@ -312,6 +323,20 @@ def attach_growth(org, env: dict[str, str]) -> None:
             if f"[{b.department}] {b.text}" in job.context:
                 b.status = "used"
     org.strategist.on_considered = considered
+
+
+def strategist_results(org, now: datetime) -> str:
+    """Results over the strategist's longer look-back (90 days), as numbers, with the email funnels."""
+    results = getattr(org, "results", None)
+    if results is None:
+        return ""
+    from app.departments.results import LOOKBACK
+    leads = list(org.outreach.leads.values()) if org.outreach is not None else []
+    m = results.measure(leads, now - LOOKBACK, now + timedelta(days=1))
+    if not any(v for v in m.values()):
+        return ""
+    return (f"Results in the last {LOOKBACK.days} days: " + ", ".join(f"{k} {v}" for k, v in m.items() if v)
+            + ". (Email opens are not tracked.)")
 
 
 def _split(rest: str, n: int) -> list[str]:
@@ -394,7 +419,7 @@ def chat_command(org, person: str, msg, text: str) -> str | None:
         name, audience, goal = _split(text[9:], 3)
         if not (name and audience and goal):
             return "Format: campaign: name | audience (csr, school, brand, foundation, media) | goal"
-        out.propose_campaign(name, goal, audience, pitch_context(org))
+        out.propose_campaign(name, goal, audience, pitch_context(org, "outreach"))
         if org.write_plain():
             return ("No Claude is connected, so I wrote a plain version by rules. The email and both follow-ups are on "
                     "the approval card; read it closely, because nothing is sent until you approve it.")

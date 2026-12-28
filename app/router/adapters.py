@@ -94,6 +94,84 @@ DEFAULT_MODEL_IDS = {
 
 PAID_PROVIDERS = {"anthropic_api"}
 
+# Embedding models (the "embed" capability, ADR-0030). Not the routes' chat models: override with EMBED_MODEL_<ROUTE>,
+# e.g. EMBED_MODEL_CORE_CPU=nomic-embed-text. Keep every local route on the same model, so their vectors compare.
+DEFAULT_EMBED_MODELS = {
+    "cf-small": "@cf/baai/bge-base-en-v1.5",
+    "core-cpu": "nomic-embed-text",
+    "pc-worker": "nomic-embed-text",
+}
+EMBED_MAX_TEXTS = 64            # texts in one call
+EMBED_CHARS = 2000              # of each text: memory records are short; this keeps a call small
+# Some models want to be told which side of a search a text is on (their model cards).
+EMBED_PREFIXES = {
+    "nomic": {"query": "search_query: ", "document": "search_document: "},
+    "bge": {"query": "Represent this sentence for searching relevant passages: ", "document": ""},
+}
+
+
+def embed_model(route: Route, env: dict[str, str]) -> str:
+    override = env.get("EMBED_MODEL_" + route.name.upper().replace("-", "_"))
+    return override or DEFAULT_EMBED_MODELS.get(route.name, "nomic-embed-text")
+
+
+def _embed_inputs(model: str, payload: dict[str, Any]) -> list[str]:
+    texts = payload.get("embed")
+    if not isinstance(texts, list) or not texts or len(texts) > EMBED_MAX_TEXTS or \
+            not all(isinstance(t, str) for t in texts):
+        raise ProviderError(f"embed: 1 to {EMBED_MAX_TEXTS} texts")
+    side = "query" if payload.get("task") == "query" else "document"
+    prefix = next((p[side] for name, p in EMBED_PREFIXES.items() if name in model.lower()), "")
+    return [prefix + (" ".join(t.split())[:EMBED_CHARS] or "-") for t in texts]
+
+
+def _vectors(raw: Any, n: int, name: str) -> list[list[float]]:
+    """n vectors of one length, every value a finite number: anything else is the provider's mistake."""
+    import math
+    ok = isinstance(raw, list) and len(raw) == n and all(isinstance(v, list) and v for v in raw)
+    if ok:
+        size = len(raw[0])
+        ok = all(len(v) == size and all(isinstance(x, int | float) and math.isfinite(x) for x in v) for v in raw)
+    if not ok:
+        raise ProviderError(f"{name}: unexpected embeddings")
+    return [[float(x) for x in v] for v in raw]
+
+
+def _embed(http: httpx.Client, name: str, url: str, headers: dict[str, str], model: str,
+           payload: dict[str, Any]) -> dict[str, Any]:
+    """OpenAI-style /embeddings (Ollama, and any OpenAI-compatible server). Returns {"model", "vectors"}."""
+    texts = _embed_inputs(model, payload)
+    try:
+        r = http.post(f"{url}/embeddings", json={"model": model, "input": texts}, headers=headers, **_limit(payload))
+    except httpx.HTTPError as exc:
+        raise ProviderError(f"{name}: {type(exc).__name__}") from exc
+    if r.status_code != 200:
+        raise _error(name, r)
+    try:
+        data = sorted(r.json()["data"], key=lambda d: d.get("index", 0))
+        raw = [d["embedding"] for d in data]
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ProviderError(f"{name}: unexpected response") from exc
+    return {"model": model, "vectors": _vectors(raw, len(texts), name)}
+
+
+def _embed_cloudflare(http: httpx.Client, base: str, key: str, model: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Workers AI text embeddings on its own /ai/run: {"text": [...]} -> {"result": {"shape", "data"}}."""
+    texts = _embed_inputs(model, payload)
+    try:
+        r = http.post(f"{base.removesuffix('/v1')}/run/{model}", json={"text": texts},
+                      headers={"Authorization": f"Bearer {key}"}, **_limit(payload))
+    except httpx.HTTPError as exc:
+        raise ProviderError(f"cloudflare: {type(exc).__name__}") from exc
+    observe("cloudflare-embed", r)
+    if r.status_code != 200:
+        raise _error("cloudflare", r)
+    try:
+        raw = r.json()["result"]["data"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ProviderError("cloudflare: unexpected response") from exc
+    return {"model": model, "vectors": _vectors(raw, len(texts), "cloudflare")}
+
 
 def model_id(route: Route, env: dict[str, str]) -> str:
     override = env.get("MODEL_" + route.name.upper().replace("-", "_"))
@@ -111,11 +189,12 @@ def _limit(payload: dict[str, Any]) -> dict[str, float]:
 def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
                       env: dict[str, str] | None = None, timeout: float = 60.0
                       ) -> Callable[[Route, Any], str]:
-    """Return an adapter(route, payload) -> text. payload: {"messages": [...], "max_tokens"?: int}."""
+    """Return an adapter(route, payload) -> text. payload: {"messages": [...], "max_tokens"?: int}, or
+    {"embed": [texts], "task"?: "query" | "document"} -> {"model": str, "vectors": [[float]]}."""
     env = dict(os.environ) if env is None else env
     http = client or httpx.Client(timeout=timeout)
 
-    def call(route: Route, payload: dict[str, Any]) -> str:
+    def call(route: Route, payload: dict[str, Any]) -> Any:
         if route.paid or route.provider in PAID_PROVIDERS:
             raise ProviderError("paid routes are never called")     # second line of defence
         key = env.get(provider.key_env)
@@ -132,6 +211,11 @@ def openai_compatible(provider: Provider, *, client: httpx.Client | None = None,
                                         freellmapi=env.get("FREELLMAPI_URL", "").rstrip("/"))
         if "audio" in payload:
             return _transcribe(http, provider, base, key, model_id(route, env), payload)
+        if "embed" in payload:
+            if provider.name == "cloudflare":
+                return _embed_cloudflare(http, base, key, embed_model(route, env), payload)
+            return _embed(http, provider.name, base, {"Authorization": f"Bearer {key}"}, embed_model(route, env),
+                          payload)
         body = {"model": model_id(route, env), "messages": payload["messages"]}
         if "max_tokens" in payload:
             body["max_tokens"] = payload["max_tokens"]
@@ -282,12 +366,13 @@ def is_private_url(url: str) -> bool:
 
 
 def local_ollama(provider: str, *, client: httpx.Client | None = None,
-                 env: dict[str, str] | None = None) -> Callable[[Route, Any], str]:
-    """Ollama's OpenAI-compatible endpoint on Anantam's own machines. No key; private addresses only."""
+                 env: dict[str, str] | None = None) -> Callable[[Route, Any], Any]:
+    """Ollama's OpenAI-compatible endpoint on Anantam's own machines. No key; private addresses only.
+    Chat as text, or {"embed": [...]} as {"model", "vectors"} (Ollama's /v1/embeddings)."""
     env = dict(os.environ) if env is None else env
     http = client or httpx.Client(timeout=180.0)          # CPU models are slow; be patient
 
-    def call(route: Route, payload: dict[str, Any]) -> str:
+    def call(route: Route, payload: dict[str, Any]) -> Any:
         url = (env.get(LOCAL_URLS[provider]) or "").rstrip("/")
         if not url:
             raise ProviderError(f"{LOCAL_URLS[provider]} not set")
@@ -295,6 +380,8 @@ def local_ollama(provider: str, *, client: httpx.Client | None = None,
             raise ProviderError(f"{provider}: refusing a public address for local data")
         if "audio" in payload:
             raise ProviderError(f"{provider}: no local transcription model")
+        if "embed" in payload:
+            return _embed(http, provider, url, {}, embed_model(route, env), payload)
         model = env.get("MODEL_" + route.name.upper().replace("-", "_")) or LOCAL_DEFAULT_MODELS.get(
             route.name, "qwen2.5:3b")
         body = {"model": model, "messages": payload["messages"], "stream": False}
@@ -455,6 +542,9 @@ def build_router(settings, *, env: dict[str, str] | None = None, client: httpx.C
     pool_internal = settings.allow_internal_on_pool and bool(pool_allowlist(env)) and not blocked
     routes = with_availability(routes + extra_routes(pool_internal=pool_internal), env)
     router = Router(routes, build_adapters(client=client, env=env))
+    # Which model each embedding route uses: the memory index (app/pa/semantic.py) keeps vectors of one model apart
+    # from another's and re-indexes when one changes.
+    router.embed_models = {r.name: embed_model(r, env) for r in routes if "embed" in r.capabilities}
     # Addresses on Anantam's own machine, for asking whether those programs are running (app/router/probe.py).
     router.local_env = {k: env[k] for k in (*LOCAL_SPEECH.values(), LOCAL_WHISPER_ENV, "AOS_PORT") if env.get(k)}
     return router
