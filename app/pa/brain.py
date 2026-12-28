@@ -25,6 +25,9 @@ Goals: "increase our visibility over the next month" → the steps are chosen fo
   Drafts still come to you before anything goes out.
 Memory: "remember: never use exclamation marks" → every department follows it. "what do you remember", "forget 2",
   "what do we know about Acme".
+Learning: when your edits or rejections repeat, I suggest a standing rule for you to approve. "learned rules",
+  "drop rule 2", "what's working" (our own numbers, with sample sizes), "acknowledge critique",
+  "opportunity won: <name>".
 Reports: "session done, about 30 kids" (with photos or a voice note) → I record it, ask you to confirm, then
   draft posts and a reel for approval.
 Upcoming: "workshop at X school on 5/12" → I note it and check in afterwards.

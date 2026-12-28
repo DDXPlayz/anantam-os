@@ -1,6 +1,7 @@
 """The critic: honest, specific feedback on how Anantam comes across to funders, juries and partners.
 
 Advice for discussion only. It never changes, plans or schedules programmes; the founder decides.
+Its notes are saved unconfirmed. Only notes the founder acknowledges (ADR-0030) reach the departments' prompts.
 """
 from __future__ import annotations
 
@@ -27,6 +28,8 @@ class Critic:
     def __init__(self, facts: FactStore, lane: ClaudeLane, context: Callable[[], str],
                  tell_founders: Callable[[str], None], org: str = "Anantam") -> None:
         self.facts, self.lane, self.context, self.tell_founders, self.org = facts, lane, context, tell_founders, org
+        # (fact, message) -> show the founders the notes with an Acknowledge button; plain text when unset
+        self.on_saved: Callable[[Fact, str], None] | None = None
         lane.on_result("critic.review", self.on_result)
 
     def request(self, about: str = "") -> LaneJob:
@@ -38,8 +41,12 @@ class Critic:
         text = (job.result or "").strip()
         if not text:
             return
-        self.facts.add(Fact(subject="org:anantam", kind="critique", value=text[:4000], source=f"lane:{job.id}",
-                            writer=f"ai:critic ({lane_author(job)})", sensitivity=Sensitivity.INTERNAL))
+        f = self.facts.add(Fact(subject="org:anantam", kind="critique", value=text[:4000], source=f"lane:{job.id}",
+                                writer=f"ai:critic ({lane_author(job)})", sensitivity=Sensitivity.INTERNAL))
         note = credit(job)
-        self.tell_founders("The critic's notes, for discussion (nothing changes unless you decide):\n\n"
-                           + text[:3500] + (f"\n\n{note}" if note else ""))
+        message = ("The critic's notes, for discussion (nothing changes unless you decide):\n\n"
+                   + text[:3500] + (f"\n\n{note}" if note else ""))
+        if self.on_saved is not None:
+            self.on_saved(f, message)
+        else:
+            self.tell_founders(message)
