@@ -1,4 +1,4 @@
-"""The learning loop (ADR-0030): lessons from the founder's decisions, results as numbers, and both in every prompt.
+"""The learning loop (ADR-0031): lessons from the founder's decisions, results as numbers, and both in every prompt.
 
 Nightly (23:17): the day's "Change" notes (with the draft before and after), rejections with reasons and vetoes become
 at most three proposed standing rules, each an approval card (approve / change / reject). Goal outcomes are measured.

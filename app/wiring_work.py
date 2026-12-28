@@ -749,7 +749,7 @@ def attach_work(org, context) -> None:
         )
 
     def measure_start(w: WorkItem, inputs: dict) -> Step:
-        """Results first (reach, replies, meetings, wins since the goal started), then our own activity (ADR-0030)."""
+        """Results first (reach, replies, meetings, wins since the goal started), then our own activity (ADR-0031)."""
         goal = board.goals.get(w.goal)
         start, now = (goal.data.get("numbers") if goal else None) or {}, numbers()
         moved = {k: v - start.get(k, 0) for k, v in now.items() if v != start.get(k, 0)}

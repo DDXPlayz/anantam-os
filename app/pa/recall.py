@@ -141,7 +141,7 @@ def search(org, person: str, about: str, limit: int = 10) -> list[Found]:
             f.kind in ("critique", "strategy") and not can(person, "decisions.founder")
         ):
             continue
-        if f.kind == "standing_rule" and isinstance(f.value, dict):       # learned from the founder (ADR-0030)
+        if f.kind == "standing_rule" and isinstance(f.value, dict):       # learned from the founder (ADR-0031)
             rows.append(("learned rule", str(f.value.get("text", "")), "your decisions", f.recorded_at))
             continue
         sure = "" if f.status is Status.VERIFIED else " (not confirmed)"
@@ -228,7 +228,7 @@ def attach_recall(org) -> None:
             if not org.access.can(person, "decisions.founder"):
                 return "Only the founder can set what every department follows."
             what = " ".join(m.group("what").split()).rstrip(".")
-            # A rule learned from their decisions (ADR-0030) counts too: their own words can replace it.
+            # A rule learned from their decisions (ADR-0031) counts too: their own words can replace it.
             near = max(preferences(org) + learned_rules(org), key=lambda f: alike(said(f), what), default=None)
             score = alike(said(near), what) if near is not None else 0.0
             if near is not None and said(near).lower() == what.lower():

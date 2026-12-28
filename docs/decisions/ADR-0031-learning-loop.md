@@ -1,8 +1,8 @@
-# ADR-0030: The learning loop: lessons from the founder, results as numbers, both in every prompt
+# ADR-0031: The learning loop: lessons from the founder, results as numbers, both in every prompt
 
 Date: 2026-12-28. Status: proposed (built on branch `claude/grow-learning`; the founder reviews in the pull request).
 Builds on ADR-0005 (graduated autonomy), ADR-0019 (recall), ADR-0025 (goals) and ADR-0029 (conversation first).
-Another branch may add its own ADR-0030; if both land, renumber this one to the next free number.
+Another branch may add its own ADR-0031; if both land, renumber this one to the next free number.
 
 ## Context
 

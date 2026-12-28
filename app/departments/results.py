@@ -1,4 +1,4 @@
-"""Results as numbers (ADR-0030): what actually happened after Arthur's work, kept in the journal so a restart keeps it.
+"""Results as numbers (ADR-0031): what actually happened after Arthur's work, kept in the journal so a restart keeps it.
 
 - posts: per-post performance read by the analyst (reach, likes, comments, saves, shares, type, hour, caption length,
   hashtag count);

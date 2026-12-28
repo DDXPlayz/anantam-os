@@ -1,5 +1,5 @@
 """Wires the social analyst and page-look manager. Its numbers go to the results store (app/departments/results.py,
-ADR-0030), so the report, the best posting hour and every post's performance survive a restart."""
+ADR-0031), so the report, the best posting hour and every post's performance survive a restart."""
 from __future__ import annotations
 
 from datetime import datetime, time, timezone

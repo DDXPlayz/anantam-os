@@ -61,7 +61,7 @@ def opportunity_from(d: dict) -> Opportunity:
 
 def org_context(org, department: str | None = None) -> str:
     """What every department may say about Anantam: settings plus verified facts only, then what the departments learn
-    from (ADR-0030): the founder's approved rules for this department, the latest numbers, acknowledged critic notes,
+    from (ADR-0031): the founder's approved rules for this department, the latest numbers, acknowledged critic notes,
     goal outcomes and recent meeting notes, within a token budget."""
     facts = [f for f in org.facts.all() if org.facts.is_current(f.id) and f.status is Status.VERIFIED
              and f.sensitivity in (Sensitivity.PUBLIC, Sensitivity.INTERNAL)]
@@ -309,7 +309,7 @@ def attach_growth(org, env: dict[str, str]) -> None:
         org.scheduler.add(Job("caption_timeout", time(0, 0), caption_timeouts, every=timedelta(hours=1)))
     from app.wiring_post_requests import attach_post_requests
     attach_post_requests(org, env, lambda: pitch_context(org, "social"))
-    # Every free-model path follows the founder's preferences and learned rules too, not only Claude's (ADR-0030).
+    # Every free-model path follows the founder's preferences and learned rules too, not only Claude's (ADR-0031).
     from app.wiring_learning import guidance
     org.social.guidance = lambda: guidance(org, "social")
     org.strategist.context_extra = lambda: pitch_context(org, "strategist")

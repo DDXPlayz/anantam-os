@@ -78,7 +78,7 @@ class Strategist:
         self.on_considered: Callable[[LaneJob], None] | None = None    # the items it read can come off the list
         self.backlog: Callable[[], list[str]] | None = None       # open items from meetings
         self.on_pipeline: Callable[[Proposal], None] | None = None  # new channel/capability proposals
-        self.results: Callable[[datetime], str] | None = None     # results as numbers over RESULTS_DAYS (ADR-0030)
+        self.results: Callable[[datetime], str] | None = None     # results as numbers over RESULTS_DAYS (ADR-0031)
         lane.on_result("strategy.weekly", self.on_result)
 
     def context(self, now: datetime) -> str:

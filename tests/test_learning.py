@@ -1,4 +1,4 @@
-"""The learning loop (ADR-0030): the founder's edits and rejections become standing rules they approve, results are kept
+"""The learning loop (ADR-0031): the founder's edits and rejections become standing rules they approve, results are kept
 as numbers across restarts, and both reach every department's prompt, the free-model paths included. All AI calls go
 through a fake router; nothing leaves the test."""
 import os

@@ -1,4 +1,4 @@
-"""Lessons from the founder (ADR-0030): what the founder's edits and rejections teach, as standing rules to approve.
+"""Lessons from the founder (ADR-0031): what the founder's edits and rejections teach, as standing rules to approve.
 
 Every night the day's evidence is gathered from the approval desk: a "Change" note (with the draft before and the one
 that came back after), a rejection with a reason, and a veto of something sent on a standing approval. It is grouped
