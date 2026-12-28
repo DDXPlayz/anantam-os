@@ -1,4 +1,5 @@
-"""Wires the social analyst and page-look manager."""
+"""Wires the social analyst and page-look manager. Its numbers go to the results store (app/departments/results.py,
+ADR-0030), so the report, the best posting hour and every post's performance survive a restart."""
 from __future__ import annotations
 
 from datetime import datetime, time, timezone
@@ -7,6 +8,7 @@ import httpx
 
 from app.departments.analyst import GridProfile, InstagramReader, best_hour, look_of, profile_from_bytes, \
     profile_from_paths, weekly_report
+from app.departments.results import Results
 from app.media.faces import read_image
 from app.workflows.scheduler import Job
 
@@ -16,6 +18,15 @@ def attach_analyst(org, env: dict[str, str]) -> None:
                                     login=(env.get("IG_LOGIN") or "instagram").lower())
     org.grid = GridProfile([])
     org.latest_social_report = None
+    org.results = Results()
+    if org.journal is not None:
+        for d in org.journal.records("results"):
+            org.results = Results.from_dict(d)
+    if org.results.analyst.get("report"):
+        org.latest_social_report = org.results.analyst["report"]
+    if org.results.analyst.get("best_hour") is not None:
+        org.best_post_hour = org.results.analyst["best_hour"]
+    org.savers.append(lambda journal: journal.put_record("results", "all", org.results.to_dict()))
 
     def refresh_grid(now: datetime | None = None) -> GridProfile:
         if org.ig_reader.configured:
@@ -73,6 +84,8 @@ def attach_analyst(org, env: dict[str, str]) -> None:
             "Instagram report: not connected yet, so no reach numbers. Posts are still going out by hand."
         report += "\n" + org.grid.advice()
         org.latest_social_report = report
+        org.results.record_posts(posts)
+        org.results.set_analyst(report, hour, now)
         people = set(org.founders()) | set(org.access.holders("social.publish_manual"))
         for person in sorted(people):
             org.message(person, report)
