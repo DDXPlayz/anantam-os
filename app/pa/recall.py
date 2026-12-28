@@ -7,6 +7,9 @@ opportunities and finished work. A chat log is not a memory, so nothing is quote
   what do you remember                            -> the preferences, numbered
   forget 2                                        -> takes one back (the ledger keeps the history)
   what do you know about <name>                   -> every record that mentions it, with its source and date
+
+Search finds records by their words and, once the memory index has them (ADR-0030, app/pa/semantic.py), by their
+meaning too: "who is giving us money" finds "Acme agreed to sponsor our kits".
 """
 
 from __future__ import annotations
@@ -112,13 +115,37 @@ def decisions(org, about: str = "", days: int | None = None) -> list[Fact]:
     ]
 
 
-def search(org, person: str, about: str, limit: int = 10) -> list[Found]:
-    """Records that mention it, best match first, and only what this person may see."""
-    want = words(about)
-    if not want:
-        return []
-    can = org.access.can
-    rows: list[tuple[str, str, str, datetime | None]] = []
+@dataclass
+class Record:
+    """One thing recall can find: a fact, a partner, a lead, an opportunity, finished work, a conversation summary."""
+    id: str
+    kind: str
+    text: str
+    source: str
+    at: datetime | None
+    data_class: Sensitivity = Sensitivity.INTERNAL
+
+
+# Session reports and anything said about participants: their vectors are made on Anantam's own machines only.
+SESSION_KINDS = {"founder_note", "participant_count", "consent", "media_hashes"}
+
+
+def data_class(kind: str, subject: str, text: str, given: Sensitivity = Sensitivity.INTERNAL) -> Sensitivity:
+    from app.pa.conversation import SENSITIVE_WORDS
+    if kind.removeprefix("past_") in SESSION_KINDS or subject.startswith("activity:") or SENSITIVE_WORDS.search(text):
+        return Sensitivity.PARTICIPANT
+    return given
+
+
+def records(org, person: str | None) -> list[Record]:
+    """Everything recall may show this person, each with a stable id. person=None: every record any person could
+    be shown (for the memory index, ADR-0030; it never shows anything itself)."""
+    every = person is None
+
+    def can(what: str) -> bool:
+        return every or org.access.can(person, what)
+
+    rows: list[Record] = []
     for f in org.facts.all():
         if (
             not org.facts.is_current(f.id)
@@ -127,67 +154,111 @@ def search(org, person: str, about: str, limit: int = 10) -> list[Found]:
         ):
             continue
         if f.kind in ("media_hashes", "consent") or (
-            f.kind in ("critique", "strategy") and not can(person, "decisions.founder")
+            f.kind in ("critique", "strategy") and not can("decisions.founder")
         ):
             continue
         sure = "" if f.status is Status.VERIFIED else " (not confirmed)"
         name = f.subject.split(":", 1)[-1] if f.subject.startswith("org:") else ""
         text = f"{name + ': ' if name and name not in ('anantam', 'preferences') and name not in str(f.value) else ''}"
-        rows.append(
-            (
-                f.kind.removeprefix("past_").replace("_", " ") + sure,
-                text + str(f.value)[:260],
-                where_from(f.source),
-                f.recorded_at,
-            )
-        )
-    if can(person, "partners.view") and getattr(org, "partnerships", None) is not None:
+        text += str(f.value)[:260]
+        rows.append(Record(f"fact:{f.id}", f.kind.removeprefix("past_").replace("_", " ") + sure, text,
+                           where_from(f.source), f.recorded_at, data_class(f.kind, f.subject, text, f.sensitivity)))
+    if can("partners.view") and getattr(org, "partnerships", None) is not None:
         for p in org.partnerships.partners.values():
             last = p.notes[-1][1] if p.notes else ""
-            rows.append(
-                (
-                    "partner",
-                    f"{p.org} ({p.kind}, {p.status}){': ' + p.agreed if p.agreed else ''}"
-                    + (f"; last note: {last}" if last else ""),
-                    "partner register",
-                    datetime.fromisoformat(p.last_contact + "T12:00:00+05:30") if p.last_contact else None,
-                )
-            )
-    if can(person, "leads.view") and org.outreach is not None:
+            text = (f"{p.org} ({p.kind}, {p.status}){': ' + p.agreed if p.agreed else ''}"
+                    + (f"; last note: {last}" if last else ""))
+            rows.append(Record(f"partner:{p.id}", "partner", text, "partner register",
+                               datetime.fromisoformat(p.last_contact + "T12:00:00+05:30") if p.last_contact else None,
+                               data_class("partner", "", text)))
+    if can("leads.view") and getattr(org, "outreach", None) is not None:
         for ld in org.outreach.leads.values():
-            rows.append(
-                (
-                    "lead",
-                    f"{ld.org} ({ld.kind}, {ld.stage.value.replace('_', ' ')}): {ld.why_fit[:160]}",
-                    ld.source if ld.source.startswith("http") else "outreach",
-                    None,
-                )
-            )
-    if can(person, "opportunities.view") and org.opportunities is not None:
+            text = f"{ld.org} ({ld.kind}, {ld.stage.value.replace('_', ' ')}): {ld.why_fit[:160]}"
+            rows.append(Record(f"lead:{ld.id}", "lead", text, ld.source if ld.source.startswith("http") else
+                               "outreach", None, data_class("lead", "", text)))
+    if can("opportunities.view") and getattr(org, "opportunities", None) is not None:
         for o in org.opportunities.items.values():
             due = f", closes {o.deadline:%d %b %Y}" if o.deadline else ""
-            rows.append(("opportunity", f"{o.name} ({o.status.value}{due}): {o.why[:140]}", o.url, None))
+            text = f"{o.name} ({o.status.value}{due}): {o.why[:140]}"
+            rows.append(Record(f"opportunity:{o.id}", "opportunity", text, o.url, None,
+                               data_class("opportunity", "", text)))
     board = getattr(org, "work", None)
     if board is not None:
         for w in board.items.values():
-            if w.status.value == "done" and org.may_ask(person, w.action):
-                rows.append(
-                    (
-                        f"{w.department} work {w.id}",
-                        f"{w.title}: {w.result.get('summary', '')}"[:260],
-                        "work board",
-                        w.updated_at,
-                    )
-                )
-    out = []
-    for kind, text, source, at in rows:
-        hit = want & words(f"{kind} {text}")
-        if hit:
-            out.append(Found(kind, " ".join(text.split()), source, at, len(hit) / len(want)))
-    top = max((f.score for f in out), default=0.0)
-    out = [f for f in out if f.score >= max(top * 0.6, 0.34)]
+            if w.status.value == "done" and (every or org.may_ask(person, w.action)):
+                text = f"{w.title}: {w.result.get('summary', '')}"[:260]
+                rows.append(Record(f"work:{w.id}", f"{w.department} work {w.id}", text, "work board",
+                                   w.updated_at, data_class("work", "", text)))
+    chat = getattr(org, "conversation", None)
+    if chat is not None:
+        for p in chat.people() if every else [person]:
+            summary = chat.summary(p)
+            if summary:                     # each person's own earlier conversation, never someone else's
+                rows.append(Record(f"chat:{p}", "earlier conversation", summary[-600:], "said in chat", None,
+                                   data_class("chat", "", summary)))
+    return rows
+
+
+def memory_items(org) -> list:
+    """What the memory index embeds: every record, as "kind: text", with its data class (app/pa/semantic.py)."""
+    from app.pa.semantic import Item
+    return [Item(r.id, r.kind.removesuffix(" (not confirmed)"), r.source, r.data_class,
+                 f"{r.kind.removesuffix(' (not confirmed)')}: {' '.join(r.text.split())}")
+            for r in records(org, None)]
+
+
+RRF_K = 20                     # reciprocal rank fusion: how much the top ranks count over the rest
+
+
+def search(org, person: str, about: str, limit: int = 10) -> list[Found]:
+    """Records that mention it or mean it, best match first, and only what this person may see. With the memory
+    index (ADR-0030) a record found by meaning counts as much as one found by its words; without it, words only."""
+    from app.pa.semantic import SIM_BAND
+    want = words(about)
+    if not want:
+        return []
+    sims, floor = similar(org, about)              # first: the records are read after the wait, not before
+    rows = records(org, person)
+    found: list[tuple[Found, float, float | None]] = []
+    for r in rows:
+        hit = want & words(f"{r.kind} {r.text}")
+        sim = sims.get(r.id)
+        if hit or sim is not None:
+            found.append((Found(r.kind, " ".join(r.text.split()), r.source, r.at, len(hit) / len(want)),
+                          len(hit) / len(want), sim))
     epoch = datetime(2000, 1, 1, tzinfo=timezone.utc)
-    return sorted(out, key=lambda f: (f.score, f.at or epoch), reverse=True)[:limit]
+    top = max((k for _, k, _ in found), default=0.0)
+    by_words = [f for f, k, _ in found if k and k >= max(top * 0.6, 0.34)]
+    by_words.sort(key=lambda f: (f.score, f.at or epoch), reverse=True)
+    best = max((s for _, _, s in found if s is not None), default=None)
+    if best is None:
+        return by_words[:limit]
+    near = [(f, s) for f, _, s in found if s is not None and s >= max(floor, best - SIM_BAND)]
+    by_meaning = [f for f, _ in sorted(near, key=lambda x: x[1], reverse=True)]
+    fused: dict[int, float] = {}
+    keep: dict[int, Found] = {}
+    for ranked in (by_words, by_meaning):
+        for rank, f in enumerate(ranked):
+            fused[id(f)] = fused.get(id(f), 0.0) + 1.0 / (RRF_K + rank + 1)
+            keep[id(f)] = f
+    out = sorted(keep.values(), key=lambda f: (fused[id(f)], f.score, f.at or epoch), reverse=True)[:limit]
+    for f in out:
+        f.score = round(fused[id(f)] * (RRF_K + 1) / 2, 3)    # 1.0: first by words and by meaning
+    return out
+
+
+def similar(org, about: str) -> tuple[dict[str, float], float]:
+    """How close each indexed record is to the question, by meaning; ({}, 1.0) without the memory index."""
+    index = getattr(org, "semantic", None)
+    if index is None or not index.rows:
+        return {}, 1.0
+    from app.pa.conversation import SENSITIVE_WORDS
+    cls = Sensitivity.PARTICIPANT if SENSITIVE_WORDS.search(about) else Sensitivity.INTERNAL
+    try:
+        return index.similar(org.router, about, cls)
+    except Exception as exc:  # by meaning is a help, never a reason to fail: words still answer
+        index.last_error = f"search: {type(exc).__name__}"
+        return {}, 1.0
 
 
 def attach_recall(org) -> None:

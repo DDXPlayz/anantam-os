@@ -474,6 +474,8 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     attach_studio(org, env)
     from app.pa.recall import attach_recall
     attach_recall(org)
+    from app.wiring_memory import attach_memory
+    attach_memory(org, env)            # memory by meaning (ADR-0030): recall finds records by words and by meaning
     from app.wiring_growth import pitch_context
     from app.wiring_work import attach_work
     attach_work(org, lambda: pitch_context(org))       # after every department: it starts and follows their work

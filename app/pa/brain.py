@@ -24,7 +24,7 @@ Goals: "increase our visibility over the next month" → the steps are chosen fo
   on each other's work. "goal: ..." starts one in any words. "goals", "G3", "add grants to G3", "skip W4", "stop G3".
   Drafts still come to you before anything goes out.
 Memory: "remember: never use exclamation marks" → every department follows it. "what do you remember", "forget 2",
-  "what do we know about Acme".
+  "what do we know about Acme" (by meaning too, not only the words), "memory status".
 Reports: "session done, about 30 kids" (with photos or a voice note) → I record it, ask you to confirm, then
   draft posts and a reel for approval.
 Upcoming: "workshop at X school on 5/12" → I note it and check in afterwards.
