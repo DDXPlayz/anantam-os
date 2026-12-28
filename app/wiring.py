@@ -479,6 +479,8 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     from app.wiring_growth import pitch_context
     from app.wiring_work import attach_work
     attach_work(org, lambda: pitch_context(org))       # after every department: it starts and follows their work
+    from app.wiring_learning import attach_learning
+    attach_learning(org)               # after the work board: lessons, results and goal outcomes (ADR-0031)
     from app.workflows.lane_worker import build_worker
     org.lane_worker = build_worker(org, env)
     from app.wiring_plain import attach_plain

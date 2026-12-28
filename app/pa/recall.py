@@ -73,6 +73,7 @@ def where_from(source: str) -> str:
         "dashboard": "said on the dashboard",
         "chat": "said in chat",
         "notes": "meeting notes",
+        "learned": "learned from your decisions",
     }.get(kind, source if source.startswith("http") else kind.replace("_", " "))
 
 
@@ -82,6 +83,16 @@ def preferences(org) -> list[Fact]:
         for f in org.facts.history(SUBJECT, "preference")
         if org.facts.is_current(f.id) and f.status is Status.VERIFIED
     ]
+
+
+def learned_rules(org) -> list[Fact]:
+    """Standing rules learned from the founder's decisions and approved by them (app/wiring_learning.py)."""
+    return [f for f in org.facts.history("org:rules", "standing_rule")
+            if org.facts.is_current(f.id) and f.status is Status.VERIFIED and isinstance(f.value, dict)]
+
+
+def said(f: Fact) -> str:
+    return str(f.value.get("text", "")) if isinstance(f.value, dict) else str(f.value)
 
 
 def preference_lines(org, limit: int = 20) -> list[str]:
@@ -156,6 +167,9 @@ def records(org, person: str | None) -> list[Record]:
         if f.kind in ("media_hashes", "consent") or (
             f.kind in ("critique", "strategy") and not can("decisions.founder")
         ):
+            continue
+        if f.kind == "standing_rule" and isinstance(f.value, dict):       # learned from the founder (ADR-0031)
+            rows.append(("learned rule", str(f.value.get("text", "")), "your decisions", f.recorded_at))
             continue
         sure = "" if f.status is Status.VERIFIED else " (not confirmed)"
         name = f.subject.split(":", 1)[-1] if f.subject.startswith("org:") else ""
@@ -285,14 +299,16 @@ def attach_recall(org) -> None:
             if not org.access.can(person, "decisions.founder"):
                 return "Only the founder can set what every department follows."
             what = " ".join(m.group("what").split()).rstrip(".")
-            near = max(preferences(org), key=lambda f: alike(str(f.value), what), default=None)
-            score = alike(str(near.value), what) if near is not None else 0.0
-            if near is not None and str(near.value).lower() == what.lower():
+            # A rule learned from their decisions (ADR-0031) counts too: their own words can replace it.
+            near = max(preferences(org) + learned_rules(org), key=lambda f: alike(said(f), what), default=None)
+            score = alike(said(near), what) if near is not None else 0.0
+            if near is not None and said(near).lower() == what.lower():
                 return "I already have that one."
             if score >= ALIKE:
                 pending[person] = (what, near.id)
                 org.dispatcher.expect(person, "preference")
-                return f'I already remember: "{near.value}". Say "replace" to change it to "{what}", or "keep both".'
+                known = "learned this rule from your decisions" if near.kind == "standing_rule" else "already remember"
+                return f'I {known}: "{said(near)}". Say "replace" to change it to "{what}", or "keep both".'
             org.undo.did(person, "fact", f"remembered: {what}", id=remember(org, person, what).id)
             return f"I'll remember that, and every department will follow it: {what}"
         if low in ("what do you remember", "preferences", "what have i asked you to remember"):
