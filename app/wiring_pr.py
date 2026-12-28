@@ -20,7 +20,7 @@ def attach_pr(org) -> None:
         """Past work: only what the founder confirmed for public text. Sessions: every verified fact."""
         return org.track_record.quotable(subject) if subject.startswith(PAST) else org.social.verified(subject)
     org.pr = PRDepartment(lane=org.lane, desk=org.desk, handoffs=org.handoffs, verified=verified,
-                          context=lambda: pitch_context(org), notify_card=org.notify_card,
+                          context=lambda: pitch_context(org, "pr"), notify_card=org.notify_card,
                           notify_handoff=org.notify_handoff, org=org.settings.org_name, note=note,
                           cite=org.track_record.cite)
     if org.journal is not None:

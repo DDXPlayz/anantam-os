@@ -31,6 +31,10 @@ WHY NOW: <one sentence grounded in the context>
 FIRST STEP: <what the AOS would draft first for approval>
 TYPE: <campaign, or pipeline if it needs a channel or capability Anantam doesn't have yet, e.g. a LinkedIn page>"""
 
+ACTIVITY_DAYS = 21          # sessions and decisions: what is happening now
+RESULTS_DAYS = 90           # outcomes and results: long enough to see what worked
+RESULT_KINDS = ("outcome",)            # partnerships reach it through the shared context
+
 FIELD = re.compile(r"^(CAMPAIGN|GOAL|CHANNELS|WHY NOW|FIRST STEP|TYPE):\s*(.+)$", re.M)
 PROGRAMME_WORDS = re.compile(r"\b(schedule (a|the|more) (session|workshop)s?|run (a|more) (session|workshop)s?|"
                              r"curriculum|lesson plan)\b", re.I)
@@ -74,19 +78,22 @@ class Strategist:
         self.on_considered: Callable[[LaneJob], None] | None = None    # the items it read can come off the list
         self.backlog: Callable[[], list[str]] | None = None       # open items from meetings
         self.on_pipeline: Callable[[Proposal], None] | None = None  # new channel/capability proposals
+        self.results: Callable[[datetime], str] | None = None     # results as numbers over RESULTS_DAYS (ADR-0030)
         lane.on_result("strategy.weekly", self.on_result)
 
     def context(self, now: datetime) -> str:
-        since = now - timedelta(days=21)
+        since, results_since = now - timedelta(days=ACTIVITY_DAYS), now - timedelta(days=RESULTS_DAYS)
         rows: list[Fact] = [f for f in self.facts.all()
                             if self.facts.is_current(f.id) and f.status is Status.VERIFIED
-                            and f.recorded_at >= since
+                            and f.recorded_at >= (results_since if f.kind in RESULT_KINDS else since)
                             and f.sensitivity in (Sensitivity.PUBLIC, Sensitivity.INTERNAL)
-                            and f.kind in ("participant_count", "decision", "outcome")]
+                            and f.kind in ("participant_count", "decision", *RESULT_KINDS)]
         lines = [f"- {f.recorded_at:%d %b}: {f.kind.replace('_', ' ')} = {f.value}" for f in rows]
         approved = [r for r in self.desk.requests.values() if r.status.value == "approved"]
         lines += [f"- approved {r.action.kind} on {r.action.channel}: {r.draft[:100]}" for r in approved[-5:]]
         out = "Recent verified activity and approved posts:\n" + ("\n".join(lines) or "- (nothing yet)")
+        if self.results is not None and (numbers := self.results(now)):
+            out += "\n" + numbers
         if self.context_extra is not None:
             out = self.context_extra() + "\n\n" + out
         if self.backlog is not None and (items := self.backlog()):

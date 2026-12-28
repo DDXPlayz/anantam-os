@@ -99,6 +99,8 @@ class SocialDepartment:
         self.waiting: dict[str, dict] = {}           # subject -> {"job", "since"} caption jobs in the lane
         self.make_cover: Callable | None = None      # (subject, photo asset, title) -> cover asset | None
         self.hindi = False                           # bilingual Instagram captions (SOCIAL_HINDI=1)
+        # The founder's preferences and learned rules (ADR-0030), in every prompt: Claude's and the free models'.
+        self.guidance: Callable[[], str] | None = None
 
     # Event handler: "activity.confirmed"
     def on_activity_confirmed(self, e: Event) -> None:
@@ -171,6 +173,8 @@ class SocialDepartment:
         if self.hindi and channel == "instagram":
             prompt += ("\nAfter the English caption, add the same message in short, natural Hindi (Devanagari), "
                        "then the hashtags. Same facts, same numbers.")
+        if self.guidance is not None:
+            prompt += self.guidance()
         return prompt
 
     def cover_title(self, subject: str) -> str:

@@ -86,6 +86,17 @@ def _sections(org, person: str, question: str = "") -> list[tuple[str, list[str]
     report = getattr(org, "latest_social_report", None)
     if report:
         out.append(("social", ["Latest social report: " + " ".join(report.splitlines()[:3])]))
+    results = getattr(org, "results", None)
+    founder = org.access.can(person, "decisions.founder")
+    if results is not None and getattr(org, "learning", None) is not None and founder:
+        from app.wiring_learning import rule_lines
+        learned = [f"- {f['text']}" for f in results.digest.get("flags", [])]
+        rules = rule_lines(org, None, 8)
+        goals = [g["summary"][:240] for g in results.goals.values() if g.get("summary")][-2:]
+        if learned or rules or goals:
+            out.append(("learning", (["What's working (our own numbers):", *learned] if learned else [])
+                        + (["Rules learned from your decisions:", *rules] if rules else [])
+                        + (["Goal outcomes: " + " | ".join(goals)] if goals else [])))
     if org.lane is not None and org.lane.queued():
         out.append(("lane", [f"Claude lane jobs waiting: {len(org.lane.queued())}"]))
     return out
@@ -108,6 +119,8 @@ TOPICS = {
     "social": r"post|social|instagram|insta|reel|follower|linkedin|content|engagement|views|likes|story|brand|"
               r"visibility|reach",
     "lane": r"claude|lane|queue",
+    "learning": r"working|work best|results?|learn|rules?|numbers|perform|reach|repl|recommend|suggest|what should|"
+                r"improve|better|goal",
 }
 CONTEXT_TOKENS = 700          # the per-message slice of org context, in tokens
 
@@ -119,7 +132,7 @@ def context_for(org, person: str, text: str, *, wide: bool = False, budget: int 
     low = text.lower()
     lines: list[str] = []
     for topic, part in _sections(org, person, text):
-        if topic == "core" or (wide and topic in ("leads", "opportunities", "upcoming", "social")) or \
+        if topic == "core" or (wide and topic in ("leads", "opportunities", "upcoming", "social", "learning")) or \
                 re.search(TOPICS.get(topic, r"$^"), low):
             lines += part
     known = search(org, person, text, 6)
