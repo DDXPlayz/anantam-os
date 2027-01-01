@@ -43,7 +43,7 @@ if ! printf '%s  %s\n' "$PY_SHA" "$CACHE/$PY_NAME" | shasum -a 256 -c - >/dev/nu
 fi
 tar -xzf "$CACHE/$PY_NAME" -C "$RES"                                  # makes Resources/python
 PY="$RES/python/bin/python3"
-"$PY" -m pip install -q --disable-pip-version-check --no-compile --only-binary=:all: -r "$REPO/requirements.txt" -r "$REPO/requirements-desktop.txt"
+"$PY" -m pip install -q --disable-pip-version-check --no-compile --only-binary=:all: --no-binary=srt -r "$REPO/requirements.txt" -r "$REPO/requirements-desktop.txt"
 "$PY" -m pip uninstall -q -y ruff pytest pluggy iniconfig
 
 step "The models that work offline"

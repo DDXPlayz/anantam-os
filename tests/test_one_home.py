@@ -230,7 +230,8 @@ class InsideTheMacApp(unittest.TestCase):
                    ARTHUR_DESKTOP_CONFIG=str(home / "arthur-desktop.json"))
         for k in ("AOS_DB_PATH", "IDENTITY_DB_PATH", "PUBLIC_BASE_URL"):
             env.pop(k, None)
-        return subprocess.run([sys.executable, "-m", *args], cwd=home, env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run([sys.executable, "-m", *args], cwd=home, env=env, capture_output=True, text=True,
+                              timeout=120)
 
     def test_the_sign_in_is_made_in_the_data_folder_and_a_second_founder_is_refused(self):
         home = Path(tempfile.mkdtemp())
@@ -248,9 +249,9 @@ class InsideTheMacApp(unittest.TestCase):
         self.assertNotIn("Traceback", r.stderr)
 
     def test_sharing_writes_to_the_apps_own_settings(self):
-        r = subprocess.run(
-            [sys.executable, "-c", "from tools import share_home; print(share_home.SETTINGS)"], text=True,
-            env=dict(os.environ, PYTHONPATH=str(ROOT), ARTHUR_DESKTOP_CONFIG="/x/arthur-desktop.json"), capture_output=True)
+        env = dict(os.environ, PYTHONPATH=str(ROOT), ARTHUR_DESKTOP_CONFIG="/x/arthur-desktop.json")
+        r = subprocess.run([sys.executable, "-c", "from tools import share_home; print(share_home.SETTINGS)"],
+                           text=True, env=env, capture_output=True)
         self.assertEqual(Path(r.stdout.strip()), Path("/x/arthur-desktop.json"))
 
 
