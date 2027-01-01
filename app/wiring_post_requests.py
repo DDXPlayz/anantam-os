@@ -23,6 +23,7 @@ from app.departments.track_record import MARK as PAST_WORK
 from app.gate.outbound import OutboundAction
 from app.media.cover import BrandKit, make_announcement
 from app.router.policy import CallResult, Priority
+from app.studio import thinking
 from app.studio.service import StudioError, short_headline
 from app.workflows.scheduler import Job
 
@@ -37,7 +38,11 @@ Use ONLY the topic and the verified context. Do not invent numbers, names, schoo
 numbers may appear only if they are in the topic or the context.
 {rules}
 
+{think}
+
 Reply in exactly this format:
+PLAN:
+{shape}
 POST:
 <the post>
 COVER:
@@ -73,6 +78,7 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
 
     def parse(result: str, topic: str, channel: str, ctx: str) -> tuple[str, str, str, dict] | None:
         """(post, cover title, subtitle, past facts it relies on), or None when it can't be used."""
+        result = thinking.take_out(result)[1]
         parts = parse_sections(re.sub(r"^(POST|SUBTITLE):", lambda m: {"POST": "INSTAGRAM:",
                                                                          "SUBTITLE": "X:"}[m.group(1)],
                                       result or "", flags=re.M))
@@ -159,12 +165,14 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
         if org.router is not None:
             res = org.router.call("draft", Sensitivity.INTERNAL, {"messages": [
                 {"role": "system", "content": WRITE.format(channel=p["channel"], org=org.settings.org_name,
-                                                           rules=org.social.prompt_for(p["channel"]))},
+                                                           rules=org.social.prompt_for(p["channel"]),
+                                                           think=thinking.THINK, shape=thinking.SHAPE)},
                 {"role": "user", "content": f"TOPIC (from the founder): {p['topic']}\n\nCONTEXT:\n{ctx}"}],
-                "max_tokens": 600}, priority=Priority.INTERACTIVE)
+                "max_tokens": 1500}, priority=Priority.INTERACTIVE)
             if isinstance(res, CallResult) and isinstance(res.output, str):
                 got = parse(res.output, p["topic"], p["channel"], ctx)
                 if got is not None:
+                    p["plan"] = thinking.take_out(res.output)[0]
                     return finish(rid, *got, f"model:{res.route}")
                 org.social.log.append({"subject": f"request:{rid}", "rejected": res.route,
                                        "reason": "unusable or ungrounded"})
@@ -180,6 +188,7 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
             org.social.log.append({"subject": f"request:{rid}", "rejected": "claude", "reason": "unusable"})
             reply = write_now(rid)
         else:
+            pending[rid]["plan"] = thinking.take_out(job.result)[0]
             reply = finish(rid, *got, "claude")
         org.message(requests[rid].get("by") or org.founders()[0], reply)
         org.deliver()
@@ -197,7 +206,8 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
             return rid, write_now(rid)
         ctx = context()
         job = org.lane.submit("social.post", WRITE.format(channel=channel, org=org.settings.org_name,
-                                                          rules=org.social.prompt_for(channel)),
+                                                          rules=org.social.prompt_for(channel), think=thinking.THINK,
+                                                          shape=thinking.SHAPE),
                               f"REQUEST: {rid}\nTOPIC (from the founder): {topic.strip()}\n\nCONTEXT:\n{ctx}",
                               Sensitivity.INTERNAL)
         pending[rid]["job"] = job.id
