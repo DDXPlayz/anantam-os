@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from datetime import date, timedelta
 from unittest import mock
 
 from app.channels.model import InboundMessage
@@ -78,7 +79,8 @@ class TestClassConsent(unittest.TestCase):
         self.assertIn(f"class:{org2.dispatcher.activities[0].id}", org2.gate.consents)
 
     def test_unknown_session(self):
-        self.assertIn("Which session", self.say("consent: 1/1 | social"))
+        other = date.today() - timedelta(days=40)              # never today: a session was held today
+        self.assertIn("Which session", self.say(f"consent: {other.day}/{other.month} | social"))
 
 
 if __name__ == "__main__":
