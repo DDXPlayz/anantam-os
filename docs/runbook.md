@@ -162,7 +162,7 @@ Public addresses are refused by the code.
 
 1. `pip install -r requirements.txt` again: iPhone photos (HEIC) need one more package.
 2. Install the design pipeline (a private zip, never committed):
-   `python -m tools.social_pipeline install D:\Downloads\anantam-social-pipeline-2.0.0.zip`. It checks for Chrome or Edge.
+   `python -m tools.social_pipeline install D:\Downloads\anantam-social-pipeline-2.1.0.zip`. It checks for Chrome or Edge.
 3. Choose where photos live, for example `PHOTO_LIBRARY_DIR=D:\Anantam Photos`, and restart. Open **Social Studio**, then
    **Photos**, and drop photos, a folder or a zip. You can close the page while they are sorted.
 4. Files copied into the library's `drop-here` folder are added too. A synced Google Drive or OneDrive folder works:
@@ -179,6 +179,10 @@ Public addresses are refused by the code.
 
 10. Every post is thought through first (ADR-0032): the first line under a draft's checks is the idea, why it was chosen and
    what else was considered. If it says no idea was thought up, no writing model was free.
+11. A critic then attacks that idea two or three times and it is fixed before it is drawn (ADR-0033). The checks say what was
+   fixed, or what is still wrong.
+12. When a post keeps one of its messages small, Arthur asks for a follow-up post: once the first is approved it drafts the next
+   one a day ahead, plans its time and sends it for approval. Say "follow-up posts" for the list, "drop the follow-up" to stop.
 
 The **Setup** tab says what is on, what is off, and how to turn it on. Back up the photo folder like any other: Arthur
 keeps no second copy.

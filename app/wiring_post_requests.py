@@ -125,11 +125,16 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
                 media = [org.media.add_cover(out, None).id]
             except (OSError, ValueError) as exc:
                 org.media_errors.append(f"post graphic: {exc}")
+        when = datetime.fromisoformat(p["post_at"]) if p.get("post_at") else None
+        if when is not None and when <= datetime.now(timezone.utc):
+            when = None
         res = org.desk.submit(OutboundAction("post", p["channel"], tier=2, fact_claims=claims), text,
                               f"ai:social ({source})", media=media)
         if res.request is None:
             close(rid, error="the safety gate stopped it: " + "; ".join(res.decision.reasons))
             return "The draft was stopped by the gate: " + "; ".join(res.decision.reasons)
+        if when is not None:
+            org.planner.schedule[res.request.id] = when.isoformat()
         close(rid, request=res.request.id)
         org.notify_card(res.request, res.notify)
         org.save_state()
@@ -197,17 +202,18 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
     def request_post(person: str, topic: str, channel: str = "instagram") -> str:
         return start_post(person, topic, channel)[1]
 
-    def start_post(person: str, topic: str, channel: str = "instagram") -> tuple[str, str]:
-        """(request id, what to tell the person)."""
+    def start_post(person: str, topic: str, channel: str = "instagram", **extra: str) -> tuple[str, str]:
+        """(request id, what to tell the person). extra: post_at, the time planned for it, and follows, the draft it is
+        the follow-up to (app/wiring_follow_ups.py)."""
         rid = secrets.token_hex(4)
         pending[rid] = requests[rid] = {"id": rid, "topic": topic.strip(), "channel": channel, "by": person,
-                                         "open": True, "at": datetime.now(timezone.utc).isoformat()}
+                                         "open": True, "at": datetime.now(timezone.utc).isoformat(), **extra}
         if org.social.lane is None:
             return rid, write_now(rid)
         ctx = context()
         job = org.lane.submit("social.post", WRITE.format(channel=channel, org=org.settings.org_name,
                                                           rules=org.social.prompt_for(channel), think=thinking.THINK,
-                                                          shape=thinking.SHAPE),
+                                                          shape=thinking.SHAPE) + thinking.ALONE,
                               f"REQUEST: {rid}\nTOPIC (from the founder): {topic.strip()}\n\nCONTEXT:\n{ctx}",
                               Sensitivity.INTERNAL)
         pending[rid]["job"] = job.id

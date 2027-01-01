@@ -202,9 +202,11 @@ class Studio:
     # -- making and changing ----------
     def create(self, by: str, *, brief: str = "", kind: str = "single", channel: str = "instagram", event: str = "",
                photos: list[str] | None = None, count: int = 0, designer: str = "house", post_request: str = "",
-               claims: dict | None = None, written_by: str = "", plan: dict | None = None, **words) -> dict:
+               claims: dict | None = None, written_by: str = "", plan: dict | None = None,
+               post_at: str = "", follows: str = "", **words) -> dict:
         """post_request, claims and written_by: words already written and checked by the social department, for a post
-        someone asked for in chat. It is sent for approval by itself once it is drawn."""
+        someone asked for in chat. It is sent for approval by itself once it is drawn. follows: the draft this one
+        is the follow-up to, and post_at the time planned for it."""
         brief = self.right_name(re.sub(r"\s+", " ", brief or "").strip())[:600]
         ev = self.lib.event(event)
         if event and ev is None:
@@ -239,13 +241,14 @@ class Studio:
              "problem": "", "boards": [], "video": "", "checks": [], "faces": [], "blurred": 0, "media": [],
              "request": "", "versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
              "post_request": post_request, "claims": claims or {}, "plan": None, "picked": bool(photos),
-             "post_at": "", "rev": 1}
+             "follows": follows, "post_at": post_at, "rev": 1}
         for k in LIMITS:
             if str(words.get(k) or "").strip():
                 d[k], d["written"][k] = self.clean(k, words[k]), written_by or BY_PERSON
         d["written_by"] = written_by
         d["slug"] = self.clean("slug", d["slug"])
-        if plan is not None and self._plan_backed(d, plan):
+        plan = self._plan_backed(d, plan)
+        if plan is not None:
             self._use(d, plan)
         self._save(d)
         self.enqueue(d["id"], "words")
@@ -526,11 +529,17 @@ class Studio:
         return system, (f"BRIEF: {d['brief']}\n\nFACTS:\n{self._facts(d) or '(none)'}\n"
                         f"The year now is {date.today().year}.")
 
-    def _plan_backed(self, d: dict, plan: dict) -> bool:
-        """The old and the new thing are on the picture, so a number there is held to the same rule as the words."""
+    def _plan_backed(self, d: dict, plan: dict | None) -> dict | None:
+        """The old and the new thing are on the picture, so a number there is held to the same rule as the words. So
+        is a follow-up's message: it is the brief of the next post, and a brief is believed."""
+        if plan is None:
+            return None
         years = {str(date.today().year + i) for i in (-1, 0, 1)}
         drawn = [x for x in (plan["before"], plan["after"]) if x not in years]
-        return self.backed(d, *drawn)[0]
+        if not self.backed(d, *drawn)[0]:
+            return None
+        f = plan.get("follow_up")
+        return dict(plan, follow_up=None) if f and not self.backed(d, f["message"], f["why"])[0] else plan
 
     @staticmethod
     def _use(d: dict, plan: dict) -> bool:
@@ -546,6 +555,8 @@ class Studio:
     def _words(self, d: dict) -> None:
         need = [k for k in ("headline", "caption") if not d[k]]
         if not need and (d["plan"] or d["post_request"]):
+            if d["plan"] and d["post_request"] and d["written_by"] != "Claude" and not d["plan"]["by_rules"]:
+                self._criticise(d)                         # written at once by a free model, for a post asked in chat
             self._think(d["id"], None)
             return
         self.patch(d["id"], step="thinking of ideas")
@@ -554,17 +565,57 @@ class Studio:
         if got and parse_words(got[0]) and parse_plan(got[0]) is None:          # it wrote without thinking: once more
             again = self.ask(system, f"{user}\n\nYour last reply had no finished plan. Think first: every part of it.")
             got = again if again and parse_words(again[0]) else got
-        self._think(d["id"], parse_plan(got[0]) if got else None)
+        plan, words = (parse_plan(got[0]), parse_words(got[0])) if got else (None, None)
+        by = got[1] if got else ""
+        if need and not self._usable(d, words):
+            words, by = self.plain_words(d), "a plain template (no writing model was free)"
+        elif need and plan is not None:
+            plan, words = self._attack(d, system, user, plan, words)
+        self._think(d["id"], plan)
         if not need:                  # a person wrote every word: only the design needed an idea
             return
-        words = parse_words(got[0]) if got else None
-        by = got[1] if got else ""
-        if words is None or not self.backed(d, *words.values())[0] \
-                or (d["channel"] == "x" and len(words["caption"]) > 270):
-            words, by = self.plain_words(d), "a plain template (no writing model was free)"
         self.take_words(d["id"], words, by)
         if self.on_words_wanted is not None:
-            self.on_words_wanted(self.draft(d["id"]), system, user)
+            self.on_words_wanted(self.draft(d["id"]), system + thinking.ALONE, user)
+
+    def _usable(self, d: dict, words: dict | None) -> bool:
+        return words is not None and self.backed(d, *words.values())[0] \
+            and not (d["channel"] == "x" and len(words["caption"]) > 270)
+
+    def _attack(self, d: dict, system: str, user: str, plan: dict, words: dict) -> tuple[dict, dict]:
+        """Two or three rounds of critique and fixing, before anything is drawn."""
+        kept = {k: d[k] for k in LIMITS if d["written"].get(k) == BY_PERSON}
+
+        def judge(text: str) -> dict | None:
+            self.patch(d["id"], step="looking for what is wrong with the idea")
+            got = self.ask(thinking.CRITIC.format(questions=thinking.QUESTIONS), text)
+            return thinking.read_round(_reply(got[0])) if got else None
+
+        def rewrite(rounds: list[dict], plan: dict, words: dict) -> tuple[dict, dict] | None:
+            self.patch(d["id"], step="fixing the idea")
+            said = rounds[-1]
+            tell = (f"{user}\n\nYOUR LAST IDEA: {plan['chosen']}\n"
+                    f"YOUR LAST WORDS: {json.dumps(words, ensure_ascii=False)}\n"
+                    f"A CRITIC WHO SAW ONLY THE POST thinks it is about: {said['reads_as']}\nAND SAYS:\n- "
+                    + "\n- ".join(said["problems"])
+                    + ("\nThe idea is not worth saving. Choose a different one." if said["verdict"] == "drop" else
+                       "\nFix every point. If the idea itself is the trouble, drop it and choose a different one.")
+                    + (f"\nThese are a person's words and stay: {json.dumps(kept, ensure_ascii=False)}"
+                       if kept else ""))
+            got = self.ask(system, tell)
+            new = (parse_plan(got[0]), parse_words(got[0])) if got else (None, None)
+            if new[0] is None or self._plan_backed(d, new[0]) is None or not self._usable(d, new[1]):
+                return None
+            return new[0], {**new[1], **kept}
+        return thinking.attack(judge, rewrite, plan, {**words, **kept}, d["brief"])
+
+    def _criticise(self, d: dict) -> None:
+        system, user = self.prompt(d)
+        before = {k: d[k] for k in ("headline", "second", "detail", "caption")}
+        plan, words = self._attack(d, system, user, d["plan"], before)
+        self._think(d["id"], plan)
+        if words != before and self.take_words(d["id"], words, d["written_by"]) is not None:
+            self.patch(d["id"], claims={})                    # new words: checked again by the studio when it is sent
 
     def _think(self, did: str, plan: dict | None) -> bool:
         """Keep the plan, or one made by rules when there is none. True if the picture changes because of it."""
@@ -572,8 +623,7 @@ class Studio:
             d = self.draft(did)
             if d is None:
                 return False
-            if plan is not None and not self._plan_backed(d, plan):
-                plan = None
+            plan = self._plan_backed(d, plan)
             if plan is None and d["plan"] is not None:
                 return False
             changed = self._use(d, plan or thinking.guess(d["brief"], len(d["photos"])))
@@ -682,7 +732,9 @@ class Studio:
             checks.append({"level": "look", "about": "design", "says": "Drawn as a plain cover: the design pipeline "
                            "isn't installed on this computer."})
         if d["plan"]:
-            checks.insert(0, thinking.said(d["plan"]))
+            said = [thinking.said(d["plan"]), thinking.critique_said(d["plan"]),
+                    None if d["follows"] else thinking.follow_up_said(d["plan"])]
+            checks[:0] = [c for c in said if c]
             if d["plan"]["framework"] == "symbol" and d["designer"] != "claude" and not d["layout"]:
                 checks.append({"level": "look", "about": "design", "says": "This idea wants a picture of its own, and a"
                                " ready-made design can only stand in for it. Ask for the AI designer to draw it."})
@@ -820,9 +872,12 @@ class Studio:
 
 def _read(body: str) -> dict:
     """A draft from the library. Those made before versions and reviews existed get the empty fields."""
-    return {"plan": None, "picked": True,
+    d = json.loads(body)
+    if d.get("plan"):
+        d["plan"] = {"messages": [], "follow_up": None, "rounds": [], **d["plan"]}
+    return {"plan": None, "picked": True, "follows": "",
             "versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
-            "post_request": "", "claims": {}, **json.loads(body)}
+            "post_request": "", "claims": {}, **d}
 
 
 def look(d: dict, but: str = "") -> str:
