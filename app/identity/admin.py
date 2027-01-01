@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.envfile import SERVER_ENV_FILE, load_server_env
-from app.identity.service import Identity
+from app.identity.service import AuthError, Identity
 from app.identity.store import Store
 
 LOCAL_DB = os.path.join("data", "aos.db")          # app.run's default on the PC
@@ -62,7 +62,10 @@ def main(argv: list[str]) -> int:
     _load_settings(os.environ)
     idn = _identity()
     if argv[0] == "founder" and len(argv) >= 3:
-        code = idn.founder_setup(argv[1].strip().lower(), argv[2])
+        try:
+            code = idn.founder_setup(argv[1].strip().lower(), argv[2])
+        except AuthError as exc:
+            sys.exit(str(exc))
         if not os.environ.get("PUBLIC_BASE_URL"):
             print("PUBLIC_BASE_URL is not set: the link below only works on this machine.")
         print(f"Open this once within 24 hours: {invite_link(os.environ, code)}")

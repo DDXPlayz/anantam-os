@@ -1,0 +1,8 @@
+Arthur is not registered with Apple, so macOS stops it the first time you open it. Do this once:
+
+1. Drag Arthur onto the Applications folder, then open it from Applications. macOS says it can't check it. Click Done.
+2. Open System Settings > Privacy & Security and scroll down to "Arthur was blocked".
+3. Click Open Anyway, enter your Mac password, then click Open Anyway again.
+
+After that Arthur opens like any other app. He lives in the menu bar at the top of the screen.
+Needs a Mac with Apple silicon (M1 or newer) and macOS 14 or newer.
