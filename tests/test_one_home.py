@@ -222,5 +222,37 @@ class MicAfterSleep(unittest.TestCase):
         self.assertFalse(self.mic.running)
 
 
+class InsideTheMacApp(unittest.TestCase):
+    """ADR-0031: the app from the DMG runs the tools with its data outside itself."""
+
+    def run_in(self, home, *args):
+        env = dict(os.environ, PYTHONPATH=str(ROOT), AOS_ENV_FILE=str(home / ".env"), PYTHONDONTWRITEBYTECODE="1",
+                   ARTHUR_DESKTOP_CONFIG=str(home / "arthur-desktop.json"))
+        for k in ("AOS_DB_PATH", "IDENTITY_DB_PATH", "PUBLIC_BASE_URL"):
+            env.pop(k, None)
+        return subprocess.run([sys.executable, "-m", *args], cwd=home, env=env, capture_output=True, text=True, timeout=120)
+
+    def test_the_sign_in_is_made_in_the_data_folder_and_a_second_founder_is_refused(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "data").mkdir()
+        (home / ".env").write_text("AOS_DB_PATH=data/aos.db\n", encoding="utf-8")
+        r = self.run_in(home, "app.identity.admin", "founder", "asha", "Asha Example")
+        self.assertIn("/login?invite=", r.stdout)
+        db = sqlite3.connect(home / "data" / "identity.sqlite")
+        with db:
+            db.execute("UPDATE accounts SET status='active', password_hash='x'")
+        db.close()
+        r = self.run_in(home, "app.identity.admin", "founder", "other", "Other")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("already set up", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_sharing_writes_to_the_apps_own_settings(self):
+        r = subprocess.run(
+            [sys.executable, "-c", "from tools import share_home; print(share_home.SETTINGS)"], text=True,
+            env=dict(os.environ, PYTHONPATH=str(ROOT), ARTHUR_DESKTOP_CONFIG="/x/arthur-desktop.json"), capture_output=True)
+        self.assertEqual(Path(r.stdout.strip()), Path("/x/arthur-desktop.json"))
+
+
 if __name__ == "__main__":
     unittest.main()

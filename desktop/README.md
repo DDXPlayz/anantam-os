@@ -2,7 +2,10 @@
 
 An app in the Windows tray or the Mac menu bar that keeps Arthur listening in the background (ADR-0014, ADR-0030).
 
-**Install:** Windows: double-click `scripts\desktop\Install-Arthur.cmd`. Mac: double-click
+**Mac, the simple way:** `Arthur.dmg` (see "Arthur on a Mac, as an app" in `docs/runbook.md`). Built by
+`scripts/desktop/build-mac-dmg.sh`.
+
+**Install from this repository:** Windows: double-click `scripts\desktop\Install-Arthur.cmd`. Mac: double-click
 `scripts/desktop/Install-Arthur.command` (or `bash scripts/desktop/setup-arthur-mac.sh`). Run it again any time to update.
 
 - Say **"Arthur"** (or "Arthur, what's waiting for me?"). The notch drops from the top of the screen.

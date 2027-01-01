@@ -11,14 +11,22 @@ const DEFAULTS = {
 
 // ARTHUR_SERVER_URL (environment) wins over aosUrl in the settings file: point it at the Oracle server and this PC
 // only shows Arthur, it never runs a second copy (two copies would both poll Telegram and send every brief twice).
-function mergeConfig(raw, appDir, env = process.env) {
+// bundle: { root, home } for the app from the DMG (ADR-0031): it carries its own code and Python and keeps data in home.
+function mergeConfig(raw, appDir, env = process.env, bundle = null) {
   const cfg = Object.assign({}, DEFAULTS, raw || {});
   cfg.wake = Object.assign({}, DEFAULTS.wake, (raw && raw.wake) || {});
   if (env && env.ARTHUR_SERVER_URL) cfg.aosUrl = env.ARTHUR_SERVER_URL;
   cfg.aosUrl = String(cfg.aosUrl).replace(/\/+$/, '');
   const u = new URL(cfg.aosUrl);                       // throws on a bad address: better at start than later
   if (!['http:', 'https:'].includes(u.protocol)) throw new Error('aosUrl must be http or https');
+  if (bundle) {                                        // never from the settings: the app may be moved or replaced
+    cfg.repoDir = path.join(bundle.root, 'arthur');
+    cfg.python = path.join(bundle.root, 'python', 'bin', 'python3');
+    cfg.workDir = bundle.home;
+    return cfg;
+  }
   cfg.repoDir = path.resolve(appDir, cfg.repoDir);
+  cfg.workDir = cfg.repoDir;
   if (!cfg.python) cfg.python = pythonIn(cfg.repoDir, process.platform);
   return cfg;
 }
@@ -77,7 +85,7 @@ function launchAgent(bundle) {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>org.anantam.arthur</string>
-  <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>${x}</string></array>
+  <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>${x}</string><string>--args</string><string>--background</string></array>
   <key>RunAtLoad</key><true/>
 </dict></plist>
 `;
@@ -85,6 +93,83 @@ function launchAgent(bundle) {
 
 // app.run's exit code when this computer's data was moved to another one (tools/move_home.py): don't restart it.
 const MOVED = 78;
+
+// The app from the DMG: what its Python needs to run the code inside the app and write nothing there (a changed file
+// breaks the signature, and the next version replaces the app).
+function bundleEnv(bundle, configPath) {
+  return {
+    PYTHONPATH: path.join(bundle.root, 'arthur'), PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1', PYTHONUTF8: '1',
+    AOS_ENV_FILE: path.join(bundle.home, '.env'), FACE_MODEL_DIR: path.join(bundle.root, 'models', 'face'),
+    ARTHUR_DESKTOP_CONFIG: configPath,
+  };
+}
+
+// Running from the disk image, or from the read-only place macOS opens a download from: nothing may point here.
+function isTemporaryPlace(execPath) { return execPath.startsWith('/Volumes/') || execPath.includes('/AppTranslocation/'); }
+
+// -- the secret file (.env), edited by the settings window ------------------------------------------------------
+// Only these can be changed there. secret: the window is told that one is set, never what it is.
+const ENV_FIELDS = {
+  GROQ_API_KEY: { secret: true }, GEMINI_API_KEY: { secret: true }, CLOUDFLARE_ACCOUNT_ID: {}, CLOUDFLARE_API_TOKEN: { secret: true },
+  OPENROUTER_API_KEY: { secret: true }, CEREBRAS_API_KEY: { secret: true }, MISTRAL_API_KEY: { secret: true },
+  TELEGRAM_BOT_TOKEN: { secret: true }, TEAM_IDS: {}, HOME_CITY: {},
+};
+
+function readEnv(text) {             // the same reading as app/envfile.py: the first line for a name wins
+  const out = {};
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim(), i = line.indexOf('=');
+    if (!line || line.startsWith('#') || i < 1) continue;
+    const key = line.slice(0, i).trim();
+    if (!(key in out)) out[key] = line.slice(i + 1).trim().replace(/^"+|"+$/g, '').replace(/^'+|'+$/g, '');
+  }
+  return out;
+}
+
+function writeEnv(text, changes) {   // every other line stays as it is, comments too
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  for (const [key, value] of Object.entries(changes)) {
+    const v = String(value).trim();
+    if (!/^[A-Z][A-Z0-9_]*$/.test(key) || /[\r\n\0]/.test(v)) throw new Error('A key must be on one line.');
+    const at = lines.findIndex(l => !l.trim().startsWith('#') && l.split('=')[0].trim() === key && l.includes('='));
+    if (at >= 0) lines[at] = `${key}=${v}`;
+    else { if (lines[lines.length - 1] === '') lines.pop(); lines.push(`${key}=${v}`, ''); }
+  }
+  return lines.join(eol);
+}
+
+function envChanges(typed) {         // from the window: known names only, an empty box changes nothing
+  const out = {};
+  for (const key of Object.keys(ENV_FIELDS)) {
+    const v = typed && typeof typed[key] === 'string' ? typed[key].trim() : '';
+    if (v.length > 2000) throw new Error('That is too long for a key.');
+    if (v) out[key] = v === '-' ? '' : v;
+  }
+  return out;
+}
+
+function envState(env) {
+  const out = {};
+  for (const [key, f] of Object.entries(ENV_FIELDS)) out[key] = f.secret ? { set: Boolean(env[key]) } : { set: Boolean(env[key]), value: env[key] || '' };
+  return out;
+}
+
+// "Dhruva Goyal" -> "dhruva": what they sign in with (the rule in app/identity/service.py).
+function accountId(name) {
+  const id = String(name || '').normalize('NFKD').trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  return id.slice(0, 40) || 'founder';
+}
+function checkedAccount(typed) {
+  const id = String(typed || '').trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_-]{1,39}$/.test(id)) throw new Error('The sign-in name needs 2 to 40 letters or numbers, no spaces.');
+  return id;
+}
+
+function inviteCode(text) { const m = /[?&]invite=([A-Za-z0-9_-]+)/.exec(String(text)); return m ? m[1] : ''; }
+
+// The first web address in what a tool said, when it is Tailscale's (the only ones a tool asks people to open).
+function tailscaleLink(text) { const m = /https:\/\/(?:login\.)?tailscale\.com\/[^\s"']+/.exec(String(text)); return m ? m[0].replace(/[.,]$/, '') : ''; }
 
 // Server-sent events from the wake service, fed in whatever chunks the socket delivers.
 class SSEParser {
@@ -122,4 +207,5 @@ function sameOrigin(url, aosUrl) {
 }
 
 module.exports = { DEFAULTS, MOVED, mergeConfig, isLocalUrl, shouldStartServer, homeAddress, hotkeyLabel, childPath,
-  appBundle, launchAgent, pythonIn, SSEParser, notchBounds, trayState, backoff, sameOrigin };
+  appBundle, launchAgent, bundleEnv, isTemporaryPlace, ENV_FIELDS, readEnv, writeEnv, envChanges, envState, accountId,
+  checkedAccount, inviteCode, tailscaleLink, pythonIn, SSEParser, notchBounds, trayState, backoff, sameOrigin };

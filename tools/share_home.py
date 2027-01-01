@@ -24,7 +24,7 @@ import httpx
 from app.envfile import load_env_file
 
 ROOT = Path(__file__).resolve().parents[1]
-SETTINGS = ROOT / "desktop" / "arthur-desktop.json"
+SETTINGS = Path(os.environ.get("ARTHUR_DESKTOP_CONFIG") or ROOT / "desktop" / "arthur-desktop.json")
 KNOWN = ("/Applications/Tailscale.app/Contents/MacOS/Tailscale", r"C:\Program Files\Tailscale\tailscale.exe",
          "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale")
 LINK = re.compile(r"https://login\.tailscale\.com/\S+")

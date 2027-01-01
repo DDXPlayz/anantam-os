@@ -6,6 +6,8 @@ on:
   pull_request:
     paths: ["desktop/**", "scripts/desktop/**", "scripts/voice/**", "app/desktop/**", "app/voice/**", "app/process_lock.py", "app/run.py",
             "tools/**", "requirements*.txt", ".github/workflows/mac.yml"]
+  push:
+    branches: [main]          # merged: a new Arthur.dmg for everyone to download (job "dmg")
   workflow_dispatch:
 
 permissions:
@@ -13,6 +15,7 @@ permissions:
 
 jobs:
   tests:
+    if: github.event_name != 'push'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -25,6 +28,7 @@ jobs:
       - run: python -m unittest discover -s tests
 
   app:
+    if: github.event_name != 'push'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -78,3 +82,76 @@ jobs:
         with:
           name: mac-screen
           path: /tmp/shots
+
+  # Arthur as one app in a disk image (ADR-0031): built, installed as a person would, set up from nothing and used.
+  dmg:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build Arthur.dmg
+        run: bash scripts/desktop/build-mac-dmg.sh
+      - name: Install it from the disk image
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/arthur-dmg desktop/dist/Arthur.dmg
+          ls -la /tmp/arthur-dmg
+          test -L /tmp/arthur-dmg/Applications
+          ditto /tmp/arthur-dmg/Arthur.app /Applications/Arthur.app
+          hdiutil detach /tmp/arthur-dmg
+          codesign --verify --deep --strict /Applications/Arthur.app
+          codesign -d -r- /Applications/Arthur.app 2>&1 | grep 'identifier "org.anantam.arthur"'
+          cat /Applications/Arthur.app/Contents/Resources/arthur/VERSION
+      - name: It hears its name with only what it carries
+        run: |
+          say -o /tmp/name.aiff "Arthur, what is waiting for me?" && afconvert -f WAVE -d LEI16@16000 -c 1 /tmp/name.aiff /tmp/name.wav
+          R=/Applications/Arthur.app/Contents/Resources
+          cd /tmp && env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONPATH="$R/arthur" PYTHONDONTWRITEBYTECODE=1 \
+            "$R/python/bin/python3" -m tools.wake_file "$R"/models/vosk-model-* /tmp/name.wav
+      - name: First start, set-up, sign-in, quit and start again, with no developer tools in reach
+        run: |
+          mkdir -p /tmp/e2e && cp tests/e2e/first_run.js /tmp/e2e/ && cd /tmp/e2e
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-fund --no-audit --loglevel=error playwright@1
+          env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$(which node)" first_run.js /Applications/Arthur.app/Contents/MacOS/Electron /tmp/first-run
+      - name: Using it changed nothing inside the app
+        run: codesign --verify --deep --strict /Applications/Arthur.app
+      - name: Opened from Finder
+        run: |
+          open /Applications/Arthur.app
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/health && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8000/health
+          sleep 8; mkdir -p /tmp/first-run; screencapture -x /tmp/first-run/mac.png || true
+      - name: Logs
+        if: always()
+        run: tail -n 60 "$HOME/Library/Application Support/Arthur/"*.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-run-screens
+          path: /tmp/first-run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arthur-for-Mac
+          path: desktop/dist/Arthur.dmg
+          compression-level: 0
+
+  # After a merge only: the same file at an address that never changes, .../releases/download/mac/Arthur.dmg
+  publish:
+    if: github.event_name == 'push'
+    needs: dmg
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Arthur-for-Mac
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view mac >/dev/null 2>&1 || gh release create mac --target "$GITHUB_SHA" --title "Arthur for Mac" \
+            --notes "Download Arthur.dmg, open it, drag Arthur to Applications. The note inside says what to do when macOS blocks it the first time. Needs Apple silicon and macOS 14 or newer."
+          gh release upload mac Arthur.dmg --clobber

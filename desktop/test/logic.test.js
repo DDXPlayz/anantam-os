@@ -79,3 +79,44 @@ test('Mac: hotkeys, PATH, the app folder and start at sign-in', () => {
   assert.strictEqual(L.appBundle('/repo/node_modules/electron/dist/electron'), '');
   assert.match(L.launchAgent('/Users/a&b/Arthur.app'), /<string>\/Users\/a&amp;b\/Arthur\.app<\/string>/);
 });
+
+test('the app from the DMG uses what it carries and keeps its data outside', () => {
+  const bundle = { root: '/Applications/Arthur.app/Contents/Resources', home: '/Users/x/Library/Application Support/Arthur/home' };
+  const c = L.mergeConfig({ python: '/old/.venv/bin/python', repoDir: '/old' }, '/ignored', {}, bundle);
+  assert.strictEqual(c.python, bundle.root + '/python/bin/python3');
+  assert.strictEqual(c.repoDir, bundle.root + '/arthur');
+  assert.strictEqual(c.workDir, bundle.home);
+  const env = L.bundleEnv(bundle, bundle.home + '/arthur-desktop.json');
+  assert.strictEqual(env.PYTHONDONTWRITEBYTECODE, '1');
+  assert.strictEqual(env.AOS_ENV_FILE, bundle.home + '/.env');
+  assert.strictEqual(L.mergeConfig({}, '/x/repo/desktop', {}).workDir, path.resolve('/x/repo'));
+  assert.ok(L.isTemporaryPlace('/Volumes/Arthur/Arthur.app/Contents/MacOS/Electron'));
+  assert.ok(L.isTemporaryPlace('/private/var/folders/a/AppTranslocation/B/d/Arthur.app/Contents/MacOS/Electron'));
+  assert.ok(!L.isTemporaryPlace('/Applications/Arthur.app/Contents/MacOS/Electron'));
+});
+
+test('the secret file keeps every line that was not changed', () => {
+  const before = '# note\nGROQ_API_KEY=\n# MODEL=x\nHOME_CITY=New Delhi\n';
+  const after = L.writeEnv(before, { GROQ_API_KEY: ' gsk_1 ', TEAM_ROLES: 'asha=founder' });
+  assert.strictEqual(after, '# note\nGROQ_API_KEY=gsk_1\n# MODEL=x\nHOME_CITY=New Delhi\nTEAM_ROLES=asha=founder\n');
+  assert.deepStrictEqual(L.readEnv(after), { GROQ_API_KEY: 'gsk_1', HOME_CITY: 'New Delhi', TEAM_ROLES: 'asha=founder' });
+  assert.ok(L.writeEnv('A=1\r\nB=2\r\n', { A: '3' }).startsWith('A=3\r\nB=2'));
+  assert.throws(() => L.writeEnv(before, { GROQ_API_KEY: 'a\nDASHBOARD_SECRET=x' }));
+});
+
+test('the settings window changes known keys only and never sees a secret', () => {
+  assert.deepStrictEqual(L.envChanges({ GROQ_API_KEY: 'k', GEMINI_API_KEY: ' ', MISTRAL_API_KEY: '-', DASHBOARD_SECRET: 'x', ANTHROPIC_API_KEY: 'x' }), { GROQ_API_KEY: 'k', MISTRAL_API_KEY: '' });
+  const s = L.envState({ GROQ_API_KEY: 'gsk_1', HOME_CITY: 'Pune' });
+  assert.deepStrictEqual(s.GROQ_API_KEY, { set: true });
+  assert.deepStrictEqual(s.HOME_CITY, { set: true, value: 'Pune' });
+  assert.ok(!JSON.stringify(s).includes('gsk_1'));
+});
+
+test('sign-in names, invite codes and links a tool printed', () => {
+  assert.strictEqual(L.accountId('  Zoë Example'), 'zoe');
+  assert.strictEqual(L.accountId('ध्रुव'), 'founder');
+  assert.throws(() => L.checkedAccount('two words'));
+  assert.strictEqual(L.inviteCode('Open this once: http://localhost:8000/login?invite=ab_C-9\n'), 'ab_C-9');
+  assert.strictEqual(L.tailscaleLink('Get it from https://tailscale.com/download, sign in'), 'https://tailscale.com/download');
+  assert.strictEqual(L.tailscaleLink('see https://tailscale.com.evil.example/x'), '');
+});

@@ -28,6 +28,19 @@ replies privately.
 Works now: reports, confirmations, reminders, decisions, notes, ideas, jobs, the morning brief, photos with
 face blurring. Drafts use templates until AI keys are added.
 
+## Arthur on a Mac, as an app (ADR-0031)
+
+Apple silicon (M1 or newer), macOS 14 or newer. Nothing else to install.
+
+1. Download `Arthur.dmg` from the repository's Releases page ("Arthur for Mac"), open it, drag Arthur to Applications.
+2. Open Arthur from Applications. macOS blocks it the first time: click Done, then System Settings > Privacy &
+   Security > **Open Anyway**.
+3. Type your name, paste a free AI key if you have one, press **Start Arthur**, and choose a password.
+4. Choose **Allow** when macOS asks about the microphone.
+
+Keys, a forgotten password, sharing with the phone and moving the data are all in the menu bar menu. The data is in
+`~/Library/Application Support/Arthur/home`; a newer Arthur.dmg replaces the app and keeps it.
+
 ## Your phone, Mac and PC: one Arthur (ADR-0030)
 
 One computer is Arthur's home and holds the data. The others connect to it, so all show the same thing at once.
