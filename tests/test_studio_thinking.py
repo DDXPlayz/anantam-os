@@ -7,8 +7,9 @@ from app.studio import thinking
 from app.studio.service import parse_plan, parse_words
 from tests.test_studio import Base
 
-PLAN = {"kind": "invite", "reading": "get newcomers through the door", "ideas": ["a pass made out to you", "an empty stool",
-        "a half-built thing"], "chosen": "You are already on the list.", "why": "it feels personal", "framework": "pass"}
+PLAN = {"kind": "invite", "reading": "get newcomers through the door", "ideas": ["a pass made out to you",
+        "an empty stool", "a half-built thing"], "chosen": "You are already on the list.", "why": "it feels personal",
+        "framework": "pass"}
 WORDS = {"headline": "Your name is on the list", "second": "", "detail": "", "caption": "We saved you a place."}
 
 
@@ -32,9 +33,11 @@ class Checking(unittest.TestCase):
         self.assertEqual(thinking.take_out("POST:\nhello"), (None, "POST:\nhello"))
 
     def test_by_rules_the_type_of_post_picks_the_structure_and_claims_no_idea(self):
-        for brief, kind, framework in (("Invite schools to our open day", "invite", "pass"), ("Thank our sponsors", "thank you", "message"),
+        for brief, kind, framework in (("Invite schools to our open day", "invite", "pass"),
+                                       ("Thank our sponsors", "thank you", "message"),
                                        ("We need volunteers on Sunday", "call to join", "notice"),
-                                       ("Happy New Year, we are back", "greeting", "message"), ("The bench", "story", "message")):
+                                       ("Happy New Year, we are back", "greeting", "message"),
+                                       ("The bench", "story", "message")):
             got = thinking.guess(brief, 0)
             self.assertEqual((got["kind"], got["framework"], got["chosen"]), (kind, framework, ""), brief)
         self.assertEqual(thinking.guess("recap of yesterday", 3)["framework"], "proof")
@@ -42,8 +45,10 @@ class Checking(unittest.TestCase):
     def test_a_design_needs_its_photographs_and_a_words_only_one_never_hides_them(self):
         known = ["torn", "letter", "tag", "table", "pass"]
         pick = lambda f, n, avoid=(): thinking.design({"framework": f}, n, known, list(avoid))      # noqa: E731
-        self.assertEqual([pick("pass", 0), pick("pass", 2), pick("gathering", 2), pick("gathering", 3)], ["pass", "", "", "table"])
-        self.assertEqual([pick("message", 0), pick("message", 0, ["letter"]), pick("message", 0, known)], ["letter", "tag", "letter"])
+        self.assertEqual([pick("pass", 0), pick("pass", 2), pick("gathering", 2), pick("gathering", 3)],
+                         ["pass", "", "", "table"])
+        self.assertEqual([pick("message", 0), pick("message", 0, ["letter"]), pick("message", 0, known)],
+                         ["letter", "tag", "letter"])
 
 
 class InTheStudio(Base):

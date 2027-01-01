@@ -527,8 +527,9 @@ class Studio:
                         f"The year now is {date.today().year}.")
 
     def _plan_backed(self, d: dict, plan: dict) -> bool:
-        """The old and the new thing are drawn on the picture, so a number there is held to the same rule as the words."""
-        drawn = [x for x in (plan["before"], plan["after"]) if x not in {str(date.today().year + i) for i in (-1, 0, 1)}]
+        """The old and the new thing are on the picture, so a number there is held to the same rule as the words."""
+        years = {str(date.today().year + i) for i in (-1, 0, 1)}
+        drawn = [x for x in (plan["before"], plan["after"]) if x not in years]
         return self.backed(d, *drawn)[0]
 
     @staticmethod
@@ -539,7 +540,7 @@ class Studio:
         d["plan"] = plan
         words_only = all(x in thinking.WORDS_ONLY for x in thinking.FRAMEWORKS[plan["framework"]][1])
         if d["kind"] == "single" and words_only and not d["picked"]:
-            d["photos"] = []                                  # chosen by the studio, and this idea has no place for them
+            d["photos"] = []              # chosen by the studio, and this idea has no place for them
         return changed
 
     def _words(self, d: dict) -> None:
@@ -554,7 +555,7 @@ class Studio:
             again = self.ask(system, f"{user}\n\nYour last reply had no finished plan. Think first: every part of it.")
             got = again if again and parse_words(again[0]) else got
         self._think(d["id"], parse_plan(got[0]) if got else None)
-        if not need:                                          # a person wrote every word: only the design needed an idea
+        if not need:                  # a person wrote every word: only the design needed an idea
             return
         words = parse_words(got[0]) if got else None
         by = got[1] if got else ""
@@ -683,8 +684,8 @@ class Studio:
         if d["plan"]:
             checks.insert(0, thinking.said(d["plan"]))
             if d["plan"]["framework"] == "symbol" and d["designer"] != "claude" and not d["layout"]:
-                checks.append({"level": "look", "about": "design", "says": "This idea wants a picture of its own, and a "
-                               "ready-made design can only stand in for it. Ask for the AI designer to draw it."})
+                checks.append({"level": "look", "about": "design", "says": "This idea wants a picture of its own, and a"
+                               " ready-made design can only stand in for it. Ask for the AI designer to draw it."})
         boards = []
         for i, f in enumerate(files, 1):
             jpg = out / f"{i}.jpg"
@@ -749,7 +750,8 @@ class Studio:
                            for p in photos], "slides": [s for s in slides if s["photos"]]}
 
     def _design_brief(self, d: dict) -> str:
-        lines = [d["brief"], "", *(thinking.brief_lines(d["plan"]) if d["plan"] else []), "", "Words to set, exactly:", f"Headline: {d['headline']}"]
+        lines = [d["brief"], "", *(thinking.brief_lines(d["plan"]) if d["plan"] else []), "",
+                 "Words to set, exactly:", f"Headline: {d['headline']}"]
         lines += [f"{k.capitalize()}: {d[k]}" for k in ("second", "detail") if d[k]]
         return "\n".join([*lines, f"Ground: {d['ground']}.", self._facts(d)])
 
@@ -818,7 +820,8 @@ class Studio:
 
 def _read(body: str) -> dict:
     """A draft from the library. Those made before versions and reviews existed get the empty fields."""
-    return {"plan": None, "picked": True, "versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
+    return {"plan": None, "picked": True,
+            "versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
             "post_request": "", "claims": {}, **json.loads(body)}
 
 
