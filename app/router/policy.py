@@ -72,6 +72,8 @@ def estimate_tokens(payload: Any, output: Any) -> int:
     """A rough count (4 characters a token) for budgeting. Audio is metered in seconds, not tokens."""
     if not isinstance(payload, dict) or "audio" in payload or "speak" in payload:
         return 0
+    if "embed" in payload:                     # what was sent; the answer is numbers, not tokens
+        return sum(len(str(t)) for t in payload.get("embed") or ()) // 4
     sent = sum(len(str(m.get("content", ""))) for m in payload.get("messages", []))
     return (sent + len(str(output or ""))) // 4
 
@@ -170,6 +172,7 @@ class Router:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._missed: list[QueueTicket] = []
         self.log: list[dict[str, Any]] = []
+        self.embed_models: dict[str, str] = {}     # route -> embedding model (set by build_router; ADR-0030)
 
     @property
     def queue(self) -> list[QueueTicket]:
@@ -267,17 +270,17 @@ def default_routes(*, allow_confidential_groq: bool = False,
         Route("cf-small", "cloudflare", "llama-3.1-8b-instruct-fp8-fast", "llama",
               {"classify", "extract", "summarise", "embed", "draft", "converse"}, cf_classes,
               daily_requests=None,          # also the backstop for talking when Groq is resting
-              quality={"classify": 0.65, "draft": 0.4, "converse": 0.4}),
+              quality={"classify": 0.65, "draft": 0.4, "converse": 0.4, "embed": 0.5}),
         Route("cf-whisper", "cloudflare", "whisper-large-v3-turbo", "whisper", {"transcribe"},
               cf_classes, daily_requests=150, quality={"transcribe": 0.8}),     # inside its free daily allowance
         Route("openrouter-free", "openrouter", "(free model)", "openrouter-mixed",
               {"draft", "reason", "classify"}, {P}, daily_requests=50, quality={"reason": 0.6}),
         Route("core-cpu", "core_cpu", "small local model", "local-small",
               {"classify", "extract", "summarise", "embed", "detect_faces"},
-              {P, INT, C, X}, quality={"classify": 0.55}),
+              {P, INT, C, X}, quality={"classify": 0.55, "embed": 0.8}),   # memory by meaning: local first
         Route("pc-worker", "worker", "7-9B local model", "local-mid",
-              text | {"image"}, {P, INT, C, X}, available=worker_online,
-              quality={"draft": 0.65}),
+              text | {"image", "embed"}, {P, INT, C, X}, available=worker_online,
+              quality={"draft": 0.65, "embed": 0.75}),
         # Looking at photos for the library (app/studio/vision.py). Children are in them, so there is no cloud route.
         Route("pc-vision", "worker", "small local vision model", "local-vision", {"vision"}, {P, INT, C, X},
               available=worker_online, quality={"vision": 0.7}),

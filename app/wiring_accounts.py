@@ -25,7 +25,8 @@ INVITE_DAYS = 7
 MAX_JOIN_TRIES = 5
 
 LABELS = {
-    "posts.view": "view posts", "posts.draft": "draft posts", "posts.approve_routine": "approve routine posts",
+    "posts.view": "view posts", "posts.draft": "draft posts",
+    "posts.upload": "upload their own designs", "posts.approve_routine": "approve routine posts",
     "posts.approve_important": "approve important posts", "posts.autonomy": "change post autonomy",
     "outreach.view": "view outreach", "outreach.edit_templates": "edit email templates",
     "outreach.approve_campaign": "approve email campaigns",

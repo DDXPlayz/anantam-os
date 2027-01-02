@@ -95,7 +95,7 @@ tree_copy() {   # $1 name in the set, $2 the live folder
   local link=()
   [ -n "$PREV" ] && [ -d "$PREV/files/$1" ] && link=("--link-dest=$PREV/files/$1")
   mkdir -p "$WORK/files/$1"
-  rsync -a --delete "${link[@]}" --exclude-from=<(printf '%s\n' "$EXCLUDES") "$2/" "$WORK/files/$1/" \
+  rsync -a --delete ${link[@]+"${link[@]}"} --exclude-from=<(printf '%s\n' "$EXCLUDES") "$2/" "$WORK/files/$1/" \
     || { say "    $1/: copy FAILED"; FAILED=1; return 0; }
   printf 'tree\t%s\t%s\n' "$1" "$2" >> "$WORK/MANIFEST"
   say "    $1/ <- $2"
@@ -133,7 +133,8 @@ else
 fi
 
 # Keep KEEP_DAYS days, but never fewer than the newest 3 sets (a broken backup must not empty the folder).
-mapfile -t SETS < <(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort)
+SETS=()                                    # (no mapfile, no empty "${a[@]}": macOS still has bash 3.2)
+while IFS= read -r s; do SETS+=("$s"); done < <(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort)
 for ((i = 0; i < ${#SETS[@]} - 3; i++)); do
   [ -n "$(find "${SETS[i]}" -maxdepth 0 -mtime +"$KEEP_DAYS")" ] && rm -rf -- "${SETS[i]}"
 done

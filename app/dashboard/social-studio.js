@@ -41,6 +41,7 @@
     filter: { status: 'kept', event: '', category: '', who_in: '', text: '', min_score: 0, favourite: false, sort: 'newest' },
     picked: new Set(), picking: null, form: { kind: 'single', brief: '', event: '', channel: 'instagram', count: 0, photos: [], headline: '', caption: '' },
     drop: { event: '', name: '', day: '' }, up: { queue: [], total: 0, done: 0, bytes: 0, sent: 0, same: 0, failed: [], running: 0, batch: null },
+    own: { files: [], title: '', caption: '', channel: 'instagram', post_at: '', left: 0 }, schedule: [], moving: '',
     designs: null, review: {}, compare: 0, open: null, page: 0, blurring: false, showSafe: false, timer: null, loadedAt: 0, seq: 0
   };
 
@@ -54,6 +55,9 @@
   const board = b => `${API}/boards/${b.split('/').map(encodeURIComponent).join('/')}`;
   const plural = (n, w) => `${n.toLocaleString('en-IN')} ${w}${n === 1 ? '' : 's'}`;
   const can = k => !!(S.o && S.o.can[k]);
+  const kind = d => d.own ? { single: 'PICTURE', dump: 'PICTURES', reel: 'VIDEO' }[d.kind] : KIND[d.kind];
+  const maker = by => by.charAt(0).toUpperCase() + by.slice(1).replace(/_/g, ' ');
+  const OWN_TYPES = 'image/png,image/jpeg,image/webp,.heic,.heif,video/mp4,video/quicktime,.mp4,.mov';
   const icon = (n, c = 'w-4 h-4') => `<i data-lucide="${n}" class="${c}"></i>`;
   const icons = () => { if (window.lucide) window.lucide.createIcons(); };
   const opts = (list, value) => list.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('');
@@ -81,6 +85,7 @@
       const jobs = [call('/drafts').then(j => { S.drafts = j.drafts; })];
       if (can('draft')) jobs.push(call('/events').then(j => { S.events = j.events; }));
       if (can('draft') && S.tab === 'photos') jobs.push(loadPhotos());
+      if (S.tab === 'schedule') jobs.push(call('/schedule').then(j => { S.schedule = j.posts; }));
       if (S.tab === 'setup') jobs.push(call('/designs').then(j => { S.designs = j; }));
       if (can('draft') && S.tab === 'people') jobs.push(call('/people').then(j => { S.people = j; }));
       if (S.tab === 'designs') jobs.push(call('/designs').then(j => { S.designs = j; }));
@@ -88,7 +93,7 @@
       if (seq !== S.seq) return;
       S.problem = '';
     } catch (e) { S.problem = e.message; }
-    if (!can('draft') && ['create', 'photos', 'people'].includes(S.tab)) S.tab = 'posts';
+    if (!can('draft') && ['create', 'photos', 'people'].includes(S.tab)) S.tab = can('upload') ? 'upload' : 'posts';
     draw(force);
     if (S.open && S.open.draft) drawDraft();
     again();
@@ -115,7 +120,8 @@
   function tabs() {
     const t = [];
     if (can('draft')) t.push(['create', 'CREATE'], ['photos', 'PHOTOS']);
-    t.push(['posts', 'POSTS'], ['grid', 'GRID'], ['designs', 'DESIGNS']);
+    if (can('upload')) t.splice(can('draft') ? 1 : 0, 0, ['upload', 'UPLOAD A DESIGN']);
+    t.push(['posts', 'POSTS'], ['schedule', 'SCHEDULE'], ['grid', 'GRID'], ['designs', 'DESIGNS']);
     if (can('manage')) t.push(['people', 'PEOPLE']);
     t.push(['setup', 'SETUP']);
     return t;
@@ -136,7 +142,7 @@
   }
   function drawBody(force) {
     if (!S.body || (!force && typing(S.body))) return;
-    const views = { create: createView, photos: photosView, posts: postsView, grid: gridView, designs: designsView, people: peopleView, setup: setupView };
+    const views = { create: createView, upload: uploadView, schedule: scheduleView, photos: photosView, posts: postsView, grid: gridView, designs: designsView, people: peopleView, setup: setupView };
     const html = S.problem && !S.o ? `<div class="hud-card rounded-xl p-6 text-sm text-[#DCDCDF]">${esc(S.problem)}</div>` : S.o ? views[S.tab]() : '<div class="p-8 text-center font-tech text-xs text-[#96969B]">Loading the studio.</div>';
     if (html === S.drawn) return;                                  // nothing changed: keep scroll positions and open details
     S.drawn = html; S.body.innerHTML = html;
@@ -195,13 +201,74 @@
       <span class="min-w-0"><span class="block text-sm font-bold text-white truncate">${esc(d.headline || d.brief)}</span><span class="block font-tech text-[10px] ${(STAGE[d.stage] || STAGE.ready)[1]}">${(STAGE[d.stage] || [d.stage])[0]}${d.stage === 'making' ? ` · ${esc(d.step)}` : ''}</span></span></button>`;
   }
 
+  // ---------- a design of your own (ADR-0034) ----------
+  const pickFiles = (words, attr, tone) => `<label class="${tone} cursor-pointer inline-block">${words}<input type="file" ${attr} multiple accept="${OWN_TYPES}" class="hidden"></label>`;
+  function uploadView() {
+    const f = S.own, limit = { instagram: 2200, linkedin: 2200, x: 280 }[f.channel];
+    const mine = S.drafts.filter(d => d.own && d.mine && d.can_edit).slice(0, 6);
+    return `<div class="grid grid-cols-1 xl:grid-cols-[3fr_2fr] gap-4">
+      <form data-form="own" data-ownzone class="hud-card rounded-xl p-4 space-y-4">
+        <div><div class="${HEAD}">UPLOAD A DESIGN</div><p class="text-sm text-[#DCDCDF] mt-1">Made it yourself? Add it here. It goes out as it is, once it is approved.</p></div>
+        ${f.files.length ? `<div class="flex flex-wrap gap-3">${f.files.map((x, i) => `<div class="w-24 space-y-1"><div class="relative h-28 rounded-lg overflow-hidden bg-white/[0.04] border border-white/10 flex items-center justify-center">${x.kind === 'image' ? `<img src="${x.url}" alt="${esc(x.name)}" class="w-full h-full object-contain">` : `<span class="text-white">${icon('film')}</span>`}${f.files.length > 1 ? `<span class="absolute left-1 top-1 px-1.5 py-0.5 rounded bg-black/80 font-tech text-[10px] text-white">${i + 1}</span>` : ''}<button type="button" data-a="own-out" data-i="${i}" aria-label="Take out ${esc(x.name)}" class="absolute right-1 top-1 w-6 h-6 rounded-full bg-crimson text-white text-xs">✕</button></div>${f.files.length > 1 ? `<div class="flex justify-between font-tech text-xs text-crimson-hot"><button type="button" data-a="own-move" data-i="${i}" data-by="-1" aria-label="Earlier" ${i ? '' : 'disabled'} class="px-2 disabled:opacity-40">←</button><button type="button" data-a="own-move" data-i="${i}" data-by="1" aria-label="Later" ${i < f.files.length - 1 ? '' : 'disabled'} class="px-2 disabled:opacity-40">→</button></div>` : ''}</div>`).join('')}</div>` : ''}
+        <div class="rounded-xl border-2 border-dashed border-white/20 p-4 text-center space-y-2">${f.left ? `<p class="text-sm text-white">Adding ${plural(f.left, 'file')}.</p>` : pickFiles(f.files.length ? 'ADD MORE' : 'CHOOSE FILES', 'data-own', f.files.length ? DIM : RED)}<p class="font-tech text-[11px] text-[#96969B]">Up to 10 pictures (PNG or JPG, 1080 × 1350 is best) or one video (MP4, 1080 × 1920).</p></div>
+        <label class="block"><span class="${LABEL}">Name of the post. Only the team sees this</span><input data-o="title" maxlength="70" required value="${esc(f.title)}" placeholder="Kite day poster" class="${INPUT}"></label>
+        <label class="block"><span class="${LABEL}">Caption · up to ${limit} characters</span><textarea data-o="caption" rows="5" maxlength="2200" class="${INPUT}">${esc(f.caption)}</textarea></label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label class="block"><span class="${LABEL}">Where it goes</span><select data-o="channel" class="${INPUT}">${opts([['instagram', 'Instagram'], ['linkedin', 'LinkedIn'], ['x', 'X']], f.channel)}</select></label>
+          <label class="block"><span class="${LABEL}">When (IST). Empty means as soon as it is approved</span><input data-o="post_at" type="datetime-local" value="${esc(f.post_at)}" class="${INPUT}"></label>
+        </div>
+        <button type="submit" class="${RED}" ${f.files.length && !f.left ? '' : 'disabled'}>SEE IT, THEN SEND</button>
+      </form>
+      <div class="hud-card rounded-xl p-4 space-y-3"><div class="${HEAD}">NOT SENT YET</div>${mine.length ? mine.map(draftRow).join('') : '<p class="text-sm text-[#A2A2A6]">Nothing waiting. What you upload shows up here until you send it for approval.</p>'}</div>
+    </div>`;
+  }
+  async function ownUpload(files) {
+    const got = [];
+    for (const [i, f] of files.entries()) {
+      S.own.left = files.length - i; drawBody();
+      try { got.push(Object.assign(await ownFile(f), { url: URL.createObjectURL(f) })); } catch (e) { oops(e); }
+    }
+    S.own.left = 0;
+    return got;
+  }
+  async function ownFile(f, again) {
+    const r = await fetch(`${API}/own/upload?${new URLSearchParams({ name: f.name })}`, { method: 'PUT', credentials: 'same-origin', headers: { 'X-CSRF': S.opt.csrf() }, body: f });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 428 && !again && S.opt.confirm) { await S.opt.confirm(); return ownFile(f, true); }
+    if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : `${f.name} was not added.`);
+    return j;
+  }
+  async function addOwn(files) { if (!files.length || S.own.left) return; S.own.files.push(...await ownUpload(files)); draw(true); }
+
+  // ---------- schedule: every post that is coming, whoever made it ----------
+  function scheduleView() {
+    const l = S.schedule, days = [];
+    const tag = { ready: ['NOT SENT YET', 'text-white'], waiting: STAGE.waiting, planned: ['APPROVED', 'text-emerald-300'] };
+    l.forEach(p => { const k = p.at ? new Date(p.at).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: IST }) : 'AS SOON AS IT IS APPROVED'; if (!days.length || days[days.length - 1][0] !== k) days.push([k, []]); days[days.length - 1][1].push(p); });
+    const row = p => {
+      const d = S.drafts.find(x => x.id === p.draft), pic = d && d.boards[0] ? board(d.boards[0]) : p.media[0] ? `/dashboard/media/${encodeURIComponent(p.media[0])}` : '';
+      return `<div class="hud-card rounded-xl p-3 space-y-2"><div class="flex items-center gap-3">
+        <span class="w-14 shrink-0 font-hud text-xs text-white">${p.at ? new Date(p.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: IST }) : 'SOON'}</span>
+        ${pic ? `<img src="${pic}" alt="" loading="lazy" class="w-12 h-14 object-cover rounded shrink-0">` : `<span class="w-12 h-14 rounded bg-white/[0.06] flex items-center justify-center text-[#96969B] shrink-0">${icon('image')}</span>`}
+        <div class="min-w-0 flex-1"><div class="text-sm font-bold text-white truncate">${esc(p.title)}</div><div class="font-tech text-[10px] text-[#A2A2A6]">${esc(p.channel.toUpperCase())} · ${p.by === 'arthur' ? 'MADE BY ARTHUR' : `DESIGNED BY ${esc(maker(p.by).toUpperCase())}`}</div><div class="font-tech text-[10px] ${tag[p.stage][1]}">${tag[p.stage][0]}</div></div>
+        <div class="flex flex-wrap justify-end gap-2 shrink-0">${p.draft ? `<button type="button" data-a="open-draft" data-id="${esc(p.draft)}" class="${DIM}">OPEN</button>` : ''}${p.can_move ? `<button type="button" data-a="moving" data-id="${esc(p.request)}" aria-expanded="${S.moving === p.request}" class="${DIM}">CHANGE TIME</button>` : ''}</div></div>
+        ${p.can_move && S.moving === p.request ? moveForm(p.request, p.at) : ''}</div>`;
+    };
+    return `<div class="max-w-3xl mx-auto space-y-6"><p class="text-sm text-[#A2A2A6]">Every post that is coming, made by Arthur or by your team. Times are IST.</p>${days.map(([k, ps]) => `<section class="space-y-3"><h2 class="${HEAD}">${esc(k.toUpperCase())}</h2>${ps.map(row).join('')}</section>`).join('') || '<div class="hud-card rounded-xl p-6 text-sm text-[#A2A2A6]">Nothing is planned yet.</div>'}</div>`;
+  }
+  const moveForm = (rid, when) => `<form data-form="move" data-id="${esc(rid)}" class="flex flex-wrap items-end gap-2"><label class="block"><span class="${LABEL}">Goes out (IST)</span><input name="at" type="datetime-local" value="${localIst(when)}" class="${INPUT}"></label><button type="submit" class="${RED}">MOVE IT</button><button type="button" data-a="move-now" data-id="${esc(rid)}" class="${DIM}">AS SOON AS POSSIBLE</button></form>`;
+  async function moveTo(rid, when) {
+    const j = await call(`/posts/${encodeURIComponent(rid)}/when`, { at: when });
+    S.moving = ''; toast(j.said, 'ok'); if (S.open) S.open.seen = ''; await refresh(true); if (S.open && S.open.draft) drawDraft(true);
+  }
+
   // ---------- posts ----------
   function postsView() {
     const groups = [['TO FINISH', ['making', 'ready', 'failed', 'changes', 'blocked', 'rejected']], ['WAITING FOR APPROVAL', ['waiting']], ['APPROVED', ['approved', 'planned', 'to post', 'posted']]];
     const card = d => `<div class="hud-card rounded-xl p-3 space-y-2">
       <button type="button" data-a="open-draft" data-id="${esc(d.id)}" class="block w-full text-left space-y-2">
         <div class="aspect-[4/5] rounded-lg overflow-hidden bg-white/[0.04] flex items-center justify-center text-center">${d.boards.length ? `<img src="${board(d.boards[0])}" alt="${esc(d.headline)}" loading="lazy" class="w-full h-full object-cover ${d.stage === 'making' ? 'opacity-40' : ''}">` : `<span class="p-3 font-tech text-xs text-[#96969B]">${esc(d.stage === 'failed' ? d.problem : d.step || 'No picture yet')}</span>`}</div>
-        <div class="flex justify-between gap-2 font-tech text-[10px]"><span class="text-crimson-hot">${esc(d.channel.toUpperCase())} · ${KIND[d.kind]}${d.boards.length > 1 ? ` · ${d.boards.length}` : ''}</span><span class="${(STAGE[d.stage] || STAGE.ready)[1]}">${(STAGE[d.stage] || [d.stage])[0]}</span></div>
+        <div class="flex justify-between gap-2 font-tech text-[10px]"><span class="text-crimson-hot">${esc(d.channel.toUpperCase())} · ${kind(d)}${d.boards.length > 1 ? ` · ${d.boards.length}` : ''}${d.own ? ` · BY ${esc(maker(d.maker).toUpperCase())}` : ''}</span><span class="${(STAGE[d.stage] || STAGE.ready)[1]}">${(STAGE[d.stage] || [d.stage])[0]}</span></div>
         <div class="text-sm font-bold text-white">${esc(d.headline || d.brief)}</div>
         ${d.post_at ? `<div class="font-tech text-[11px] text-[#A2A2A6]">Goes out ${at(d.post_at)}</div>` : ''}
       </button>
@@ -215,7 +282,7 @@
   function gridView() {
     const order = { ready: 0, waiting: 1, approved: 2, planned: 2, 'to post': 3, posted: 4 };
     const l = S.drafts.filter(d => d.channel === 'instagram' && d.boards.length && d.stage in order).slice().sort((a, b) => order[a.stage] - order[b.stage] || (b.post_at || b.at).localeCompare(a.post_at || a.at));
-    const same = l.filter((d, i) => i && l[i - 1].ground === d.ground).length;
+    const same = l.filter((d, i) => i && d.ground && l[i - 1].ground === d.ground).length;
     return `<div class="max-w-xl mx-auto space-y-3">${same ? `<p class="text-sm text-amber-300">Dark and red should take turns. ${same === 1 ? 'One post has' : same + ' posts have'} the same background as the one before. Change it under Background in the post.</p>` : ''}<p class="text-sm text-[#A2A2A6]">Your next posts as they would sit together on ${S.o.handle ? esc('@' + S.o.handle.replace(/^@/, '')) : 'the profile'}, newest first. Only posts made here are shown.</p>
       ${l.length ? `<div class="grid grid-cols-3 gap-1">${l.map(d => `<button type="button" data-a="open-draft" data-id="${esc(d.id)}" class="relative aspect-[4/5] bg-white/[0.04]"><img src="${board(d.boards[0])}" alt="${esc(d.headline)}" loading="lazy" class="w-full h-full object-cover"><span class="absolute left-1 bottom-1 px-1.5 py-0.5 rounded bg-black/80 font-tech text-[9px] ${STAGE[d.stage][1]}">${STAGE[d.stage][0]}</span></button>`).join('')}</div>` : '<div class="hud-card rounded-xl p-6 text-sm text-[#A2A2A6]">Nothing for Instagram yet.</div>'}</div>`;
   }
@@ -374,28 +441,30 @@
     const hold = partly || (!force && (S.open.dirty || typing(S.over)));       // keep what is being typed; the picture may still change
     S.open.seen = now; if (!hold) S.open.dirty = false;
     S.page = Math.min(S.page, Math.max(0, d.boards.length - 1));
-    const ed = d.can_edit && can('draft'), ro = ed ? '' : 'readonly', making = d.stage === 'making';
-    const field = (k, t, max) => `<label class="block"><span class="${LABEL}">${t}${d.written[k] === 'you' ? ' · yours' : ''}</span><input data-w="${k}" maxlength="${max}" value="${esc(d[k])}" ${ro} class="${INPUT}"></label>`;
+    const ed = d.can_edit && d.mine, ro = ed ? '' : 'readonly', making = d.stage === 'making';
+    const field = (k, t, max) => `<label class="block"><span class="${LABEL}">${t}${d.written[k] === 'you' && !d.own ? ' · yours' : ''}</span><input data-w="${k}" maxlength="${max}" value="${esc(d[k])}" ${ro} class="${INPUT}"></label>`;
     const limit = { instagram: 2200, linkedin: 2200, x: 280 }[d.channel];
     const checks = d.checks.map(c => `<li class="flex gap-2"><span class="${{ ok: 'text-emerald-300', look: 'text-amber-300', fix: 'text-crimson-hot' }[c.level]}">${{ ok: '✓', look: '!', fix: '✕' }[c.level]}</span><span>${esc(c.says)}</span></li>`).join('');
     const ratio = d.format === 'reel' ? 'aspect-[9/16]' : d.format === 'square' ? 'aspect-square' : 'aspect-[4/5]';
-    const html = `${top(esc(d.headline || d.brief), `${esc(d.channel.toUpperCase())} · ${KIND[d.kind]} · <span class="${(STAGE[d.stage] || STAGE.ready)[1]}">${(STAGE[d.stage] || [d.stage])[0]}</span>`)}
+    const shape = d.own ? 'min-h-[16rem]' : ratio, when = d.can_move ? '' : `<label class="block col-span-2"><span class="${LABEL}">When (IST). Empty means as soon as it is approved</span><input data-w="post_at" type="datetime-local" value="${localIst(d.post_at)}" ${ed ? '' : 'disabled'} class="${INPUT}"></label>`;
+    const goes = `<label class="block"><span class="${LABEL}">Goes to</span><select data-w="channel" ${ed ? '' : 'disabled'} class="${INPUT}">${opts([['instagram', 'Instagram'], ['linkedin', 'LinkedIn'], ['x', 'X']], d.channel)}</select></label>`;
+    const html = `${top(esc(d.headline || d.brief), `${esc(d.channel.toUpperCase())} · ${kind(d)}${d.own ? ` · DESIGNED BY ${esc(maker(d.maker).toUpperCase())}` : ''} · <span class="${(STAGE[d.stage] || STAGE.ready)[1]}">${(STAGE[d.stage] || [d.stage])[0]}</span>`)}
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div data-part="picture" class="space-y-3">
-          <div class="relative ${ratio} max-h-[70vh] mx-auto rounded-lg overflow-hidden bg-white/[0.04] flex items-center justify-center">
+          <div class="relative ${shape} max-h-[70vh] mx-auto rounded-lg overflow-hidden bg-white/[0.04] flex items-center justify-center">
             ${d.video ? `<video src="${board(d.video)}" controls playsinline poster="${board(d.boards[0])}" class="w-full h-full object-contain ${making ? 'opacity-40' : ''}"></video>` : d.boards.length ? `<img src="${board(d.boards[S.page])}" alt="Page ${S.page + 1}" class="w-full h-full object-contain ${making ? 'opacity-40' : ''}">` : ''}
             ${making ? `<span class="absolute px-3 py-2 rounded bg-black/80 font-tech text-xs text-white">${esc(d.step || 'Working')}</span>` : !d.boards.length ? `<span class="p-4 font-tech text-xs text-amber-300">${esc(d.problem || 'No picture')}</span>` : ''}
           </div>
           ${d.boards.length > 1 ? `<div class="flex gap-1.5 overflow-x-auto scrollbar-thin">${d.boards.map((b, i) => `<button type="button" data-a="page" data-i="${i}" aria-label="Page ${i + 1}" class="shrink-0 rounded border-2 ${i === S.page ? 'border-crimson-bright' : 'border-transparent'}"><img src="${board(b)}" alt="" class="h-16 rounded"></button>`).join('')}</div>` : ''}
-          ${d.boards.length ? `<div class="flex flex-wrap gap-3 font-tech text-xs"><a href="${board(d.video || d.boards[S.page])}" download="${esc(`${d.id}-${S.page + 1}`)}" class="text-crimson-hot">SAVE THIS ${d.video ? 'VIDEO' : 'PICTURE'}</a>${d.boards.length > 1 ? '<button type="button" data-a="save-all" class="text-crimson-hot">SAVE ALL</button>' : ''}<span class="text-[#96969B]">Design: ${esc(designName(d.made_with) || 'none yet')}</span></div>` : ''}
-          ${whyLine(d)}
+          ${d.boards.length ? `<div class="flex flex-wrap gap-3 font-tech text-xs"><a href="${board(d.video || d.boards[S.page])}" download="${esc(`${d.id}-${S.page + 1}`)}" class="text-crimson-hot">SAVE THIS ${d.video ? 'VIDEO' : 'PICTURE'}</a>${d.boards.length > 1 ? '<button type="button" data-a="save-all" class="text-crimson-hot">SAVE ALL</button>' : ''}${d.own ? '' : `<span class="text-[#96969B]">Design: ${esc(designName(d.made_with) || 'none yet')}</span>`}</div>` : ''}
+          ${d.own ? facesPart(d) : whyLine(d)}
           ${checks ? `<ul class="space-y-1 text-xs text-[#DCDCDF]">${checks}</ul>` : ''}
           ${d.note ? `<p class="text-xs text-amber-300">${esc(d.note)}</p>` : ''}
         </div>
-        <form data-form="draft" class="space-y-3">
-          ${field('headline', 'Headline: the one thing to read', 70)}${field('second', 'Second line', 110)}${field('detail', 'Date, place or number (BIG | small)', 70)}${field('slug', 'Small line at the edge', 60)}
+        <div class="space-y-4"><form data-form="draft" class="space-y-3">
+          ${d.own ? field('headline', 'Name of the post. Only the team sees this', 70) : `${field('headline', 'Headline: the one thing to read', 70)}${field('second', 'Second line', 110)}${field('detail', 'Date, place or number (BIG | small)', 70)}${field('slug', 'Small line at the edge', 60)}`}
           <label class="block"><span class="${LABEL}">Caption${d.written_by ? ` · by ${esc(d.written_by)}` : ''} · <span data-count>${d.caption.length}</span>/${limit}</span><textarea data-w="caption" rows="6" maxlength="2200" ${ro} class="${INPUT}">${esc(d.caption)}</textarea></label>
-          ${d.slides.length ? `<details><summary class="font-tech text-xs text-crimson-hot cursor-pointer">Words on the inside pages</summary><div class="space-y-2 mt-2">${d.slides.map((s, i) => `<input data-slide="${i}" maxlength="70" value="${esc(s.words)}" ${ro} placeholder="Page ${i + 2}: no words" aria-label="Words on page ${i + 2}" class="${INPUT}">`).join('')}</div></details>` : ''}
+          ${d.own ? `${ed ? `<div>${pickFiles('ADD A NEW VERSION', 'data-own-new', DIM)}<p class="text-xs text-[#96969B] mt-1">It takes the place of what is here now.</p></div>` : ''}<div class="grid grid-cols-2 gap-3">${goes}${when}</div>` : `${d.slides.length ? `<details><summary class="font-tech text-xs text-crimson-hot cursor-pointer">Words on the inside pages</summary><div class="space-y-2 mt-2">${d.slides.map((s, i) => `<input data-slide="${i}" maxlength="70" value="${esc(s.words)}" ${ro} placeholder="Page ${i + 2}: no words" aria-label="Words on page ${i + 2}" class="${INPUT}">`).join('')}</div></details>` : ''}
           <div><span class="${LABEL}">Photos, in order</span><div class="flex gap-1.5 overflow-x-auto scrollbar-thin">${d.photos.map(p => `<span class="relative shrink-0"><img src="${can('draft') ? thumb(p) : ''}" alt="" class="h-14 rounded">${ed ? `<button type="button" data-a="photo-out" data-id="${esc(p)}" aria-label="Take this photo out" class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-crimson text-white text-xs">✕</button>` : ''}</span>`).join('') || '<span class="text-xs text-[#96969B]">No photos: words only.</span>'}</div>
             ${ed ? `<div class="flex flex-wrap gap-3 mt-2 font-tech text-xs"><button type="button" data-a="pick-for-draft" class="text-crimson-hot">CHOOSE PHOTOS</button></div>` : ''}
             ${d.left_out.length ? `<details class="mt-1 font-tech text-[11px] text-[#96969B]"><summary class="cursor-pointer">Why not others?</summary>${Object.entries(d.left_out.reduce((m, x) => { m[x.why] = (m[x.why] || 0) + 1; return m; }, {})).map(([w, n]) => `<div>${n}: ${esc(w)}</div>`).join('')}</details>` : ''}</div>
@@ -403,28 +472,34 @@
             <label class="block"><span class="${LABEL}">Background</span><select data-w="ground" ${ed ? '' : 'disabled'} class="${INPUT}">${opts([['dark', 'Dark'], ['red', 'Red']], d.ground)}</select></label>
             <label class="block"><span class="${LABEL}">Design</span><select data-w="layout" ${ed ? '' : 'disabled'} class="${INPUT}">${opts([['', 'Arthur chooses'], ...S.o.pipeline.layouts.map(l => [l, designName(l)])], d.layout)}</select></label>
             ${d.kind !== 'reel' ? `<label class="block"><span class="${LABEL}">Shape</span><select data-w="format" ${ed ? '' : 'disabled'} class="${INPUT}">${opts([['post', 'Tall 4:5'], ['square', 'Square']], d.format)}</select></label>` : ''}
-            <label class="block"><span class="${LABEL}">Goes to</span><select data-w="channel" ${ed ? '' : 'disabled'} class="${INPUT}">${opts([['instagram', 'Instagram'], ['linkedin', 'LinkedIn'], ['x', 'X']], d.channel)}</select></label>
-            <label class="block col-span-2"><span class="${LABEL}">When (IST). Empty means as soon as it is approved</span><input data-w="post_at" type="datetime-local" value="${localIst(d.post_at)}" ${ed ? '' : 'disabled'} class="${INPUT}"></label>
-          </div>
+            ${goes}${when}
+          </div>`}
           <div data-part="buttons" class="flex flex-wrap gap-2 pt-2 border-t border-white/10">
-            ${ed ? `<button type="submit" class="${DIM}">SAVE</button><button type="button" data-a="another" class="${DIM}" ${making ? 'disabled' : ''}>ANOTHER DESIGN</button>${S.o.pipeline.installed && !d.options ? `<button type="button" data-a="options" class="${DIM}" ${d.stage === 'making' || d.stage === 'failed' ? 'disabled' : ''}>TRY EVERY DESIGN</button>` : ''}${d.kind === 'single' && S.o.pipeline.designer === 'ready' ? `<button type="button" data-a="claude" class="${DIM}" ${making || !S.o.pipeline.designs_left ? 'disabled' : ''}>CLAUDE DESIGN (${S.o.pipeline.designs_left})</button>` : ''}<button type="button" data-a="send" class="${RED}" ${d.stage === 'making' || d.stage === 'failed' ? 'disabled' : ''}>SEND FOR APPROVAL</button>` : ''}
+            ${ed ? `<button type="submit" class="${DIM}">SAVE</button>${d.own ? '' : `<button type="button" data-a="another" class="${DIM}" ${making ? 'disabled' : ''}>ANOTHER DESIGN</button>${S.o.pipeline.installed && !d.options ? `<button type="button" data-a="options" class="${DIM}" ${d.stage === 'making' || d.stage === 'failed' ? 'disabled' : ''}>TRY EVERY DESIGN</button>` : ''}${d.kind === 'single' && S.o.pipeline.designer === 'ready' ? `<button type="button" data-a="claude" class="${DIM}" ${making || !S.o.pipeline.designs_left ? 'disabled' : ''}>CLAUDE DESIGN (${S.o.pipeline.designs_left})</button>` : ''}`}<button type="button" data-a="send" class="${RED}" ${d.stage === 'making' || d.stage === 'failed' ? 'disabled' : ''}>SEND FOR APPROVAL</button>` : ''}
             ${d.can_approve ? `<button type="button" data-a="approve" data-id="${esc(d.id)}" class="${OKB}">APPROVE</button><button type="button" data-a="reject" data-id="${esc(d.id)}" class="${DIM}">REJECT</button>` : ''}
-            ${!d.can_edit && can('draft') && !['posted', 'to post'].includes(d.stage) ? `<button type="button" data-a="back" class="${DIM}">TAKE BACK TO CHANGE</button>` : ''}
-            ${can('draft') && d.can_edit ? `<button type="button" data-a="bin" class="${DIM} text-crimson-hot">DELETE</button>` : ''}
+            ${!d.can_edit && d.mine && !['posted', 'to post'].includes(d.stage) ? `<button type="button" data-a="back" class="${DIM}">TAKE BACK TO CHANGE</button>` : ''}
+            ${ed ? `<button type="button" data-a="bin" class="${DIM} text-crimson-hot">DELETE</button>` : ''}
           </div>
         </form>
+        ${d.can_move ? `<div data-part="move">${moveForm(d.request, d.post_at)}</div>` : ''}</div>
         <div data-part="options" class="lg:col-span-2">${optionsPart(d, ed && !making)}</div>
         <div data-part="versions" class="lg:col-span-2">${versionsPart(d, ed && !making)}</div>
-        ${can('review') && d.boards.length && S.o.pipeline.installed && d.made_with !== 'plain' ? `<div data-part="review" class="lg:col-span-2">${reviewPart(d)}</div>` : ''}
+        ${can('review') && d.boards.length && S.o.pipeline.installed && !d.own && d.made_with !== 'plain' ? `<div data-part="review" class="lg:col-span-2">${reviewPart(d)}</div>` : ''}
       </div>`;
     if (!hold) { show(html, true); return; }
     const fresh = document.createElement('div'); fresh.innerHTML = html;
     fresh.querySelectorAll('[data-part]').forEach(n => { const old = S.over.querySelector(`[data-part="${n.dataset.part}"]`); if (old && !typing(old)) old.replaceWith(n); });
     icons();
   }
+  function facesPart(d) {
+    if (!d.mine || !d.can_edit || d.stage === 'making') return '';
+    const b = (say, t) => `<button type="button" data-a="own-faces" data-say="${say}" class="${DIM}">${t}</button>`;
+    const hidden = d.blurred || d.checks.some(c => c.about === 'faces' && c.level === 'fix'), allowed = d.checks.some(c => c.about === 'faces' && c.level === 'ok');
+    return hidden ? `<div class="flex flex-wrap gap-2">${b('not_faces', 'NO REAL FACE HERE')}${can('manage') ? b('allowed', 'WE HOLD PERMISSION') : ''}</div>` : allowed || d.not_faces ? `<div>${b('hide', 'HIDE FACES AGAIN')}</div>` : '';
+  }
   function whyLine(d) {
     const w = d.why || {}, m = d.measure || {}, bits = [];
-    if (w.asked_for) bits.push('You chose this design.');
+    if (w.asked_for) bits.push(d.layout ? 'You chose this design.' : 'Arthur chose this design because it suits the idea.');
     else if (w.photo_fit !== undefined) bits.push(d.photos.length ? 'Arthur picked it because it suits these photos.' : 'Arthur picked it from the designs that work without photos.');
     if (w.his_reviews > 0.1) bits.push('Your reviews count in its favour.');
     if (w.his_reviews < -0.1) bits.push('Your reviews count against it.');
@@ -627,6 +702,15 @@
   function goPick(target, chosen) { S.picking = target; S.picked = new Set(chosen || []); S.filter.status = 'kept'; S.tab = 'photos'; if (S.over) { S.over.className = 'hidden'; S.over.innerHTML = ''; } S.open = null; refresh(true); window.scrollTo(0, 0); }
   const setFilter = async f => { Object.assign(S.filter, f); S.photos = []; try { await loadPhotos(); } catch (e) { oops(e); } draw(true); };
   const DO = {
+    'own-out': b => { URL.revokeObjectURL(S.own.files[+b.dataset.i].url); S.own.files.splice(+b.dataset.i, 1); draw(true); },
+    'own-move': b => { const l = S.own.files, i = +b.dataset.i, j = i + Number(b.dataset.by); [l[i], l[j]] = [l[j], l[i]]; draw(true); },
+    'own-faces': async b => {
+      const say = b.dataset.say, id = S.open.draft;
+      if (say === 'allowed' && !await ask('Let the faces in this design show?', 'Only if you hold signed permission for every child in it, for social media.', 'WE HOLD PERMISSION')) return;
+      if (say === 'not_faces' && !await ask('Is there really no face in it?', 'Say so only if it is lettering or a drawing. Nothing will be hidden, and whoever approves it looks too.', 'NO REAL FACE HERE', true)) return;
+      put(await call(`/own/${id}/faces`, { say, confirm: true })); drawDraft(true); again();
+    },
+    moving: b => { S.moving = S.moving === b.dataset.id ? '' : b.dataset.id; draw(true); }, 'move-now': b => moveTo(b.dataset.id, ''),
     tab: b => { S.tab = b.dataset.tab; if (S.tab !== 'photos') { S.picking = null; S.picked.clear(); } draw(true); refresh(true); },
     close: () => close(),
     kind: b => { S.form.kind = b.dataset.kind; draw(true); },
@@ -653,7 +737,7 @@
     'draw-all': async b => { put(await call(`/drafts/${b.dataset.id}/options`, {})); draw(true); again(); },
     'photo-out': b => save({ photos: S.drafts.find(d => d.id === S.open.draft).photos.filter(p => p !== b.dataset.id) }),
     another: async () => { await save(); await act('another'); }, claude: async () => { await save(); await act('design'); },
-    send: async () => { const d = await save(); if (d && d.stage === 'making') { toast('Saved. It is being drawn again: look at it, then send it.', 'warn'); return; } await act('submit'); refresh(); },
+    send: async () => { const d = await save(); if (d && d.stage === 'making') { toast('Saved. It is being drawn again: look at it, then send it.', 'warn'); return; } if (d && d.own && d.blurred && !await ask('Part of it is hidden. Send it like this?', 'Arthur thought it saw a face. If it is only lettering or a drawing, go back and press No real face here.', 'SEND IT LIKE THIS', true)) return; await act('submit'); refresh(); },
     back: () => act('back'), bin: async () => { if (await ask('Delete this draft?', 'The pictures go too. Your photos stay in the library.', 'DELETE', true)) { await act('delete'); close(); refresh(true); } },
     approve: b => decide(b.dataset.id, 'approve'), reject: b => decide(b.dataset.id, 'reject'),
     status: b => { S.picked.clear(); setFilter({ status: b.dataset.status }); }, event: b => setFilter({ event: S.filter.event === b.dataset.id ? '' : b.dataset.id }),
@@ -706,6 +790,12 @@
       if (f.photos.length) body.photos = f.photos; else if (Number(f.count)) body.count = Number(f.count);
       const d = await call('/drafts', body); put(d); Object.assign(f, { brief: '', photos: [], headline: '', caption: '' }); draw(true); openDraft(d.id); again();
     },
+    own: async () => {
+      const f = S.own, d = await call('/own', { files: f.files.map(x => x.id), title: f.title, caption: f.caption, channel: f.channel, post_at: f.post_at ? f.post_at + ':00+05:30' : '' });
+      f.files.forEach(x => URL.revokeObjectURL(x.url)); Object.assign(f, { files: [], title: '', caption: '', post_at: '' });
+      put(d); draw(true); openDraft(d.id); again();
+    },
+    move: async form => { const v = new FormData(form).get('at'); if (!v) { toast('Pick a time first.', 'warn'); return; } document.activeElement.blur(); await moveTo(form.dataset.id, v + ':00+05:30'); },
     draft: async () => { await save(); toast('Saved.', 'ok'); },
     photo: async form => {
       const p = S.open.photo, g = new FormData(form), out = { ids: [p.id] };
@@ -736,6 +826,9 @@
   function onSubmit(e) { e.preventDefault(); const f = e.target, k = f.dataset.form; if (!FORMS[k] || f.dataset.busy) return; f.dataset.busy = '1'; FORMS[k](f).catch(oops).finally(() => { delete f.dataset.busy; }); }
   function onChange(e) {
     const t = e.target;
+    if (t.hasAttribute('data-own')) { const l = [...t.files]; t.value = ''; addOwn(l).catch(oops); return; }
+    if (t.hasAttribute('data-own-new')) { const l = [...t.files]; t.value = ''; toast('Adding the new version.', 'ok'); ownUpload(l).then(got => { got.forEach(x => URL.revokeObjectURL(x.url)); return got.length === l.length ? save({ files: got.map(x => x.id) }) : null; }).catch(oops); return; }
+    if (t.dataset.o) { S.own[t.dataset.o] = t.value; if (t.dataset.o === 'channel') { t.blur(); draw(true); } return; }
     if (t.hasAttribute('data-files')) { startUpload([...t.files]); t.value = ''; return; }
     if (t.dataset.r) { S.review[t.dataset.r] = t.type === 'checkbox' ? t.checked : t.value; return; }
     if (t.dataset.f) { S.form[t.dataset.f] = t.value; return; }
@@ -746,6 +839,7 @@
     const t = e.target;
     if (t.dataset.f) S.form[t.dataset.f] = t.value;
     if (t.dataset.d) S.drop[t.dataset.d] = t.value;
+    if (t.dataset.o) S.own[t.dataset.o] = t.value;
   }
 
   // ---------- into the page ----------
@@ -755,6 +849,8 @@
       S.el = document.createElement('div'); S.el.className = 'space-y-4'; S.el.id = 'social-studio';
       S.head = document.createElement('div'); S.body = document.createElement('div'); S.el.append(S.head, S.body);
       S.el.addEventListener('click', onClick); S.el.addEventListener('submit', onSubmit); S.el.addEventListener('change', onChange); S.el.addEventListener('input', onInput);
+      S.el.addEventListener('dragover', e => { if (S.tab === 'upload') e.preventDefault(); });
+      S.el.addEventListener('drop', e => { if (S.tab !== 'upload') return; e.preventDefault(); addOwn([...e.dataTransfer.files]).catch(oops); });
       S.el.addEventListener('dragover', e => { if (S.tab === 'photos' && !S.picking) { e.preventDefault(); const z = S.el.querySelector('[data-dropzone]'); if (z) z.style.outline = '2px solid #FF1F2D'; } });
       S.el.addEventListener('dragleave', () => { const z = S.el.querySelector('[data-dropzone]'); if (z) z.style.outline = ''; });
       S.el.addEventListener('drop', async e => { if (S.tab !== 'photos' || S.picking) return; e.preventDefault(); const z = S.el.querySelector('[data-dropzone]'); if (z) z.style.outline = ''; try { startUpload(await filesFrom(e.dataTransfer)); } catch (x) { oops(x); } });

@@ -749,14 +749,20 @@ def attach_work(org, context) -> None:
         )
 
     def measure_start(w: WorkItem, inputs: dict) -> Step:
+        """Results first (reach, replies, meetings, wins since the goal started), then our own activity (ADR-0031)."""
         goal = board.goals.get(w.goal)
         start, now = (goal.data.get("numbers") if goal else None) or {}, numbers()
         moved = {k: v - start.get(k, 0) for k, v in now.items() if v != start.get(k, 0)}
-        return done(
-            ", ".join(f"{k} {v:+d}" for k, v in moved.items()) or "nothing has changed in the numbers yet",
-            numbers=now,
-            change=moved,
-        )
+        got: dict[str, int] = {}
+        store = getattr(org, "results", None)
+        if store is not None and goal is not None:
+            got = {k: v for k, v in store.measure(list(org.outreach.leads.values()), goal.created_at,
+                                                   datetime.now(timezone.utc) + timedelta(minutes=1)).items() if v}
+        said = ", ".join(f"{k} {v:+d}" for k, v in moved.items()) or "nothing has changed in the numbers yet"
+        if got:
+            said = "Results since it started: " + ", ".join(f"{k} {v}" for k, v in got.items()) + \
+                f". Our own work: {said}"
+        return done(said, numbers=now, change=moved, results=got)
 
     boss, posts = ("decisions.founder",), ("posts.draft", "decisions.founder")
     emails = ("outreach.approve_campaign", "decisions.founder")

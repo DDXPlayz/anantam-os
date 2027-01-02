@@ -1,3 +1,5 @@
-# Only on the founder's Windows PC, for the Arthur desktop app (ADR-0014). Install after requirements.txt.
-sounddevice==0.5.6      # the microphone (PortAudio is bundled in the Windows wheel)
-vosk==0.3.45            # fallback wake engine, offline; the voice thread's engine is used first when present
+# Only on a computer that listens for "Arthur": the desktop app on Windows and Mac (ADR-0014, ADR-0030).
+# On the computer that runs Arthur, install after requirements.txt. One that only connects to it needs nothing else.
+sounddevice==0.5.6                               # the microphone (PortAudio is in the Windows and Mac wheels)
+vosk==0.3.45; sys_platform != "darwin"           # the offline name check
+vosk==0.3.44; sys_platform == "darwin"           # the last release with a Mac wheel (Apple silicon and Intel)

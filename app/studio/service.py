@@ -23,7 +23,9 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from app.media.cover import BrandKit, make_announcement, make_cover
+from app.studio import own, thinking
 from app.studio.library import Library, now_iso
+from app.studio.people import FaceReader
 from app.studio.picker import choose, cleared_by
 from app.studio.pipeline import SIZES, Pipeline, PipelineError
 
@@ -35,22 +37,26 @@ MAX_PHOTOS = 24
 MAX_VERSIONS = 8                      # finished pictures kept per draft, the one showing included
 DRAWN = ("ground", "layout", "format", "seed", "headline", "second", "detail", "slug", "photos", "slides")
 MADE = ("boards", "video", "made_with", "designer", "faces", "blurred", "why", "measure", "problems")
-FREE_TO_EDIT = {"brief", "photos", "slides", "ground", "layout", "format", "channel", "post_at", "event", *LIMITS}
+FREE_TO_EDIT = {"brief", "files", "photos", "slides", "ground", "layout", "format", "channel", "post_at", "event",
+                *LIMITS}
 BY_PERSON = "you"
 CLAUDE_STEP = "Claude is designing it (this takes a while)"
 OPENER = re.compile(r"^\s*(?:please\s+)?(?:(?:can|could) you\s+)?(?:make|create|do|design|write|draft|prepare)\s+"
                     r"(?:me\s+)?(?:an?\s+)?(?:\w+\s+){0,2}?(?:post|dump|reel|carousel|cover)s?\s+"
                     r"(?:about|for|on|from|of)\s+", re.I)
 
-WRITE = """Write the words for one {what} on {channel} for {org}, {about}.
+WRITE = """Plan one {what} on {channel} for {org}, {about}, then write its words.
 Use ONLY the brief and the facts given. Never invent numbers, names, schools, dates, quotes or results; a number may
 appear only if it is in the brief or the facts. Never name or describe a child. The name is {org}: never add
 a word to it.
 Plain, specific and warm, like a student wrote it. No hype words, no emoji in the headline.
 {rules}
 
+{think}
+
 Reply with JSON only:
-{{"headline": "the one thing to read, at most 7 words", "second": "one line that adds to it, at most 12 words, or
+{{"plan": {shape},
+"headline": "the one thing to read, at most 7 words", "second": "one line that adds to it, at most 12 words, or
 empty",
 "detail": "date, place or number if the brief gives one, as BIG | small, or empty", "caption": "the caption"}}"""
 
@@ -59,12 +65,21 @@ class StudioError(ValueError):
     """Something a person can fix. The text is shown to them."""
 
 
-def parse_words(text) -> dict | None:
+def _reply(text):
     m = re.search(r"\{.*\}", str(text or ""), re.S)
     try:
-        got = json.loads(m.group(0), strict=False) if m else None
+        return json.loads(m.group(0), strict=False) if m else None
     except ValueError:
         return None
+
+
+def parse_plan(text) -> dict | None:
+    got = _reply(text)
+    return thinking.check(got.get("plan")) if isinstance(got, dict) else None
+
+
+def parse_words(text) -> dict | None:
+    got = _reply(text)
     if not isinstance(got, dict) or not str(got.get("headline") or "").strip() \
             or not str(got.get("caption") or "").strip():
         return None
@@ -112,7 +127,8 @@ class Studio:
                  kit: BrandKit | None = None, on_change: Callable[[], None] = lambda: None,
                  on_words_wanted: Callable[[dict, str, str], None] | None = None,
                  on_drawn: Callable[[dict], None] = lambda _d: None,
-                 plain_caption: Callable[[str, str], str] | None = None) -> None:
+                 plain_caption: Callable[[str, str], str] | None = None,
+                 faces: Callable[[], object] | None = None) -> None:
         self.lib, self.pipeline = lib, pipeline
         self.name, self.about, self.hashtags = name, about, hashtags
         self.ask, self.consents, self.allowed, self.rules = ask, consents, allowed, rules
@@ -121,6 +137,7 @@ class Studio:
         self.on_drawn = on_drawn
         self.plain_caption = plain_caption or (lambda topic, _channel: f"{topic}.\n\n{self.hashtags}".strip())
         self.boards = lib.inner / "boards"
+        self.own = own.OwnDesigns(self, faces or FaceReader)
         self.errors: list[str] = []
         self._queue: deque[tuple[str, str]] = deque()
         self._wake, self._stop = threading.Event(), threading.Event()
@@ -189,9 +206,11 @@ class Studio:
     # -- making and changing ----------
     def create(self, by: str, *, brief: str = "", kind: str = "single", channel: str = "instagram", event: str = "",
                photos: list[str] | None = None, count: int = 0, designer: str = "house", post_request: str = "",
-               claims: dict | None = None, written_by: str = "", **words) -> dict:
+               claims: dict | None = None, written_by: str = "", plan: dict | None = None,
+               post_at: str = "", follows: str = "", **words) -> dict:
         """post_request, claims and written_by: words already written and checked by the social department, for a post
-        someone asked for in chat. It is sent for approval by itself once it is drawn."""
+        someone asked for in chat. It is sent for approval by itself once it is drawn. follows: the draft this one
+        is the follow-up to, and post_at the time planned for it."""
         brief = self.right_name(re.sub(r"\s+", " ", brief or "").strip())[:600]
         ev = self.lib.event(event)
         if event and ev is None:
@@ -212,7 +231,7 @@ class Studio:
             raise StudioError("A photo dump needs at least two photos that are ready. Add some, or pick another event.")
         if kind == "reel" and len(chosen) < 2:
             raise StudioError("A reel needs at least two photos that are ready.")
-        last = next(iter(self.drafts(1)), None)
+        last = next((x for x in self.drafts(20) if not x["own"]), None)
         fmt = "reel" if kind == "reel" else words.pop("format", "") or "post"
         ground = words.pop("ground", "") or ("dark" if last and last["ground"] == "red" else "red" if last else "dark")
         d = {"id": secrets.token_hex(5), "at": now_iso(), "by": by, "kind": kind, "channel": channel,
@@ -225,13 +244,17 @@ class Studio:
              "caption": "", "written": {}, "written_by": "", "status": "making", "step": "writing the words",
              "problem": "", "boards": [], "video": "", "checks": [], "faces": [], "blurred": 0, "media": [],
              "request": "", "versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
-             "post_request": post_request, "claims": claims or {},
-             "post_at": "", "rev": 1}
+             "post_request": post_request, "claims": claims or {}, "plan": None, "picked": bool(photos),
+             "follows": follows, "post_at": post_at, "own": False, "files": [], "not_faces": "",
+             "rev": 1}
         for k in LIMITS:
             if str(words.get(k) or "").strip():
                 d[k], d["written"][k] = self.clean(k, words[k]), written_by or BY_PERSON
         d["written_by"] = written_by
         d["slug"] = self.clean("slug", d["slug"])
+        plan = self._plan_backed(d, plan)
+        if plan is not None:
+            self._use(d, plan)
         self._save(d)
         self.enqueue(d["id"], "words")
         return d
@@ -248,8 +271,9 @@ class Studio:
                 raise StudioError("Video clips are stored and labelled, but posts are made from photos for now.")
         return ids
 
-    def edit(self, did: str, changes: dict) -> dict:
-        """A person's changes. Pictures are drawn again only when something on them changed."""
+    def edit(self, did: str, changes: dict, by: str = "") -> dict:
+        """A person's changes. Pictures are drawn again only when something on them changed. `by` may use the files
+        they uploaded for a design of their own."""
         bad = set(changes) - FREE_TO_EDIT
         if bad:
             raise StudioError(f"These can't be changed: {', '.join(sorted(bad))}")
@@ -257,6 +281,9 @@ class Studio:
             d = self.draft(did)
             if d is None:
                 raise StudioError("That draft is gone.")
+            if (set(changes) - own.MAY_CHANGE) if d["own"] else "files" in changes:
+                raise StudioError("That can't be changed on a finished design. Add a new version of it instead."
+                                  if d["own"] else "Only a design of your own can take new files.")
             before, before_but_layout, words = look(d), look(d, but="layout"), [d[k] for k in LIMITS]
             for k in LIMITS:
                 if k in changes:
@@ -265,7 +292,7 @@ class Studio:
                         d[k] = new
                         d["written"][k] = BY_PERSON
             if "photos" in changes:
-                d["photos"] = self._check_photos(changes["photos"])
+                d["photos"], d["picked"] = self._check_photos(changes["photos"]), True
                 if d["kind"] != "single" and len(d["photos"]) < 2:
                     raise StudioError(f"A {KINDS[d['kind']]} needs at least two photos.")
                 d["slides"] = arrange(d["photos"]) if d["kind"] == "dump" else []
@@ -287,6 +314,8 @@ class Studio:
                 d["post_at"] = _when(changes["post_at"])
             if not d["headline"] and d["status"] != "making":
                 raise StudioError("The picture needs a headline.")
+            if "files" in changes:
+                self.own.use(d, changes["files"], by)
             redraw = look(d) != before
             if look(d, but="layout") != before_but_layout:
                 self._drop_options(d)                         # they show the old words or photos
@@ -309,6 +338,7 @@ class Studio:
             d = self.draft(did)
             if d is None:
                 raise StudioError("That draft is gone.")
+            _not_own(d)
             d.update(seed=d["seed"] + 7, layout="", status="making", step="drawing", designer="house", problem="",
                      tried=[*d.get("tried", []), d["made_with"]][-4:], rev=d["rev"] + 1)
             self._drop_options(d)
@@ -324,6 +354,7 @@ class Studio:
         d = self.draft(did)
         if d is None:
             raise StudioError("That draft is gone.")
+        _not_own(d)
         if d["kind"] != "single":
             raise StudioError("The AI designer makes single pictures. Photo dumps and reels use the house layouts.")
         d = self.patch(did, designer="claude", status="making", step=CLAUDE_STEP,
@@ -341,6 +372,7 @@ class Studio:
             d = self.draft(did)
             if d is None:
                 raise StudioError("That draft is gone.")
+            _not_own(d)
             if d["status"] != "ready":
                 raise StudioError("Wait until it is drawn, then try the other designs.")
             self._drop_options(d)
@@ -444,6 +476,7 @@ class Studio:
     def delete(self, did: str) -> None:
         self.lib.run("DELETE FROM drafts WHERE id=?", (did,))
         shutil.rmtree(self.boards / did, ignore_errors=True)
+        self.own.delete(did)
         self.on_change()
 
     # -- the background line ----------
@@ -489,6 +522,9 @@ class Studio:
             self._try(did, *what.split()[1:])
             return
         try:
+            if d["own"]:
+                self.own.build(d)
+                return
             if what == "words":
                 self._words(d)
                 what = "boards"
@@ -507,24 +543,110 @@ class Studio:
     # -- words ----------
     def prompt(self, d: dict) -> tuple[str, str]:
         system = WRITE.format(what=KINDS[d["kind"]], channel=d["channel"], org=self.name, about=self.about,
-                              rules=self.rules(d["channel"]))
-        return system, f"BRIEF: {d['brief']}\n\nFACTS:\n{self._facts(d) or '(none)'}"
+                              rules=self.rules(d["channel"]), think=thinking.THINK, shape=thinking.SHAPE)
+        return system, (f"BRIEF: {d['brief']}\n\nFACTS:\n{self._facts(d) or '(none)'}\n"
+                        f"The year now is {date.today().year}.")
+
+    def _plan_backed(self, d: dict, plan: dict | None) -> dict | None:
+        """The old and the new thing are on the picture, so a number there is held to the same rule as the words. So
+        is a follow-up's message: it is the brief of the next post, and a brief is believed."""
+        if plan is None:
+            return None
+        years = {str(date.today().year + i) for i in (-1, 0, 1)}
+        drawn = [x for x in (plan["before"], plan["after"]) if x not in years]
+        if not self.backed(d, *drawn)[0]:
+            return None
+        f = plan.get("follow_up")
+        return dict(plan, follow_up=None) if f and not self.backed(d, f["message"], f["why"])[0] else plan
+
+    @staticmethod
+    def _use(d: dict, plan: dict) -> bool:
+        """Take a plan. True if the picture changes because of it."""
+        drawn = ("framework", "before", "after")
+        changed = d["plan"] is None or any(d["plan"][k] != plan[k] for k in drawn)
+        d["plan"] = plan
+        words_only = all(x in thinking.WORDS_ONLY for x in thinking.FRAMEWORKS[plan["framework"]][1])
+        if d["kind"] == "single" and words_only and not d["picked"]:
+            d["photos"] = []              # chosen by the studio, and this idea has no place for them
+        return changed
 
     def _words(self, d: dict) -> None:
         need = [k for k in ("headline", "caption") if not d[k]]
-        if not need:
+        if not need and (d["plan"] or d["post_request"]):
+            if d["plan"] and d["post_request"] and d["written_by"] != "Claude" and not d["plan"]["by_rules"]:
+                self._criticise(d)                         # written at once by a free model, for a post asked in chat
+            self._think(d["id"], None)
             return
-        self.patch(d["id"], step="writing the words")
+        self.patch(d["id"], step="thinking of ideas")
         system, user = self.prompt(d)
         got = self.ask(system, user)
-        words = parse_words(got[0]) if got else None
+        if got and parse_words(got[0]) and parse_plan(got[0]) is None:          # it wrote without thinking: once more
+            again = self.ask(system, f"{user}\n\nYour last reply had no finished plan. Think first: every part of it.")
+            got = again if again and parse_words(again[0]) else got
+        plan, words = (parse_plan(got[0]), parse_words(got[0])) if got else (None, None)
         by = got[1] if got else ""
-        if words is None or not self.backed(d, *words.values())[0] \
-                or (d["channel"] == "x" and len(words["caption"]) > 270):
+        if need and not self._usable(d, words):
             words, by = self.plain_words(d), "a plain template (no writing model was free)"
+        elif need and plan is not None:
+            plan, words = self._attack(d, system, user, plan, words)
+        self._think(d["id"], plan)
+        if not need:                  # a person wrote every word: only the design needed an idea
+            return
         self.take_words(d["id"], words, by)
         if self.on_words_wanted is not None:
-            self.on_words_wanted(self.draft(d["id"]), system, user)
+            self.on_words_wanted(self.draft(d["id"]), system + thinking.ALONE, user)
+
+    def _usable(self, d: dict, words: dict | None) -> bool:
+        return words is not None and self.backed(d, *words.values())[0] \
+            and not (d["channel"] == "x" and len(words["caption"]) > 270)
+
+    def _attack(self, d: dict, system: str, user: str, plan: dict, words: dict) -> tuple[dict, dict]:
+        """Two or three rounds of critique and fixing, before anything is drawn."""
+        kept = {k: d[k] for k in LIMITS if d["written"].get(k) == BY_PERSON}
+
+        def judge(text: str) -> dict | None:
+            self.patch(d["id"], step="looking for what is wrong with the idea")
+            got = self.ask(thinking.CRITIC.format(questions=thinking.QUESTIONS), text)
+            return thinking.read_round(_reply(got[0])) if got else None
+
+        def rewrite(rounds: list[dict], plan: dict, words: dict) -> tuple[dict, dict] | None:
+            self.patch(d["id"], step="fixing the idea")
+            said = rounds[-1]
+            tell = (f"{user}\n\nYOUR LAST IDEA: {plan['chosen']}\n"
+                    f"YOUR LAST WORDS: {json.dumps(words, ensure_ascii=False)}\n"
+                    f"A CRITIC WHO SAW ONLY THE POST thinks it is about: {said['reads_as']}\nAND SAYS:\n- "
+                    + "\n- ".join(said["problems"])
+                    + ("\nThe idea is not worth saving. Choose a different one." if said["verdict"] == "drop" else
+                       "\nFix every point. If the idea itself is the trouble, drop it and choose a different one.")
+                    + (f"\nThese are a person's words and stay: {json.dumps(kept, ensure_ascii=False)}"
+                       if kept else ""))
+            got = self.ask(system, tell)
+            new = (parse_plan(got[0]), parse_words(got[0])) if got else (None, None)
+            if new[0] is None or self._plan_backed(d, new[0]) is None or not self._usable(d, new[1]):
+                return None
+            return new[0], {**new[1], **kept}
+        return thinking.attack(judge, rewrite, plan, {**words, **kept}, d["brief"])
+
+    def _criticise(self, d: dict) -> None:
+        system, user = self.prompt(d)
+        before = {k: d[k] for k in ("headline", "second", "detail", "caption")}
+        plan, words = self._attack(d, system, user, d["plan"], before)
+        self._think(d["id"], plan)
+        if words != before and self.take_words(d["id"], words, d["written_by"]) is not None:
+            self.patch(d["id"], claims={})                    # new words: checked again by the studio when it is sent
+
+    def _think(self, did: str, plan: dict | None) -> bool:
+        """Keep the plan, or one made by rules when there is none. True if the picture changes because of it."""
+        with self.lib.lock:
+            d = self.draft(did)
+            if d is None:
+                return False
+            plan = self._plan_backed(d, plan)
+            if plan is None and d["plan"] is not None:
+                return False
+            changed = self._use(d, plan or thinking.guess(d["brief"], len(d["photos"])))
+            self._save(d)
+        return changed
 
     def plain_words(self, d: dict) -> dict:
         topic = OPENER.sub("", d["brief"]).strip().rstrip(".") or d["brief"]
@@ -558,7 +680,9 @@ class Studio:
             return False
         if d["channel"] == "x" and len(words["caption"]) > 270:
             return False
-        if self.take_words(did, words, by):
+        plan = parse_plan(text)
+        rethought = plan is not None and self._think(did, plan)
+        if self.take_words(did, words, by) or rethought:
             self.patch(did, status="making", step="drawing")
             self.enqueue(did, "boards")
         else:
@@ -625,6 +749,13 @@ class Studio:
             files, layout = self._plain(d, photos, out), "plain"
             checks.append({"level": "look", "about": "design", "says": "Drawn as a plain cover: the design pipeline "
                            "isn't installed on this computer."})
+        if d["plan"]:
+            said = [thinking.said(d["plan"]), thinking.critique_said(d["plan"]),
+                    None if d["follows"] else thinking.follow_up_said(d["plan"])]
+            checks[:0] = [c for c in said if c]
+            if d["plan"]["framework"] == "symbol" and d["designer"] != "claude" and not d["layout"]:
+                checks.append({"level": "look", "about": "design", "says": "This idea wants a picture of its own, and a"
+                               " ready-made design can only stand in for it. Ask for the AI designer to draw it."})
         boards = []
         for i, f in enumerate(files, 1):
             jpg = out / f"{i}.jpg"
@@ -675,14 +806,22 @@ class Studio:
         recent = [x["made_with"] for x in self.drafts(6) if x["id"] != d["id"] and x["made_with"] in known][:2]
         slides = [{"photos": [at[p] for p in s["photos"] if p in at], "words": s["words"], "second": ""}
                   for s in d["slides"]]
+        avoid, layout, turn = [*recent, *d.get("tried", [])], d["layout"], {}
+        if not layout and d["plan"]:                          # the idea picks the design, never chance
+            inside = {p for s in d["slides"] for p in s["photos"]}
+            front = len([p for p in ids if p not in inside]) if d["kind"] == "dump" else len(ids)
+            layout = thinking.design(d["plan"], front, [*known, *self.pipeline.planned()], avoid)
+            if layout == "turn":
+                turn = {k: d["plan"][k] for k in ("before", "after")}
         return {"name": f"{d['id']}-{d['rev']}", "format": d["format"], "ground": d["ground"], "seed": d["seed"],
-                "avoid": [*recent, *d.get("tried", [])], "layout": d["layout"],
+                "avoid": avoid, "layout": layout, **turn,
                 **{k: d[k] for k in ("headline", "second", "detail", "slug")},
                 "photos": [{"src": str(p["src"].resolve()), "w": p["w"], "h": p["h"], "pos": p["pos"], "note": ""}
                            for p in photos], "slides": [s for s in slides if s["photos"]]}
 
     def _design_brief(self, d: dict) -> str:
-        lines = [d["brief"], "", "Words to set, exactly:", f"Headline: {d['headline']}"]
+        lines = [d["brief"], "", *(thinking.brief_lines(d["plan"]) if d["plan"] else []), "",
+                 "Words to set, exactly:", f"Headline: {d['headline']}"]
         lines += [f"{k.capitalize()}: {d[k]}" for k in ("second", "detail") if d[k]]
         return "\n".join([*lines, f"Ground: {d['ground']}.", self._facts(d)])
 
@@ -751,13 +890,24 @@ class Studio:
 
 def _read(body: str) -> dict:
     """A draft from the library. Those made before versions and reviews existed get the empty fields."""
-    return {"versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
-            "post_request": "", "claims": {}, **json.loads(body)}
+    d = json.loads(body)
+    if d.get("plan"):
+        d["plan"] = {"messages": [], "follow_up": None, "rounds": [], **d["plan"]}
+    return {"plan": None, "picked": True, "follows": "",
+            "versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
+            "post_request": "", "claims": {}, "own": False, "files": [], "not_faces": "", **d}
 
 
 def look(d: dict, but: str = "") -> str:
     """Everything that shows on the picture. Two drafts with the same look need no new drawing."""
+    if d["own"]:
+        return json.dumps([[f["id"] for f in d["files"]], d["channel"], d["not_faces"]])
     return json.dumps([d[k] for k in DRAWN if k not in ("seed", but)])
+
+
+def _not_own(d: dict) -> None:
+    if d["own"]:
+        raise StudioError("This is a person's own design, so Arthur doesn't redraw it.")
 
 
 def _focus(p: dict) -> str:

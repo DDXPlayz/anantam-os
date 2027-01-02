@@ -47,7 +47,37 @@ class DesktopLogicTests(unittest.TestCase):
             self.assertIn(var, ps, "download caches go on D:, inside the repo")
         self.assertNotIn("??", ps, "Windows PowerShell 5.1 has no ?? operator")
         self.assertIn("UTF8Encoding($false)", ps, "settings file without a BOM")
+        self.assertIn(r"node_modules\electron\install.js", ps, "npm install alone no longer fetches Electron")
         self.assertIn("ExecutionPolicy Bypass", (ROOT / "scripts" / "desktop" / "Install-Arthur.cmd").read_text())
+
+
+class MacSetupTests(unittest.TestCase):
+    """The parts that can be checked anywhere; .github/workflows/mac.yml runs the setup and the app on a real Mac."""
+    FOLDER = ROOT / "scripts" / "desktop"
+
+    def test_scripts_parse_and_can_be_double_clicked(self):
+        for name in ("Install-Arthur.command", "setup-arthur-mac.sh"):
+            data = (self.FOLDER / name).read_bytes()
+            self.assertTrue(data.startswith(b"#!/bin/bash\n"), "macOS needs Unix line ends")
+            if shutil.which("bash") and shutil.which("git"):
+                r = subprocess.run(["bash", "-n"], input=data, capture_output=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                mode = subprocess.run(["git", "ls-files", "-s", f"scripts/desktop/{name}"], cwd=ROOT,
+                                      capture_output=True, text=True, timeout=30).stdout
+                self.assertTrue(not mode or mode.startswith("100755"), "a double-click needs the executable bit")
+
+    def test_asks_for_the_microphone_as_arthur(self):
+        sh = (self.FOLDER / "setup-arthur-mac.sh").read_text(encoding="utf-8")
+        for want in ("NSMicrophoneUsageDescription", "org.anantam.arthur", "codesign", "shasum -a 256 -c"):
+            self.assertIn(want, sh)
+        self.assertNotIn("sudo ", sh, "no admin password")
+        main = (DESKTOP / "main.js").read_text(encoding="utf-8")
+        self.assertIn("askForMediaAccess('microphone')", main)
+
+    def test_connect_window_is_closed_off(self):
+        html = (DESKTOP / "connect.html").read_text(encoding="utf-8")
+        self.assertIn("default-src 'none'", html)
+        self.assertIn("fromConnect(e)", (DESKTOP / "main.js").read_text(encoding="utf-8"))
 
 
 class NotchPageTests(unittest.TestCase):

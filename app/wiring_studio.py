@@ -65,12 +65,14 @@ class StudioDesk:
             retired=[n.strip() for n in (env.get("ORG_RETIRED_NAMES") or "").split(",") if n.strip()],
             on_change=lambda: self.changed(),
             on_words_wanted=lambda d, s, u: self.on_org(lambda: self.ask_claude(d, s, u)),
+            faces=lambda: self.intake.faces,
             on_drawn=lambda d: self.on_org(lambda: self.drawn(d["id"])))
         org.lane.on_result(LANE_KIND, self.on_claude)
         org.events.subscribe("approval.approved", self.on_approved)
         org.events.subscribe("approval.changes_requested", self.on_changes)
         org.events.subscribe("consent.withdrawn", lambda e: self.recheck())       # said in chat
-        org.scheduler.add(Job("photo_library_tidy", time(3, 40), lambda now: self.intake.daily(now)))
+        org.scheduler.add(Job("photo_library_tidy", time(3, 40),
+                              lambda now: (self.studio.own.tidy(), self.intake.daily(now))))
 
     # -- words ----------
     def ask(self, system: str, user: str) -> tuple[str, str] | None:
@@ -78,7 +80,7 @@ class StudioDesk:
         if self.org.router is None:
             return None
         res = self.org.router.call("draft", Sensitivity.INTERNAL, {"messages": [
-            {"role": "system", "content": system}, {"role": "user", "content": user}], "max_tokens": 900},
+            {"role": "system", "content": system}, {"role": "user", "content": user}], "max_tokens": 1800},
             priority=Priority.INTERACTIVE)
         if isinstance(res, CallResult) and isinstance(res.output, str):
             return res.output, "Claude" if res.route.startswith("claude") else f"a free model ({res.model})"
@@ -115,7 +117,7 @@ class StudioDesk:
             raise StudioError("It has already been sent for approval.")
         if not d["caption"]:
             raise StudioError("Write a caption first.")
-        fix = [c["says"] for c in d["checks"] if c["level"] == "fix" and c["about"] == "words"]
+        fix = [c["says"] for c in d["checks"] if c["level"] == "fix" and c["about"] in ("words", "faces")]
         if fix:
             raise StudioError(fix[0])
         if not self.permitted(d):
@@ -132,8 +134,8 @@ class StudioDesk:
         asked = (getattr(org, "post_requests", None) or {}).get(d["post_request"]) or {}
         by = f"ai:social ({asked['words'][-1]})" if asked.get("words") else f"studio:{person}"
         org.planner.upcoming = when                          # a standing approval keeps the time a person picked
-        try:                                                 # faces showing is the founder's call, never a routine one
-            res = org.desk.submit(OutboundAction("post", d["channel"], tier=3 if d["faces"] else 2,
+        try:          # faces showing, and anything a person designed, is the founder's call, never a routine one
+            res = org.desk.submit(OutboundAction("post", d["channel"], tier=3 if d["faces"] or d["own"] else 2,
                                                  fact_claims=claims if ok else {}, people_in_media=d["faces"]),
                                   f"{self._header(d, when)}\n\n{d['caption']}", by, media=media)
         finally:
@@ -155,10 +157,15 @@ class StudioDesk:
         org.save_state()
         return "Sent for approval. Nothing is posted until someone approves it."
 
-    @staticmethod
-    def _header(d: dict, when: datetime | None) -> str:
+    def said_time(self, when: datetime) -> str:
+        return f"{when.astimezone(self.intake.tz):%a %d %b, %H:%M %Z}"
+
+    def _header(self, d: dict, when: datetime | None) -> str:
+        made = f"Uploaded design by {d['by'].title()}: {d['headline']}" if d["own"] else ""
         if when is not None:
-            return f"Planned for {when.isoformat()[:16].replace('T', ' ')} UTC: {d['headline']}"
+            return f"Planned for {self.said_time(when)}: {made or d['headline']}"
+        if made:
+            return made
         if d["kind"] == "reel":
             return f"Reel draft: {d['headline']}"
         n = len(d["boards"])
@@ -177,7 +184,8 @@ class StudioDesk:
             # Boards showing consented faces say whose consent, so they're only served while it covers them
             # (ADR-0026); a board with photos needs the approver's face check, like the photos it was made from.
             add = store.add_reel if src.suffix == ".mp4" else store.add_cover
-            asset = add(str(dst), None, face_check=NEEDED if d["photos"] or d["faces"] else "", source="studio",
+            check = NEEDED if d["photos"] or d["faces"] or d["own"] else ""
+            asset = add(str(dst), None, face_check=check, source="studio",
                         consent_keys=sorted(d["faces"]))
             out.append(asset.id)
         apply_consents(self.org)
@@ -219,6 +227,7 @@ class StudioDesk:
         for m in d["media"]:
             self._forget_media(m)
         d = self.studio.patch(did, request="", media=[])
+        self.org.drop_follow_ups_of(did)                     # it comes back with the next approval
         self.org.save_state()
         return d
 
@@ -240,7 +249,8 @@ class StudioDesk:
         by = "Claude" if source == "claude" else "a plain template (no writing model was free)" \
             if source == "template" else "a free model"
         return self.studio.create(person, brief=p["topic"], channel=p["channel"], headline=cover, second=subtitle,
-                                  caption=text, claims=claims, written_by=by, post_request=rid)
+                                  caption=text, claims=claims, written_by=by, post_request=rid, plan=p.get("plan"),
+                                  post_at=p.get("post_at", ""), follows=p.get("follows", ""))
 
     def drawn(self, did: str) -> None:
         d = self.studio.draft(did)
@@ -309,7 +319,7 @@ class StudioDesk:
         """Into the pipeline's own feedback log, so its next design knows. Quick, local, and never blocks a post."""
         if not words and any(r["verdict"] == verdict and r["made_with"] == d["made_with"] for r in d["reviews"]):
             return                                           # already said in the studio: one opinion counts once
-        if self.pipeline.installed and d["made_with"] not in ("", "plain"):
+        if self.pipeline.installed and d["made_with"] not in ("", "plain", "own"):
             self.pipeline.feedback(self._label(d), verdict,
                                    words or f"({verdict} with the button, no words)")
 
@@ -329,6 +339,9 @@ class StudioDesk:
             raise StudioError("Say the rule in your own words, so it can be followed.")
         if verdict == "comment" and not words and score is None:
             raise StudioError("Say something about it first.")
+        if d["own"]:
+            raise StudioError("A person designed this one, so there is nothing for the pipeline to learn. "
+                              "Ask for changes when you approve it.")
         if d["made_with"] == "plain":
             raise StudioError("This is a plain cover, not one of the pipeline's designs.")
         subject = about

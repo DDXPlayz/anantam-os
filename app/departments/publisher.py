@@ -163,7 +163,7 @@ class InstagramPublisher:
         return self._post(f"{self.user_id}/media_publish", {"creation_id": creation}, posts=True)["id"]
 
 
-CARD_HEADERS = ("Photo dump:", "Planned for ", "Reel draft")
+CARD_HEADERS = ("Photo dump:", "Planned for ", "Reel draft", "Uploaded design by ")
 
 
 def caption_of(draft: str) -> str:
@@ -192,6 +192,7 @@ class Publisher:
         self.errors: list[str] = []
         self.facebook = None                          # app.departments.platforms.FacebookPage (cross-posts)
         self.youtube = None                           # app.departments.platforms.YouTubeShorts (reels as Shorts)
+        self.finished_video: Callable[[ApprovalRequest], bool] = lambda r: False     # uploaded ready to post
         self.reel_audio: dict[str, dict] = {}         # request id -> the trending track chosen for that reel
         self.cross: dict[str, dict[str, str]] = {}    # request id -> platform -> post id
         # Links to the Instagram-shaped copies of photos (aspect 4:5 to 1.91:1); None: the plain public links.
@@ -271,7 +272,8 @@ class Publisher:
             return "held"
         caption = caption_of(r.draft)
         is_reel = any(p.endswith(".mp4") for p in self.media_paths(r.media))
-        if r.action.channel in ("linkedin", "x") and self.buffer is not None and self.buffer.configured:
+        fits = not is_reel and len(r.media) <= 4            # all Buffer is given here; anything more is done by hand
+        if r.action.channel in ("linkedin", "x") and fits and self.buffer is not None and self.buffer.configured:
             link = self.buffer_url or self.public_url
             urls = [u for u in (link(m) for m in r.media) if u]
             if len(urls) == len(r.media):
@@ -294,14 +296,16 @@ class Publisher:
                 except Exception as exc:  # BufferError or network: fall back to a person
                     self.errors.append(str(exc)[:200])
         audio = self.reel_audio.get(r.id)
-        automatic = not is_reel or (audio is not None and self.instagram.audio_ready)   # reels need their sound
+        automatic = (not is_reel or self.finished_video(r)                  # a person's own video has its sound
+                     or (audio is not None and self.instagram.audio_ready))  # ours need one
         if r.action.channel == "instagram" and self.instagram.configured and r.media and automatic:
             link = self.public_url if is_reel or self.instagram_url is None else self.instagram_url
             urls = [u for u in (link(m) for m in r.media) if u]
             if len(urls) == len(r.media):
                 try:
                     post_id = self._once(r, "instagram", lambda: (
-                        self.instagram.publish_reel(urls[0], caption, audio["audio_id"]) if is_reel
+                        self.instagram.publish_reel(
+                            urls[0], caption, audio["audio_id"] if audio else None) if is_reel
                         else self.instagram.publish(urls, caption)))
                     if post_id is None:
                         self._manual(r, caption, check=True)
@@ -474,7 +478,14 @@ class Publisher:
     def _manual(self, r: ApprovalRequest, caption: str, *, check: bool = False) -> None:
         """A job for a person. `check`: it may be up already, so they look first."""
         paths = self.media_paths(r.media)
-        if any(p.endswith(".mp4") for p in paths):
+        if any(p.endswith(".mp4") for p in paths) and (r.action.channel != "instagram" or self.finished_video(r)):
+            where = r.action.channel.capitalize()
+            title, why = f"Post this video on {where}", (
+                f"Approved by {r.decided_by}. Automatic posting isn't connected for it, so this one is by hand.")
+            steps = ["Save the video sent with this card. It is finished: nothing needs adding.",
+                     f"Open {where} and start a new post with the saved video.",
+                     "Paste the caption below, and share.", "Tap Done here."]
+        elif any(p.endswith(".mp4") for p in paths):
             title, why = "Post this reel with a trending sound", (
                 f"Approved by {r.decided_by}. Songs from Instagram's library can only be added in the app.")
             steps = ["Save the reel video sent with this card.",

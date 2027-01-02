@@ -65,7 +65,7 @@ function check(ok, what) { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok
   await p.waitForTimeout(3500);
   const spoken = await p.evaluate(() => window.__spoken.slice());
   check(spoken.length === 1, 'wake word + command: Arthur answers aloud');
-  const conv = await p.evaluate(() => JSON.parse(sessionStorage.getItem('arthur_mobile_conv') || '[]'));
+  const conv = (await state()).chat;
   check(conv.some(m => m.role === 'user' && m.text === 'what is waiting for me' && m.source === 'voice'), 'name stripped before sending');
   await p.evaluate(() => window.__hear(window.__spoken[0]));     // his own voice from the speaker
   await p.waitForTimeout(1500);
@@ -79,7 +79,7 @@ function check(ok, what) { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok
   await p.waitForTimeout(1500);
   await p.evaluate(() => window.__hear('yes'));
   await p.waitForTimeout(3500);
-  const conv2 = await p.evaluate(() => JSON.parse(sessionStorage.getItem('arthur_mobile_conv') || '[]'));
+  const conv2 = (await state()).chat;
   check(conv2.some(m => m.role === 'user' && m.text === 'show me my reminders'), '"yes" sends the original request');
   await p.click('#mob-orb-host'); await p.click('#mob-orb-host'); await p.waitForTimeout(300);
 
