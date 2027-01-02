@@ -51,7 +51,7 @@ def attach_undo(org) -> None:
     # -- reminders and the to-do list: rows put back as they were -------------------------------------
     @undoer("rows")
     def rows(person: str, data: dict) -> str:
-        store = {"reminder": org.personal_reminders, "todo": org.todos}[data["store"]]
+        store = {"reminder": org.personal_reminders, "todo": org.todos, "follow_up": org.follow_ups}[data["store"]]
         for rid, after in data["after"].items():
             if store.get(rid) != after:
                 raise CantUndo("it has changed since. Say 'reminders' or 'my list' to see where it is.")

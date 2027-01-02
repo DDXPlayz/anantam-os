@@ -258,6 +258,11 @@ class Pipeline:
         self._standing = (stamp, out)
         return out
 
+    def planned(self) -> list[str]:
+        """Designs this pack draws only when an idea asks for them (2.0 and newer)."""
+        tools = self.root / "engine" / "tools"
+        return [name for name, f in (("turn", "turn.py"), ("pass", "admit.py")) if (tools / f).is_file()]
+
     def layouts(self) -> list[str]:
         """The ready-made designs this pack can draw."""
         known = self.standing()["designs"] if self.installed else {}
