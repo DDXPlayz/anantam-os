@@ -23,3 +23,4 @@ desktop/node_modules/
 desktop/dist/
 desktop/arthur-desktop.json
 .cache/
+.tools/

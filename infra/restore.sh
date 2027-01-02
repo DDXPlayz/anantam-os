@@ -18,7 +18,7 @@ BACKUP=${AOS_BACKUP:-runuser -u aos -- /usr/local/bin/aos-backup}
 PY=${AOS_PYTHON:-python3}
 
 say() { echo "[restore] $*"; }
-sets() { find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' | sort; }
+sets() { find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' | sed 's#.*/##' | sort; }
 
 WANT=${1:-}
 YES=${2:-}

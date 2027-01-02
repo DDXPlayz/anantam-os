@@ -19,6 +19,9 @@ powershell -ExecutionPolicy Bypass -File D:\Projects\anantam-os\scripts\voice\st
 
 It clones chatterbox-tts-api into `D:\AI\voices`, starts both containers and checks that each one answers.
 
+On a Mac that runs Arthur: `bash scripts/voice/start-voices-mac.sh` starts Kokoro and Whisper on the processor. It is
+optional; without it Arthur uses the Mac's own voice. Not tried on a Mac yet (it needs Docker Desktop).
+
 ## Tell the server where they are
 
 In the server's `.env` (the PC's `D:\Projects\anantam-os\.env` when the server runs on the PC):

@@ -42,7 +42,8 @@ from app.pa.wake import ALIASES
 from app.voice.pipeline import UtteranceAccumulator, VoiceConfig
 from app.voice.stt import SAMPLE_RATE, Transcript
 
-DEFAULT_MODEL_PATH = r"D:\AI\models\wakeword\arthur.onnx"
+DEFAULT_MODEL_PATH = (r"D:\AI\models\wakeword\arthur.onnx" if os.name == "nt" else
+                      str(Path(__file__).resolve().parents[2] / "models" / "wakeword" / "arthur.onnx"))
 VERIFY_PROMPT = "Did you call me?"
 SENSITIVITY = {"low": (0.88, 0.65), "normal": (0.80, 0.55), "high": (0.70, 0.45)}   # (act_at, confirm_at)
 ACTIONS = ("act", "confirm", "ignore")

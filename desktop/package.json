@@ -18,7 +18,16 @@
   "build": {
     "appId": "org.anantam.arthur",
     "productName": "Arthur",
-    "files": ["main.js", "preload.js", "lib/**", "assets/**", "package.json"],
+    "files": ["main.js", "preload.js", "connect.html", "connect.js", "connect-preload.js", "offline.html", "offline.js", "setup.html", "setup.js", "setup-preload.js", "lib/**", "assets/**", "package.json"],
+    "mac": { "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": null },
+    "dmg": {
+      "artifactName": "Arthur.dmg", "title": "Arthur", "window": { "width": 560, "height": 400 },
+      "contents": [
+        { "x": 150, "y": 150, "type": "file" },
+        { "x": 410, "y": 150, "type": "link", "path": "/Applications" },
+        { "x": 280, "y": 300, "type": "file", "path": "build/If macOS blocks Arthur.txt" }
+      ]
+    },
     "win": { "target": "nsis", "icon": "assets/icon.png" },
     "nsis": { "oneClick": true, "perMachine": false, "runAfterFinish": true }
   }

@@ -78,7 +78,7 @@ class StudioDesk:
         if self.org.router is None:
             return None
         res = self.org.router.call("draft", Sensitivity.INTERNAL, {"messages": [
-            {"role": "system", "content": system}, {"role": "user", "content": user}], "max_tokens": 900},
+            {"role": "system", "content": system}, {"role": "user", "content": user}], "max_tokens": 1800},
             priority=Priority.INTERACTIVE)
         if isinstance(res, CallResult) and isinstance(res.output, str):
             return res.output, "Claude" if res.route.startswith("claude") else f"a free model ({res.model})"
@@ -219,6 +219,7 @@ class StudioDesk:
         for m in d["media"]:
             self._forget_media(m)
         d = self.studio.patch(did, request="", media=[])
+        self.org.drop_follow_ups_of(did)                     # it comes back with the next approval
         self.org.save_state()
         return d
 
@@ -240,7 +241,8 @@ class StudioDesk:
         by = "Claude" if source == "claude" else "a plain template (no writing model was free)" \
             if source == "template" else "a free model"
         return self.studio.create(person, brief=p["topic"], channel=p["channel"], headline=cover, second=subtitle,
-                                  caption=text, claims=claims, written_by=by, post_request=rid)
+                                  caption=text, claims=claims, written_by=by, post_request=rid, plan=p.get("plan"),
+                                  post_at=p.get("post_at", ""), follows=p.get("follows", ""))
 
     def drawn(self, did: str) -> None:
         d = self.studio.draft(did)

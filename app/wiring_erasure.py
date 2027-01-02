@@ -9,7 +9,8 @@ What goes: every fact, event and audit row that names them (overwritten in the d
 database only accepts for a recorded erasure), the studio's photos tagged with them (every copy, boards and drafts
 made from them, unposted approval cards using them), their face templates and name, photo-level consent links, and
 the name wherever it was written in drafts, lane jobs, hand-offs, notices, Arthur's conversation memory (stored
-turns, rolling summaries, what "it" refers to) and other saved records. What stays: a
+turns, rolling summaries, what "it" refers to), the memory index's vectors of every record that named them, and other
+saved records. What stays: a
 record that an erasure happened, who asked, when and why (with the name taken out of the reason), and how much was
 erased. Posts already published are listed for a person to take down; they can't be unpublished from here.
 """
@@ -173,6 +174,10 @@ class Erasure:
             return self.mentions(text) or any(f'"{s}"' in text for s in subjects)
 
         gone_facts = {f.id for f in o.facts.all() if named(dumps(f))}
+        index = getattr(o, "semantic", None)                     # memory by meaning (ADR-0030): their vectors go
+        if index is not None:
+            from app.pa.recall import memory_items
+            out["vectors"] = index.forget(memory_items(o), named, {f"fact:{i}" for i in gone_facts})
         out["facts"] = o.facts.erase(gone_facts)
         out["events"] = o.events.erase(lambda e: named(dumps(e)))
         out["audit"] = o.audit.erase(lambda a: named(dumps(a)))
@@ -185,6 +190,9 @@ class Erasure:
         conversation = getattr(o, "conversation", None)          # Arthur's memory of each chat (ADR-0029)
         if conversation is not None:
             conversation.redact(lambda v: clean(v, pat))         # turns, rolling summaries, what "it" refers to
+        screen_chat = getattr(o, "screen_chat", None)            # and what the screens show of it (ADR-0030)
+        if screen_chat is not None:
+            screen_chat.redact(lambda v: clean(v, pat))
         record = {"id": eid, "at": datetime.now(timezone.utc), "by": by, "what": "participant",
                   "why": pat.sub("[participant]", self.reason)[:300] or "not given",
                   "counts": {k: v for k, v in out.items() if k != "already_posted"}}
