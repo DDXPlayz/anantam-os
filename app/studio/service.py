@@ -23,7 +23,9 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from app.media.cover import BrandKit, make_announcement, make_cover
+from app.studio import own
 from app.studio.library import Library, now_iso
+from app.studio.people import FaceReader
 from app.studio.picker import choose, cleared_by
 from app.studio.pipeline import SIZES, Pipeline, PipelineError
 
@@ -35,7 +37,8 @@ MAX_PHOTOS = 24
 MAX_VERSIONS = 8                      # finished pictures kept per draft, the one showing included
 DRAWN = ("ground", "layout", "format", "seed", "headline", "second", "detail", "slug", "photos", "slides")
 MADE = ("boards", "video", "made_with", "designer", "faces", "blurred", "why", "measure", "problems")
-FREE_TO_EDIT = {"brief", "photos", "slides", "ground", "layout", "format", "channel", "post_at", "event", *LIMITS}
+FREE_TO_EDIT = {"brief", "files", "photos", "slides", "ground", "layout", "format", "channel", "post_at", "event",
+                *LIMITS}
 BY_PERSON = "you"
 CLAUDE_STEP = "Claude is designing it (this takes a while)"
 OPENER = re.compile(r"^\s*(?:please\s+)?(?:(?:can|could) you\s+)?(?:make|create|do|design|write|draft|prepare)\s+"
@@ -112,7 +115,8 @@ class Studio:
                  kit: BrandKit | None = None, on_change: Callable[[], None] = lambda: None,
                  on_words_wanted: Callable[[dict, str, str], None] | None = None,
                  on_drawn: Callable[[dict], None] = lambda _d: None,
-                 plain_caption: Callable[[str, str], str] | None = None) -> None:
+                 plain_caption: Callable[[str, str], str] | None = None,
+                 faces: Callable[[], object] | None = None) -> None:
         self.lib, self.pipeline = lib, pipeline
         self.name, self.about, self.hashtags = name, about, hashtags
         self.ask, self.consents, self.allowed, self.rules = ask, consents, allowed, rules
@@ -121,6 +125,7 @@ class Studio:
         self.on_drawn = on_drawn
         self.plain_caption = plain_caption or (lambda topic, _channel: f"{topic}.\n\n{self.hashtags}".strip())
         self.boards = lib.inner / "boards"
+        self.own = own.OwnDesigns(self, faces or FaceReader)
         self.errors: list[str] = []
         self._queue: deque[tuple[str, str]] = deque()
         self._wake, self._stop = threading.Event(), threading.Event()
@@ -212,7 +217,7 @@ class Studio:
             raise StudioError("A photo dump needs at least two photos that are ready. Add some, or pick another event.")
         if kind == "reel" and len(chosen) < 2:
             raise StudioError("A reel needs at least two photos that are ready.")
-        last = next(iter(self.drafts(1)), None)
+        last = next((x for x in self.drafts(20) if not x["own"]), None)
         fmt = "reel" if kind == "reel" else words.pop("format", "") or "post"
         ground = words.pop("ground", "") or ("dark" if last and last["ground"] == "red" else "red" if last else "dark")
         d = {"id": secrets.token_hex(5), "at": now_iso(), "by": by, "kind": kind, "channel": channel,
@@ -226,7 +231,7 @@ class Studio:
              "problem": "", "boards": [], "video": "", "checks": [], "faces": [], "blurred": 0, "media": [],
              "request": "", "versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
              "post_request": post_request, "claims": claims or {},
-             "post_at": "", "rev": 1}
+             "post_at": "", "own": False, "files": [], "not_faces": "", "rev": 1}
         for k in LIMITS:
             if str(words.get(k) or "").strip():
                 d[k], d["written"][k] = self.clean(k, words[k]), written_by or BY_PERSON
@@ -248,8 +253,9 @@ class Studio:
                 raise StudioError("Video clips are stored and labelled, but posts are made from photos for now.")
         return ids
 
-    def edit(self, did: str, changes: dict) -> dict:
-        """A person's changes. Pictures are drawn again only when something on them changed."""
+    def edit(self, did: str, changes: dict, by: str = "") -> dict:
+        """A person's changes. Pictures are drawn again only when something on them changed. `by` may use the files
+        they uploaded for a design of their own."""
         bad = set(changes) - FREE_TO_EDIT
         if bad:
             raise StudioError(f"These can't be changed: {', '.join(sorted(bad))}")
@@ -257,6 +263,9 @@ class Studio:
             d = self.draft(did)
             if d is None:
                 raise StudioError("That draft is gone.")
+            if (set(changes) - own.MAY_CHANGE) if d["own"] else "files" in changes:
+                raise StudioError("That can't be changed on a finished design. Add a new version of it instead."
+                                  if d["own"] else "Only a design of your own can take new files.")
             before, before_but_layout, words = look(d), look(d, but="layout"), [d[k] for k in LIMITS]
             for k in LIMITS:
                 if k in changes:
@@ -287,6 +296,8 @@ class Studio:
                 d["post_at"] = _when(changes["post_at"])
             if not d["headline"] and d["status"] != "making":
                 raise StudioError("The picture needs a headline.")
+            if "files" in changes:
+                self.own.use(d, changes["files"], by)
             redraw = look(d) != before
             if look(d, but="layout") != before_but_layout:
                 self._drop_options(d)                         # they show the old words or photos
@@ -309,6 +320,7 @@ class Studio:
             d = self.draft(did)
             if d is None:
                 raise StudioError("That draft is gone.")
+            _not_own(d)
             d.update(seed=d["seed"] + 7, layout="", status="making", step="drawing", designer="house", problem="",
                      tried=[*d.get("tried", []), d["made_with"]][-4:], rev=d["rev"] + 1)
             self._drop_options(d)
@@ -324,6 +336,7 @@ class Studio:
         d = self.draft(did)
         if d is None:
             raise StudioError("That draft is gone.")
+        _not_own(d)
         if d["kind"] != "single":
             raise StudioError("The AI designer makes single pictures. Photo dumps and reels use the house layouts.")
         d = self.patch(did, designer="claude", status="making", step=CLAUDE_STEP,
@@ -341,6 +354,7 @@ class Studio:
             d = self.draft(did)
             if d is None:
                 raise StudioError("That draft is gone.")
+            _not_own(d)
             if d["status"] != "ready":
                 raise StudioError("Wait until it is drawn, then try the other designs.")
             self._drop_options(d)
@@ -444,6 +458,7 @@ class Studio:
     def delete(self, did: str) -> None:
         self.lib.run("DELETE FROM drafts WHERE id=?", (did,))
         shutil.rmtree(self.boards / did, ignore_errors=True)
+        self.own.delete(did)
         self.on_change()
 
     # -- the background line ----------
@@ -489,6 +504,9 @@ class Studio:
             self._try(did, *what.split()[1:])
             return
         try:
+            if d["own"]:
+                self.own.build(d)
+                return
             if what == "words":
                 self._words(d)
                 what = "boards"
@@ -752,12 +770,19 @@ class Studio:
 def _read(body: str) -> dict:
     """A draft from the library. Those made before versions and reviews existed get the empty fields."""
     return {"versions": [], "options": None, "why": {}, "measure": {}, "problems": [], "reviews": [],
-            "post_request": "", "claims": {}, **json.loads(body)}
+            "post_request": "", "claims": {}, "own": False, "files": [], "not_faces": "", **json.loads(body)}
 
 
 def look(d: dict, but: str = "") -> str:
     """Everything that shows on the picture. Two drafts with the same look need no new drawing."""
+    if d["own"]:
+        return json.dumps([[f["id"] for f in d["files"]], d["channel"], d["not_faces"]])
     return json.dumps([d[k] for k in DRAWN if k not in ("seed", but)])
+
+
+def _not_own(d: dict) -> None:
+    if d["own"]:
+        raise StudioError("This is a person's own design, so Arthur doesn't redraw it.")
 
 
 def _focus(p: dict) -> str:

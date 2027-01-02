@@ -73,6 +73,10 @@ def main(port: int, cookie_file: str, pack: str) -> None:
             f.write(picture(n))
     with open(cookie_file, "w", encoding="utf-8") as f:
         f.write(auth.make_session((org.founders() or ["founder"])[0]))
+    org.dispatcher.team["telegram:400"] = "meera"            # a designer, for own_flow.js (ADR-0034)
+    org.access.apply_template("meera", "designer", org.founders()[0])
+    with open(cookie_file + ".designer", "w", encoding="utf-8") as f:
+        f.write(auth.make_session("meera"))
     with open(cookie_file + ".photos", "w", encoding="utf-8") as f:
         f.write(photos)
     print("ready", datetime.now(timezone(timedelta(hours=5, minutes=30))).isoformat(timespec="seconds"), flush=True)

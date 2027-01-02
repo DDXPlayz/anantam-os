@@ -121,6 +121,8 @@ def attach_revisions(org) -> None:
     def revise_post(r, note: str, *, again: bool = False) -> None:
         original = caption_of(r.draft)
         quick = edits.edit(original, note)
+        if (in_studio(r) or {}).get("own") and not (quick.exact and quick.did and not quick.left):
+            return                            # a person designed it, so the note goes to them (wiring_own_posts)
         if quick.exact and quick.did and not quick.left:
             change_by_rules(r, note, ai_may_return=False)
             return

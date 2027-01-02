@@ -472,6 +472,8 @@ def build_org(settings: Settings, *, env: dict[str, str] | None = None, router: 
     attach_pr(org)
     from app.wiring_studio import attach_studio
     attach_studio(org, env)
+    from app.wiring_own_posts import attach_own_posts
+    attach_own_posts(org)
     from app.pa.recall import attach_recall
     attach_recall(org)
     from app.wiring_growth import pitch_context

@@ -177,6 +177,12 @@ Public addresses are refused by the code.
 9. In chat: "make a post about ...", "make a reel from yesterday's session", "make a photo dump of the robotics day",
    "write me a caption for the last session". Reels and photo dumps wait in the studio for you to look at.
 
+10. **Upload a design** is for posts people made themselves (ADR-0034): pictures or a video, a caption and a time. You
+    approve each one. To let a designer in: **Team & Access**, invite them with the role **designer**. They see posts and
+    their own uploads, never the photo library.
+11. **Schedule** shows every post that is coming, from Arthur or the team. **Change time** moves one, also after you have
+    approved it.
+
 The **Setup** tab says what is on, what is off, and how to turn it on. Back up the photo folder like any other: Arthur
 keeps no second copy.
 

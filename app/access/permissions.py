@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 PERMISSIONS = {
     "posts.view", "posts.draft", "posts.approve_routine", "posts.approve_important",
+    "posts.upload",                               # put in finished designs of their own; no photo library
     "posts.autonomy",
     "outreach.view", "outreach.edit_templates", "outreach.approve_campaign",
     "opportunities.view", "opportunities.approve_submission",
@@ -37,8 +38,9 @@ TEMPLATES: dict[str, set[str]] = {
     "co_manager": {"posts.view", "posts.approve_routine", "outreach.view", "partners.view",
                    "opportunities.view", "money.view", "people.view", "system.view",
                    "leads.view", "leads.handle", "opportunities.submit", "accounts.open"},
-    "social_media_lead": {"posts.view", "posts.draft", "posts.approve_routine", "social.publish_manual",
-                          "accounts.open"},
+    "designer": {"posts.view", "posts.upload"},
+    "social_media_lead": {"posts.view", "posts.draft", "posts.upload", "posts.approve_routine",
+                          "social.publish_manual", "accounts.open"},
     "finance_lead": {"money.view", "money.add_receipt"},
     "volunteer": {"posts.view"},
     "adviser": {"opportunities.view", "partners.view"},
