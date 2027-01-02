@@ -10,6 +10,7 @@ import contextlib
 import math
 import queue
 import threading
+import time
 from collections import deque
 
 RATE = 16000
@@ -69,47 +70,85 @@ class Segmenter:
 
 
 class MicSource:
-    """The real microphone (sounddevice / PortAudio). stop() closes the device, so Windows' mic light goes off."""
+    """The real microphone (sounddevice / PortAudio). stop() closes the device, so the system's mic light goes off."""
+
+    SILENT_S = 5.0        # an open microphone delivers 50 frames a second, in a silent room too
+    RETRY_S = 10.0
 
     def __init__(self, on_frame, device=None):
         self.on_frame, self.device = on_frame, device
         self._stream = None
         self._q: queue.Queue = queue.Queue(maxsize=500)
-        self._worker: threading.Thread | None = None
+        self._wanted = False                    # the privacy switch: nothing reopens the device while this is off
+        self._switch = threading.RLock()
+        self._heard = self._tried = 0.0         # when the last frame came, and the last reopening (monotonic)
 
     @property
     def running(self) -> bool:
         return self._stream is not None
 
     def start(self) -> None:
+        with self._switch:
+            self._wanted = True
+            self._open()
+
+    def stop(self) -> None:
+        with self._switch:
+            self._wanted = False
+            self._close()
+
+    def revive(self) -> None:
+        """Reopen a microphone that stopped delivering: the computer slept, or the headset it was on went away."""
+        now = time.monotonic()
+        if now - self._heard < self.SILENT_S or now - self._tried < self.RETRY_S:
+            return
+        with self._switch:
+            if not self._wanted:
+                return
+            self._tried = now
+            with contextlib.suppress(Exception):
+                self._close()
+            with contextlib.suppress(Exception):     # still no device: tried again in RETRY_S
+                self._look_again()
+                self._open()
+
+    @staticmethod
+    def _look_again() -> None:
+        import sounddevice as sd
+        sd._terminate()                      # PortAudio lists the devices once, when it starts
+        sd._initialize()
+
+    def _open(self) -> None:
         if self._stream is not None:
             return
         import sounddevice as sd     # PC-only dependency (requirements-desktop.txt)
 
         def callback(data, frames, when, status):     # noqa: ARG001 - PortAudio's signature
+            self._heard = time.monotonic()
             with contextlib.suppress(queue.Full):        # drop audio rather than grow memory if we fall behind
                 self._q.put_nowait(bytes(data))
-        self._stream = sd.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=FRAME_SAMPLES,
-                                         device=self.device, callback=callback)
-        self._stream.start()
-        self._worker = threading.Thread(target=self._pump, daemon=True, name="arthur-mic")
-        self._worker.start()
+        stream = sd.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=FRAME_SAMPLES,
+                                   device=self.device, callback=callback)
+        stream.start()
+        self._stream, self._heard = stream, time.monotonic()
+        threading.Thread(target=self._pump, args=(stream,), daemon=True, name="arthur-mic").start()
 
-    def _pump(self) -> None:
-        while self._stream is not None:
+    def _pump(self, stream) -> None:
+        while self._stream is stream:
             try:
                 frame = self._q.get(timeout=0.5)
             except queue.Empty:
                 continue
             self.on_frame(frame)
 
-    def stop(self) -> None:
+    def _close(self) -> None:
         stream, self._stream = self._stream, None
         if stream is not None:
             stream.stop()
             stream.close()
-        while not self._q.empty():
-            self._q.get_nowait()
+        with contextlib.suppress(queue.Empty):
+            while True:
+                self._q.get_nowait()
 
 
 def wav_bytes(pcm: bytes, rate: int = RATE) -> bytes:

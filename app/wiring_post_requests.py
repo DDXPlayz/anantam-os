@@ -23,6 +23,7 @@ from app.departments.track_record import MARK as PAST_WORK
 from app.gate.outbound import OutboundAction
 from app.media.cover import BrandKit, make_announcement
 from app.router.policy import CallResult, Priority
+from app.studio import thinking
 from app.studio.service import StudioError, short_headline
 from app.workflows.scheduler import Job
 
@@ -37,7 +38,11 @@ Use ONLY the topic and the verified context. Do not invent numbers, names, schoo
 numbers may appear only if they are in the topic or the context.
 {rules}
 
+{think}
+
 Reply in exactly this format:
+PLAN:
+{shape}
 POST:
 <the post>
 COVER:
@@ -73,6 +78,7 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
 
     def parse(result: str, topic: str, channel: str, ctx: str) -> tuple[str, str, str, dict] | None:
         """(post, cover title, subtitle, past facts it relies on), or None when it can't be used."""
+        result = thinking.take_out(result)[1]
         parts = parse_sections(re.sub(r"^(POST|SUBTITLE):", lambda m: {"POST": "INSTAGRAM:",
                                                                          "SUBTITLE": "X:"}[m.group(1)],
                                       result or "", flags=re.M))
@@ -119,11 +125,16 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
                 media = [org.media.add_cover(out, None).id]
             except (OSError, ValueError) as exc:
                 org.media_errors.append(f"post graphic: {exc}")
+        when = datetime.fromisoformat(p["post_at"]) if p.get("post_at") else None
+        if when is not None and when <= datetime.now(timezone.utc):
+            when = None
         res = org.desk.submit(OutboundAction("post", p["channel"], tier=2, fact_claims=claims), text,
                               f"ai:social ({source})", media=media)
         if res.request is None:
             close(rid, error="the safety gate stopped it: " + "; ".join(res.decision.reasons))
             return "The draft was stopped by the gate: " + "; ".join(res.decision.reasons)
+        if when is not None:
+            org.planner.schedule[res.request.id] = when.isoformat()
         close(rid, request=res.request.id)
         org.notify_card(res.request, res.notify)
         org.save_state()
@@ -159,12 +170,14 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
         if org.router is not None:
             res = org.router.call("draft", Sensitivity.INTERNAL, {"messages": [
                 {"role": "system", "content": WRITE.format(channel=p["channel"], org=org.settings.org_name,
-                                                           rules=org.social.prompt_for(p["channel"]))},
+                                                           rules=org.social.prompt_for(p["channel"]),
+                                                           think=thinking.THINK, shape=thinking.SHAPE)},
                 {"role": "user", "content": f"TOPIC (from the founder): {p['topic']}\n\nCONTEXT:\n{ctx}"}],
-                "max_tokens": 600}, priority=Priority.INTERACTIVE)
+                "max_tokens": 1500}, priority=Priority.INTERACTIVE)
             if isinstance(res, CallResult) and isinstance(res.output, str):
                 got = parse(res.output, p["topic"], p["channel"], ctx)
                 if got is not None:
+                    p["plan"] = thinking.take_out(res.output)[0]
                     return finish(rid, *got, f"model:{res.route}")
                 org.social.log.append({"subject": f"request:{rid}", "rejected": res.route,
                                        "reason": "unusable or ungrounded"})
@@ -180,6 +193,7 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
             org.social.log.append({"subject": f"request:{rid}", "rejected": "claude", "reason": "unusable"})
             reply = write_now(rid)
         else:
+            pending[rid]["plan"] = thinking.take_out(job.result)[0]
             reply = finish(rid, *got, "claude")
         org.message(requests[rid].get("by") or org.founders()[0], reply)
         org.deliver()
@@ -188,16 +202,18 @@ def attach_post_requests(org, env: dict[str, str], context) -> None:
     def request_post(person: str, topic: str, channel: str = "instagram") -> str:
         return start_post(person, topic, channel)[1]
 
-    def start_post(person: str, topic: str, channel: str = "instagram") -> tuple[str, str]:
-        """(request id, what to tell the person)."""
+    def start_post(person: str, topic: str, channel: str = "instagram", **extra: str) -> tuple[str, str]:
+        """(request id, what to tell the person). extra: post_at, the time planned for it, and follows, the draft it is
+        the follow-up to (app/wiring_follow_ups.py)."""
         rid = secrets.token_hex(4)
         pending[rid] = requests[rid] = {"id": rid, "topic": topic.strip(), "channel": channel, "by": person,
-                                         "open": True, "at": datetime.now(timezone.utc).isoformat()}
+                                         "open": True, "at": datetime.now(timezone.utc).isoformat(), **extra}
         if org.social.lane is None:
             return rid, write_now(rid)
         ctx = context()
         job = org.lane.submit("social.post", WRITE.format(channel=channel, org=org.settings.org_name,
-                                                          rules=org.social.prompt_for(channel)),
+                                                          rules=org.social.prompt_for(channel), think=thinking.THINK,
+                                                          shape=thinking.SHAPE) + thinking.ALONE,
                               f"REQUEST: {rid}\nTOPIC (from the founder): {topic.strip()}\n\nCONTEXT:\n{ctx}",
                               Sensitivity.INTERNAL)
         pending[rid]["job"] = job.id

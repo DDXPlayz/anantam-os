@@ -28,6 +28,52 @@ replies privately.
 Works now: reports, confirmations, reminders, decisions, notes, ideas, jobs, the morning brief, photos with
 face blurring. Drafts use templates until AI keys are added.
 
+## Arthur on a Mac, as an app (ADR-0031)
+
+Apple silicon (M1 or newer), macOS 14 or newer. Nothing else to install.
+
+1. Download `Arthur.dmg` from the repository's Releases page ("Arthur for Mac"), open it, drag Arthur to Applications.
+2. Open Arthur from Applications. macOS blocks it the first time: click Done, then System Settings > Privacy &
+   Security > **Open Anyway**.
+3. Type your name, paste a free AI key if you have one, press **Start Arthur**, and choose a password.
+4. Choose **Allow** when macOS asks about the microphone.
+
+5. For posts: in Settings and keys, **Add the design pack** (the private zip) and have Google Chrome installed. For Claude:
+   install Claude Code, run `claude` in Terminal, `/login` with your plan. Conversation and speech use the free keys.
+6. **Check what works** there asks each service once and says what is missing (`python -m tools.ready` elsewhere).
+
+Keys, a forgotten password, sharing with the phone and moving the data are all in the menu bar menu. The data is in
+`~/Library/Application Support/Arthur/home`; a newer Arthur.dmg replaces the app and keeps it.
+
+## Your phone, Mac and PC: one Arthur (ADR-0030)
+
+One computer is Arthur's home and holds the data. The others connect to it, so all show the same thing at once.
+Commands are for Windows; on a Mac write `.venv/bin/python` instead of `.venv\Scripts\python`.
+
+1. On the home computer: install Arthur, install [Tailscale](https://tailscale.com/download) and sign in to it (free).
+2. There, with Arthur running: `.venv\Scripts\python -m tools.share_home`. It prints Arthur's private address. The first
+   time, Tailscale may ask you to switch https on: open the link it prints, allow it, run the command again.
+3. Phone: install Tailscale, sign in with the same account, open `<address>/mobile`, sign in to Arthur, and use the
+   browser's "Add to Home Screen".
+4. Mac: install Tailscale the same way, get this repository (`git clone`), then double-click
+   `scripts/desktop/Install-Arthur.command` and paste the address when it asks. If macOS refuses the double-click, run
+   `bash scripts/desktop/setup-arthur-mac.sh` in Terminal. Choose **Allow** when macOS asks about the microphone.
+   A second Windows PC: `scripts\desktop\Install-Arthur.cmd -Server <address>`.
+5. Already installed? Use **Connect to an Arthur on another computer** in the tray or menu bar menu.
+
+The home computer must be on; Arthur keeps it awake while it shares. `tools.share_home stop` ends sharing.
+
+**Moving Arthur's home** (say, from the PC to the Mac). Quit Arthur on both, then:
+
+1. Old computer: `.venv\Scripts\python -m tools.move_home pack arthur-data.zip`. Arthur won't start there any more.
+2. Copy that file and `.env` to the new computer's repository folder. The file is not encrypted and holds participants'
+   photos: use your own drive or network.
+3. New computer: `.venv/bin/python -m tools.move_home unpack arthur-data.zip`, fix any setting it names, start Arthur, sign
+   in with your password, run `tools.share_home` there, and connect the old computer to the new address.
+4. When all is well, delete the zip. Changed your mind? `tools.move_home stay` on the old computer.
+
+Moving to the server works the same way, run there as the `aos` user with Arthur stopped (stage 4).
+
 ## Stage 2: free AI keys (20 minutes)
 
 Add any of `GROQ_API_KEY`, `GEMINI_API_KEY`, `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`,
@@ -69,8 +115,10 @@ Unlocks: campaign emails, application packs, strategy, critic, building new pipe
    and add the two cron lines at the top of `tools/run_lane.sh`. Allowed under your plan
    (docs/research/2026-12-05-claude-lane-on-server.md); it shares your plan's limits, so each run is capped.
 
-Moving your PC's data: stop the PC copy, then `scp data\aos.db <server>:~/` and on the server
-`sudo systemctl stop aos && sudo install -o aos -g aos -m 600 ~/aos.db /var/lib/anantam/aos.db && sudo systemctl start aos`.
+Moving your PC's data: quit Arthur on the PC, `.venv\Scripts\python -m tools.move_home pack arthur-data.zip`, `scp` it to the
+server as `/tmp/arthur-data.zip`, and there: `sudo systemctl stop aos && sudo chown aos /tmp/arthur-data.zip`, then in
+`/opt/anantam`: `sudo -u aos .venv/bin/python -m tools.move_home unpack /tmp/arthur-data.zip && sudo systemctl start aos`.
+That carries accounts, photos and media as well as the main database. Delete the zip on both sides afterwards.
 
 Updating the server later: `cd ~/anantam-os && git pull && sudo bash infra/deploy.sh`. It runs the tests first
 (nothing changes if they fail), backs up every state store, keeps the running code, restarts, and puts the old code
@@ -141,6 +189,10 @@ those jobs simply wait. To run them:
 - PC (faster): run Ollama on your PC, `ollama pull qwen2.5:7b`, and set `WORKER_URL` to your PC's Tailscale
   address, e.g. `http://100.x.y.z:11434/v1` (Tailscale keeps it private). It's used only while your PC is on.
 Public addresses are refused by the code.
+- Memory by meaning (ADR-0030): on the same Ollama, `ollama pull nomic-embed-text` (about 270 MB). Arthur then
+  finds records by what they mean, not only by their words, and session reports are indexed on your own machine
+  only. Nothing else to set: `EMBED_MODEL_CORE_CPU` changes the model (everything is indexed again). Say
+  "memory status" to see how many records are indexed and what waits. Without it, recall uses words only.
 - Voice notes: with Whisper running on the PC (`WHISPER_URL=http://127.0.0.1:8001`), set `VOICE_NOTES_LOCAL=1` and
   recordings never go to a cloud provider. When the PC is off, Arthur asks people to type.
 
@@ -162,7 +214,7 @@ Public addresses are refused by the code.
 
 1. `pip install -r requirements.txt` again: iPhone photos (HEIC) need one more package.
 2. Install the design pipeline (a private zip, never committed):
-   `python -m tools.social_pipeline install D:\Downloads\anantam-social-pipeline-1.9.2.zip`. It checks for Chrome or Edge.
+   `python -m tools.social_pipeline install D:\Downloads\anantam-social-pipeline-2.1.0.zip`. It checks for Chrome or Edge.
 3. Choose where photos live, for example `PHOTO_LIBRARY_DIR=D:\Anantam Photos`, and restart. Open **Social Studio**, then
    **Photos**, and drop photos, a folder or a zip. You can close the page while they are sorted.
 4. Files copied into the library's `drop-here` folder are added too. A synced Google Drive or OneDrive folder works:
@@ -177,10 +229,16 @@ Public addresses are refused by the code.
 9. In chat: "make a post about ...", "make a reel from yesterday's session", "make a photo dump of the robotics day",
    "write me a caption for the last session". Reels and photo dumps wait in the studio for you to look at.
 
-10. **Upload a design** is for posts people made themselves (ADR-0034): pictures or a video, a caption and a time. You
+10. Every post is thought through first (ADR-0032): the first line under a draft's checks is the idea, why it was chosen and
+   what else was considered. If it says no idea was thought up, no writing model was free.
+11. A critic then attacks that idea two or three times and it is fixed before it is drawn (ADR-0033). The checks say what was
+   fixed, or what is still wrong.
+12. When a post keeps one of its messages small, Arthur asks for a follow-up post: once the first is approved it drafts the next
+   one a day ahead, plans its time and sends it for approval. Say "follow-up posts" for the list, "drop the follow-up" to stop.
+13. **Upload a design** is for posts people made themselves (ADR-0034): pictures or a video, a caption and a time. You
     approve each one. To let a designer in: **Team & Access**, invite them with the role **designer**. They see posts and
     their own uploads, never the photo library.
-11. **Schedule** shows every post that is coming, from Arthur or the team. **Change time** moves one, also after you have
+14. **Schedule** shows every post that is coming, from Arthur or the team. **Change time** moves one, also after you have
     approved it.
 
 The **Setup** tab says what is on, what is off, and how to turn it on. Back up the photo folder like any other: Arthur

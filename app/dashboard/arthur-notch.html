@@ -194,6 +194,7 @@ function onEvent(ev) {
 
 $('mic').onclick = () => bridge && bridge.setMic(!N.mic);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { stopSpeaking(); hide(); } });
+if (/Mac/.test(navigator.platform)) $('mic').title = 'Microphone on or off (Control+Option+M)';
 if (bridge) { bridge.onEvent(onEvent); session().catch(() => {}); }
 else { setLabel('DESKTOP ONLY'); setText('This pop-up belongs to the Arthur desktop app.'); show(); }
 </script>

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'" />
+<title>Arthur</title>
+<style>
+  body { margin: 0; padding: 28px 32px 36px; background: #000; color: #E8E8EA; font: 14px/1.5 system-ui, 'Segoe UI', sans-serif; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 15px; margin: 26px 0 4px; }
+  p { margin: 0 0 12px; color: #A6A6AC; }
+  label { display: block; margin: 10px 0 5px; }
+  a { color: #FF8A8E; }
+  input { width: 100%; box-sizing: border-box; padding: 9px 12px; font: inherit; color: #fff; background: #0E0E10; border: 1px solid #3A3A40; border-radius: 6px; }
+  input:focus, button:focus-visible, summary:focus-visible { outline: 2px solid #FF1F2D; outline-offset: 1px; }
+  input::placeholder { color: #85858C; }
+  summary { cursor: pointer; margin: 16px 0 4px; }
+  button { font: inherit; color: #fff; background: #1A1A1E; border: 1px solid #3A3A40; border-radius: 6px; padding: 8px 14px; margin: 0 6px 8px 0; cursor: pointer; }
+  button.go { background: #D00018; border-color: #D00018; }
+  button:disabled { opacity: .5; cursor: default; }
+  #said { min-height: 22px; margin: 16px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #said.bad { color: #FF8A8E; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1 id="title">Arthur</h1>
+<p id="lead"></p>
+
+<section id="who">
+  <h2 id="who-title">You</h2>
+  <p class="later">Forgot your password, or never set one? This makes a new one-time sign-in for the founder's account.</p>
+  <label for="name">Your name</label>
+  <input id="name" type="text" maxlength="80" autocomplete="off" />
+  <label for="account">Sign-in name</label>
+  <input id="account" type="text" maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="off" />
+  <p class="later" style="margin-top:12px"><button id="signin" type="button">Set a new password</button></p>
+</section>
+
+<section id="keys">
+  <h2>Free AI keys</h2>
+  <p>Arthur thinks with free AI services. One is enough to start, Groq first: it also understands voice. You can skip this and add keys later. They stay on this computer.</p>
+  <label for="GROQ_API_KEY">Groq (<a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">get a key</a>)</label>
+  <input id="GROQ_API_KEY" type="password" autocomplete="off" />
+  <label for="GEMINI_API_KEY">Google Gemini (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">get a key</a>)</label>
+  <input id="GEMINI_API_KEY" type="password" autocomplete="off" />
+  <details>
+    <summary>More services, Telegram and your city</summary>
+    <label for="CLOUDFLARE_ACCOUNT_ID">Cloudflare account ID</label><input id="CLOUDFLARE_ACCOUNT_ID" type="text" autocomplete="off" spellcheck="false" />
+    <label for="CLOUDFLARE_API_TOKEN">Cloudflare API token</label><input id="CLOUDFLARE_API_TOKEN" type="password" autocomplete="off" />
+    <label for="OPENROUTER_API_KEY">OpenRouter key</label><input id="OPENROUTER_API_KEY" type="password" autocomplete="off" />
+    <label for="CEREBRAS_API_KEY">Cerebras key</label><input id="CEREBRAS_API_KEY" type="password" autocomplete="off" />
+    <label for="MISTRAL_API_KEY">Mistral key</label><input id="MISTRAL_API_KEY" type="password" autocomplete="off" />
+    <label for="TELEGRAM_BOT_TOKEN">Telegram bot token</label><input id="TELEGRAM_BOT_TOKEN" type="password" autocomplete="off" />
+    <label for="TEAM_IDS">Who is who on Telegram (message the bot, it replies with the id)</label><input id="TEAM_IDS" type="text" autocomplete="off" spellcheck="false" placeholder="telegram:123456=dhruva" />
+    <label for="HOME_CITY">Your city, for the weather</label><input id="HOME_CITY" type="text" autocomplete="off" />
+  </details>
+  <p class="later" style="margin-top:12px">An empty box changes nothing. Type a single - to remove a key.</p>
+  <p id="claude"></p>
+</section>
+
+<div id="said" role="status"></div>
+<button class="go first" id="begin" type="button">Start Arthur</button>
+<button class="go later" id="save" type="button">Save and restart Arthur</button>
+
+<section class="later">
+  <h2>Is everything up?</h2>
+  <p>One small real question to each AI service and to Claude. Nothing is posted or sent to anyone.</p>
+  <button id="check" type="button">Check what works</button><button id="addDesigns" type="button">Add the design pack…</button>
+</section>
+
+<section class="later">
+  <h2>Everything else</h2>
+  <p>Instagram, email, WhatsApp and the other settings are in one file, with a note on each.</p>
+  <button id="file" type="button">Open the settings file</button><button id="restart" type="button">Restart Arthur</button>
+</section>
+
+<section id="move">
+  <h2>Another computer</h2>
+  <p class="first">Arthur already runs somewhere else? Show that one here, or bring its packed data in.</p>
+  <p class="later">Only one computer runs Arthur. Packing makes a file to carry to the new one, and Arthur then stops here. It holds private photos and is not encrypted.</p>
+  <button id="connect" class="first" type="button">Connect to an Arthur on another computer</button>
+  <button id="bringIn" type="button">Bring packed data in</button>
+  <button id="packUp" class="later" type="button">Pack for another computer</button>
+  <button id="stay" type="button" hidden>Run Arthur here again</button>
+</section>
+<script src="setup.js"></script>
+</body>
+</html>

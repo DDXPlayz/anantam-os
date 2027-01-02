@@ -38,7 +38,7 @@ function fakes() {
   const errors = []; p.on('pageerror', e => errors.push(e.message));
   await p.goto(BASE + '/api/v1/ui'); await p.waitForTimeout(2000);
   const orb = () => p.textContent('#orb-state-badge');
-  const conv = async () => JSON.parse(await p.evaluate(() => sessionStorage.getItem('arthur_conv') || '[]'));
+  const conv = async () => p.evaluate(() => fetch('/api/v1/live/state').then(r => r.json()).then(j => j.chat));
   const userTurns = async () => (await conv()).filter(m => m.role === 'user' && m.source === 'voice').map(m => m.text);
   const hear = (t, f = true, c = 0.93) => p.evaluate(([t, f, c]) => window.__hear(t, f, c), [t, f, c]);
   const spoken = () => p.evaluate(() => window.__spoken.slice());

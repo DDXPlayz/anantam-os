@@ -67,7 +67,10 @@ APPROVED_REPLY = {
                "Numbers come every week; say 'growth' any time.",
     "autonomy": "Approved. From now on these come to you as a heads-up with a Stop button instead of a "
                 "question. Say 'autonomy' to see what runs on its own, 'manual' to take it all back.",
+    "lesson": "Approved. It's a standing rule now: every department it applies to follows it, Claude and the free "
+              "models alike. Say 'learned rules' to see them, 'drop rule 1' to take one back.",
 }
+REJECTED_REPLY = {"lesson": "Rejected. I won't suggest it again for these decisions."}
 
 
 def action_label(action) -> str:
@@ -170,7 +173,7 @@ class ApprovalDesk:
         if verb == "reject":
             r.status, r.decided_by = ApprovalStatus.REJECTED, person
             self._log(r, "rejected")
-            return "Rejected. It won't be published."
+            return REJECTED_REPLY.get(r.action.kind, "Rejected. It won't be published.")
         if verb == "changes":
             self.awaiting_note[person] = r.id
             return "What should change? Reply with your note."

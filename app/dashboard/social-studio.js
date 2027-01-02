@@ -499,7 +499,7 @@
   }
   function whyLine(d) {
     const w = d.why || {}, m = d.measure || {}, bits = [];
-    if (w.asked_for) bits.push('You chose this design.');
+    if (w.asked_for) bits.push(d.layout ? 'You chose this design.' : 'Arthur chose this design because it suits the idea.');
     else if (w.photo_fit !== undefined) bits.push(d.photos.length ? 'Arthur picked it because it suits these photos.' : 'Arthur picked it from the designs that work without photos.');
     if (w.his_reviews > 0.1) bits.push('Your reviews count in its favour.');
     if (w.his_reviews < -0.1) bits.push('Your reviews count against it.');

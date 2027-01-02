@@ -4,6 +4,8 @@
   "python": "",
   "startServer": true,
   "startOnLogin": true,
+  "shareUrl": "",
+  "keepAwake": false,
   "hotkey": "Control+Alt+A",
   "micHotkey": "Control+Alt+M",
   "wake": {

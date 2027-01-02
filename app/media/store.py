@@ -11,6 +11,7 @@ makes the check unnecessary for that session's photos.
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -88,6 +89,16 @@ class MediaStore:
         (self.root / "original").mkdir(parents=True, exist_ok=True)
         (self.root / "safe").mkdir(parents=True, exist_ok=True)
         self.assets: dict[str, MediaAsset] = {}
+
+    def here(self, path: str | None) -> str | None:
+        """A stored path on this computer. Paths are kept as the computer that saved them wrote them (Windows with
+        backslashes); after a move, a file under this store's own folders is found by its folder and name."""
+        parts = [p for p in re.split(r"[\\/]", path or "") if p]
+        if len(parts) >= 2 and parts[-2] in ("original", "safe") and parts[-1] != "..":
+            mine = self.root / parts[-2] / parts[-1]
+            if mine.exists():
+                return str(mine)
+        return path
 
     def by_hash(self, sha: str) -> MediaAsset | None:
         return next((a for a in self.assets.values() if a.sha256 == sha), None)

@@ -137,7 +137,7 @@ def attach_revisions(org) -> None:
                 return
         if org.router is not None:
             res = org.router.call("draft", Sensitivity.INTERNAL, {"messages": [
-                {"role": "system", "content": REVISE_PROMPT},
+                {"role": "system", "content": REVISE_PROMPT + (org.social.guidance() if org.social.guidance else "")},
                 {"role": "user", "content": f"Reviewer's note: {note}\n\nOriginal post:\n{original}"}],
                 "max_tokens": 500}, priority=Priority.INTERACTIVE)
             if isinstance(res, CallResult) and isinstance(res.output, str) and res.output.strip():
@@ -167,7 +167,7 @@ def attach_revisions(org) -> None:
         c.status = CampaignStatus.WRITING
         org.lane.submit("outreach.campaign", org.outreach.instructions_for(c),
                         f"CAMPAIGN_ID: {c.id}\nThe founder asked for changes to the previous version: {note}\n"
-                        f"Previous version:\n{c.card()}\n\n{pitch_context(org)}", Sensitivity.INTERNAL)
+                        f"Previous version:\n{c.card()}\n\n{pitch_context(org, 'outreach')}", Sensitivity.INTERNAL)
         org.write_plain()
         org.save_state()
 

@@ -58,7 +58,8 @@ def attach_media(org, env: dict[str, str]) -> None:
 
     if org.journal is not None:
         for d in org.journal.records("media"):
-            a = media_from(d)
+            a = media_from({**d, "path": org.media.here(d.get("path")) or "",
+                            "blurred_path": org.media.here(d.get("blurred_path"))})
             org.media.assets[a.id] = a
         for d in org.journal.records("media_pending"):
             org.media_pending.extend(d.get("items", []))

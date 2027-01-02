@@ -116,9 +116,10 @@ class PostPlan:
         if not self.desk.stage(d)["can_edit"]:
             raise StudioError("Take it back from approval first.")
         if say == "allowed":
+            held = {"scopes": ["social"],
+                    "basis": "signed guardian forms (or the adult's own permission) held by the team"}
             f = self.org.facts.add(Fact(subject=subject, kind="consent", source=f"studio:{person}", writer=person,
-                                        value={"scopes": ["social"], "basis": "signed guardian forms (or the adult's "
-                                                                            "own permission) held by the team"}, sensitivity=Sensitivity.PARTICIPANT))
+                                        value=held, sensitivity=Sensitivity.PARTICIPANT))
             self.org.facts.verify(f.id, by=person, human=True)
             apply_consents(self.org)
             self.org.events.publish(Event(type="consent.recorded", source="studio", subjects=(subject,),
