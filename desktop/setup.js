@@ -22,8 +22,8 @@ async function show() {
   $('title').textContent = s.first ? 'Set up Arthur' : 'Settings and keys';
   $('lead').textContent = s.first ? 'Two short steps, then you choose a password. Everything is kept on this computer.' : 'Arthur runs on this computer.';
   $('who-title').textContent = s.first ? 'You' : 'Your sign-in';
-  $('claude').textContent = s.claude ? 'Claude Code is installed on this computer. If you are signed in to it, Arthur uses your Claude plan for writing.'
-    : 'For writing with your Claude plan, install Claude Code on this computer and sign in to it. Arthur finds it by himself.';
+  $('claude').textContent = s.claude ? 'Claude Code is installed on this computer. If you are signed in to it, Arthur uses your Claude plan for writing. Conversation uses the free keys above.'
+    : 'For writing with your Claude plan, install Claude Code on this computer and sign in to it. Arthur finds it by himself. Conversation uses the free keys above.';
   if (!$('name').value) $('name').value = s.name;
   if (!$('account').value) $('account').value = s.account;
   $('stay').hidden = !s.moved;
@@ -43,6 +43,8 @@ $('save').addEventListener('click', async () => { const r = await call('save', {
 $('signin').addEventListener('click', () => call('signIn', who(), 'One moment…'));
 $('file').addEventListener('click', () => call('file'));
 $('restart').addEventListener('click', () => call('restart', {}, 'Restarting…'));
+$('check').addEventListener('click', () => call('check', {}, 'Asking each service once. This takes up to a minute…'));
+$('addDesigns').addEventListener('click', () => call('addDesigns', {}, 'Adding the design pack…'));
 $('connect').addEventListener('click', () => call('connect'));
 for (const [id, text] of [['bringIn', 'Bringing the data in. Large photo libraries take a while…'], ['packUp', 'Packing…'], ['stay', 'One moment…']]) {
   $(id).addEventListener('click', async () => { const r = await call(id, {}, text); if (!r.error) await show(); });

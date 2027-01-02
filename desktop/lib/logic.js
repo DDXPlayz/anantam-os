@@ -191,6 +191,14 @@ function notchBounds(workArea, width = 440, height = 230) {
   return { x: Math.round(workArea.x + (workArea.width - width) / 2), y: workArea.y, width, height };
 }
 
+// The wake word's line in "Check what works".
+function wakeLine(status) {
+  if (!status) return 'NOT YET  Wake word: the listening part has not started.';
+  if (!status.mic) return 'NOT YET  Wake word: the microphone is switched off in the menu.';
+  if (status.engine === 'none') return 'NOT YET  Wake word: nothing to hear the name with. The talk hotkey still works.';
+  return 'OK  Wake word: listening for "Arthur". Say it once to be sure of the microphone.';
+}
+
 function trayState(status) {
   if (!status) return { icon: 'off', tip: 'Arthur: starting…' };
   if (!status.mic) return { icon: 'off', tip: 'Arthur: microphone OFF (nothing is heard)' };
@@ -208,4 +216,4 @@ function sameOrigin(url, aosUrl) {
 
 module.exports = { DEFAULTS, MOVED, mergeConfig, isLocalUrl, shouldStartServer, homeAddress, hotkeyLabel, childPath,
   appBundle, launchAgent, bundleEnv, isTemporaryPlace, ENV_FIELDS, readEnv, writeEnv, envChanges, envState, accountId,
-  checkedAccount, inviteCode, tailscaleLink, pythonIn, SSEParser, notchBounds, trayState, backoff, sameOrigin };
+  checkedAccount, inviteCode, tailscaleLink, pythonIn, SSEParser, notchBounds, trayState, wakeLine, backoff, sameOrigin };

@@ -77,7 +77,7 @@ function childEnvironment(extra = {}) {
 // One of Arthur's own command line tools, run to its end. Gives what it said.
 function runTool(args, timeout = 120000) {
   return new Promise(res => execFile(cfg.python, ['-m', ...args], { cwd: cfg.workDir, env: childEnvironment(), timeout, windowsHide: true, encoding: 'utf8' },
-    (err, out, said) => res({ ok: !err, text: (err ? (said || out || err.message) : out).trim() })));
+    (err, out, said) => res({ ok: !err, out: out.trim(), text: (err ? (said || out || err.message) : out).trim() })));
 }
 
 async function stopServer() {
@@ -268,6 +268,18 @@ const setupCalls = {
     const text = await withServerStopped(['tools.move_home', 'stay']);
     await startServer();
     return { said: text };
+  },
+  async check() {
+    const r = await runTool(['tools.ready'], 300000);
+    return { said: [L.wakeLine(status), r.out || r.text].filter(Boolean).join('\n') };
+  },
+  async addDesigns() {
+    const pick = await dialog.showOpenDialog(setup, { title: 'The design pack (a zip)', filters: [{ name: 'Design pack', extensions: ['zip'] }], properties: ['openFile'] });
+    if (pick.canceled) return { said: '' };
+    const r = await runTool(['tools.social_pipeline', 'install', pick.filePaths[0]], 600000);
+    if (!/^Installed version /m.test(r.out)) throw new Error(r.text.split('\n').pop() || 'The design pack was not added.');
+    await stopServer(); await startServer();
+    return { said: `${r.out}\n${(await answering()) ? 'Arthur started again with it.' : 'Arthur did not start again. Look in the logs folder (menu).'}` };
   },
   file() { if (!readSecrets()) throw new Error('Set Arthur up first.'); if (MAC) spawn('/usr/bin/open', ['-t', envPath()]); else shell.openPath(envPath()); return { said: 'After you save the file, choose "Restart Arthur" here.' }; },
   async restart() { await stopServer(); await startServer(); return { said: (await answering()) ? 'Arthur started again.' : 'Arthur did not start. Look in the logs folder (menu).' }; },

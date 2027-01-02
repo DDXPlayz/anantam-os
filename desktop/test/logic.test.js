@@ -120,3 +120,10 @@ test('sign-in names, invite codes and links a tool printed', () => {
   assert.strictEqual(L.tailscaleLink('Get it from https://tailscale.com/download, sign in'), 'https://tailscale.com/download');
   assert.strictEqual(L.tailscaleLink('see https://tailscale.com.evil.example/x'), '');
 });
+
+test('the wake word line says what is wrong', () => {
+  assert.match(L.wakeLine(null), /^NOT YET/);
+  assert.match(L.wakeLine({ mic: false, engine: 'vosk' }), /switched off/);
+  assert.match(L.wakeLine({ mic: true, engine: 'none' }), /hotkey/);
+  assert.match(L.wakeLine({ mic: true, engine: 'vosk' }), /^OK/);
+});

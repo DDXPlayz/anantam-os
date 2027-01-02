@@ -38,6 +38,10 @@ Apple silicon (M1 or newer), macOS 14 or newer. Nothing else to install.
 3. Type your name, paste a free AI key if you have one, press **Start Arthur**, and choose a password.
 4. Choose **Allow** when macOS asks about the microphone.
 
+5. For posts: in Settings and keys, **Add the design pack** (the private zip) and have Google Chrome installed. For Claude:
+   install Claude Code, run `claude` in Terminal, `/login` with your plan. Conversation and speech use the free keys.
+6. **Check what works** there asks each service once and says what is missing (`python -m tools.ready` elsewhere).
+
 Keys, a forgotten password, sharing with the phone and moving the data are all in the menu bar menu. The data is in
 `~/Library/Application Support/Arthur/home`; a newer Arthur.dmg replaces the app and keeps it.
 
